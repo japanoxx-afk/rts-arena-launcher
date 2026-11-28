@@ -108,6 +108,9 @@ class GameModule:
         """맵 에디터를 통합런처가 직접 연다. (주소, 안내 문구)"""
         raise NotReady("맵 에디터는 준비 중입니다.")
 
+    def attach(self, app):
+        """통합런처 창이 만들어진 뒤 한 번 호출된다 (백그라운드 기능 시작 등)."""
+
     def stop_services(self):
         """통합런처가 닫힐 때: 이 모듈이 띄운 백그라운드 서비스 정리."""
 

@@ -2,22 +2,35 @@
 
 ## 핵심 규칙: 통합런처가 직접 실행한다 (2026-11-29, 사용자 지시)
 
-- 게임 기능(게임 실행·리플레이·맵 에디터·설치 등)은 **통합런처 프로세스 안에서 직접** 실행한다.
-- 게임별 개별 런처(예: RhakMuLauncher_vX.exe)를 띄우거나, 숨김 모드로 불러 기능을 대신 시키지 않는다.
-- 개별 런처 저장소(예: new-rakum)의 코드는 필요한 부분을 `arena_games/` 로 **옮겨 와서** 쓴다.
-  파일 맨 위에 출처(저장소·파일·커밋)를 적고, 원본 API 가 바뀌면 같이 맞춘다.
+- 개별 게임 런처의 **모든 기능은 통합런처 프로세스 안에서 직접** 실행한다.
+- 게임별 개별 런처(예: RhakMuLauncher_vX.exe)를 받거나, 띄우거나, 숨김 모드로 불러 기능을 대신 시키지 않는다.
+- 개별 런처 저장소(예: new-rakum)의 **소스 코드를 확인해 통합런처로 옮겨 와서** 그 코드를 실행한다.
+  옮겨 온 코드에는 출처(저장소·커밋)를 남기고, 원본이 바뀌면 같이 맞춘다 (아래 '자동 반영').
 - 데이터 파일(에디터 HTML·타일·모드 등)은 원본 저장소에서 `arena_core/github_assets.py` 로 받아 캐시한다
-  (git blob SHA 검증). 코드(.py)는 내려받아 실행하지 않는다.
+  (git blob SHA 검증). 사용자 PC 에서 코드(.py)를 내려받아 실행하지 않는다.
+
+## 라크무 구조
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/rhakmu_core/` | new-rakum 소스 복사본 (`tools/sync_rhakmu.py` 가 만듦, **직접 고치지 않음**). `UPSTREAM.json` = 원본 커밋·라크무 런처 버전 |
+| `arena_games/rhakmu_engine.py` | 연결부. 라크무 런처 `App` 의 실행 메서드(`APP_METHODS`)를 통합런처의 보이지 않는 위젯에 붙여 실행. 설정은 라크무 런처와 같은 `%LOCALAPPDATA%\RhakMu\launcher_config.json` |
+| `arena_games/rhakmu.py` | 화면 ↔ 엔진: 싱글·멀티, 리플레이 목록·재생, 맵 에디터, 타일 모드 |
+| `tests/test_rhakmu_engine.py` | **계약 검사**: launcher.py 를 읽어 실행 경로가 쓰는 메서드·속성을 엔진이 모두 제공하는지 확인 |
 
 ## 현재 상태 (규칙 대비)
 
-| 기능 | 상태 |
-|---|---|
-| 맵 에디터 | 직접 실행 (rhakmu_map_editor.py = new-rakum map_editor_web.py, 데이터는 new-rakum 에서 동기화) |
-| 리플레이 목록 | 직접 |
-| 리플레이 재생 | **아직 라크무 런처 사용** — 이전 대상 |
-| 싱글/멀티 | **아직 라크무 런처 사용** — 이전 대상 (실행 전 패치·게임판 맞춤·hosts) |
-| 설치(NAS ZIP) | 직접 |
+싱글/멀티, 리플레이 목록·게임 화면 재생, 맵 에디터, 타일 모드, 리플레이 자동 기록, 전적 업로드,
+마우스 가두기, 방 알림, 설치(NAS ZIP) — 모두 통합런처가 직접 실행. 라크무 런처 exe 는 쓰지 않음.
+
+## 자동 반영 (라크무 런처 → 통합런처)
+
+- `.github/workflows/sync-rhakmu.yml` (매시 17분): new-rakum 라크무 런처 버전이 `UPSTREAM.json` 보다 새로우면
+  소스를 다시 옮겨 오고 Windows 에서 테스트(계약 검사 포함), `ARENA_VERSION` 을 올린 커밋을 만든다.
+- 기본: `sync/rhakmu-v<버전>` 브랜치 + 이슈로 알림 → 사람이 main 에 병합하면 release.yml 이 배포.
+  저장소 변수 `RHAKMU_AUTO_RELEASE=true` 는 사용자가 직접 켜는 설정이며, 켜면 바로 main·Release 까지 간다.
+- 계약 검사 실패 = 라크무 쪽에 새 메서드·속성이 생김 → 배포하지 않고 이슈. `rhakmu_engine.py` 를 맞춘다.
+- 전적 업로드 토큰: 저장소 Secret `ARENA_UPLOAD_TOKEN` (new-rakum 과 같은 값).
 
 ## 배포
 

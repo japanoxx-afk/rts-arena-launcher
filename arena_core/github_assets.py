@@ -74,7 +74,8 @@ def sync(repo: str, ref: str, prefixes, dest: Path, progress=None, fallback_file
             raise RuntimeError(f"파일 검증 실패: {path}")
         manifest[path] = sha or "unverified"
         done += size
-    for stale in [p for p in manifest if p not in listing]:     # 저장소에서 지워진 파일 정리
+    for stale in [p for p in manifest                          # 저장소에서 지워진 파일 정리 (이번 범위만)
+                  if p not in listing and any(p.startswith(x) for x in prefixes)]:
         (dest / stale).unlink(missing_ok=True)
         manifest.pop(stale)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")

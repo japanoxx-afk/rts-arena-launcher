@@ -19,7 +19,7 @@
 - **게임 바**: 게임 아이콘. 누르면 그 게임의 런처 화면으로 바뀝니다.
 - **왼쪽**: 게임 로고 / 해상도 / `싱글플레이` · `멀티플레이` / ⚙(설치 경로)
   - 게임이 없으면 `설치` 버튼 하나만 보입니다.
-- **오른쪽 위**: `맵 에디터` · `리플레이` · `<게임> 런처 업데이트` (게임별 런처)
+- **오른쪽 위**: `맵 에디터` · `리플레이` · `<게임> 업데이트 확인` (원본 런처 최신 버전과 비교)
 - **상단 바 `통합런처 업데이트`**: RTS-Arena 자체 새 버전 확인·설치 (새 게임 추가 등). 시작할 때도 자동 확인하며, 새 버전이 있으면 금색으로 표시
 - **가운데**: 업데이트 내역 (라크무 런처의 패치노트를 그대로 표시)
 - **하단 상태 줄**: 다운로드·압축 해제 진행률, 취소
@@ -40,37 +40,17 @@
 ## 업데이트 구조
 
 ```
-RTS-Arena.exe ──(arena.json)──> 통합런처 최신 버전 / NAS 설치본 주소
-      │
-      └─(라크무 version.json)──> RhakMuLauncher_vX.exe 를 %LOCALAPPDATA%\RTS-Arena\modules\rhakmu 에 받아 둠
-                                    └─ 숨김 모드(--arena-launch 등)로 호출해 실제 게임 준비·실행
+new-rakum (라크무 런처 소스)
+   │  매시간 버전 확인 (sync-rhakmu.yml) → 소스 옮겨 옴 → Windows 테스트(계약 검사)
+   ▼
+rts-arena-launcher: ARENA_VERSION +1 → (병합 또는 자동) → Release (release.yml) + arena.json 갱신
+   ▼
+사용자 RTS-Arena.exe: 시작할 때 / '통합런처 업데이트' 버튼 → 새 exe 로 교체
 ```
 
-- 라크무 런처를 새로 배포하면(version.json 갱신) 통합런처가 시작할 때, 그리고 게임 시작 직전에 자동으로 받아 교체합니다.
-- 카탈로그는 이 저장소의 `arena.json` (main 브랜치의 raw 주소로 읽음).
-  못 읽으면 내장 기본값(`arena_core/updater.py`)으로 동작합니다. NAS 주소가 바뀌면 이 파일만 고쳐 main 에 올리면 됩니다.
-
-## 라크무 런처 쪽 작업 (연동 활성화)
-
-통합런처는 `version.json`에 `"arena_api": 1`이 있는 라크무 런처만 숨김 모드로 실행합니다
-(구버전을 숨김 인자로 실행하면 일반 런처 창이 떠 버리기 때문).
-
-`bridge/new-rakum-v0.9116-arena.patch` 를 new-rakum 에 적용하면 됩니다 (main 에 깨끗이 적용 확인):
-
-```
-git checkout -b launcher-v0.9116-arena
-git am path\to\new-rakum-v0.9116-arena.patch
-git push -u origin launcher-v0.9116-arena     # build-launcher.yml 이 exe·version.json(arena_api:1)을 만들어 커밋
-```
-
-그다음 main 에 병합하면 통합런처가 자동으로 v0.9116 을 받아 연동을 켭니다.
-
-| 기능 | 연동 전 (v0.9115 이하) | 연동 후 (v0.9116~) |
-|---|---|---|
-| 리플레이 목록 | 통합런처 창에서 바로 표시 | 같음 |
-| 리플레이 재생 | 라크무 런처 창과 함께 게임 화면 재생 | 런처 창 없이 게임 화면 재생 |
-| 맵 에디터 | 라크무 런처 창을 열어 '맵 에디터' 탭 안내 | 브라우저로 바로 열림 |
-| 멀티/싱글 | 안내 메시지 | 바로 실행 |
+라크무 런처 exe 는 받지도 실행하지도 않습니다. 라크무 런처의 소스가 통합런처 안에 들어 있고
+(`arena_games/rhakmu_core`), 게임 실행·리플레이·맵 에디터 모두 통합런처가 직접 실행합니다.
+구조와 규칙은 [CLAUDE.md](CLAUDE.md).
 
 ## 실행 / 빌드
 
@@ -81,14 +61,11 @@ build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 
 
 ## 배포 (새 버전)
 
-1. `arena_core/__init__.py` 의 `ARENA_VERSION` 을 올린다 (예: 1.0.1).
-2. `arena.json` 의 `arena_version` 과 `arena_url`(태그 이름 포함)을 같은 버전으로 맞춘다.
-3. main 에 push 한다. 그 버전의 Release 가 없으면 Actions 가 태그 `v1.0.1` 과 Release 를 자동으로 만든다.
-4. Actions 가 Release 를 만들면, Release 설명의 크기·SHA256 을 `arena.json` 의 `arena_size` / `arena_sha256` 에 넣어 main 에 올린다.
-   이미 설치된 통합런처는 다음 실행 때 새 버전을 안내하고 스스로 교체한다.
+1. `arena_core/__init__.py` 의 `ARENA_VERSION` 을 올려 main 에 push 한다.
+2. release.yml 이 Windows 에서 테스트 → rkp2p DLL 빌드 → exe 빌드 → `--self-test` → `v<버전>` Release 생성 →
+   `arena.json`(버전·주소·크기·SHA256) 갱신까지 처리한다. 이미 설치된 통합런처는 다음 실행 때 업데이트를 안내한다.
 
-관리자 권한(hosts 수정·게임 패치용)은 exe 매니페스트로 자동 요청합니다.
-아이콘/로고를 바꾸려면 `python tools/make_assets.py` (Pillow 필요) 후 다시 빌드하세요.
+라크무 런처가 새 버전을 내면 sync-rhakmu.yml 이 1번까지를 준비해 브랜치와 이슈로 알려 준다 (CLAUDE.md '자동 반영').
 
 ## 새 게임 추가
 
@@ -104,6 +81,7 @@ build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 
 | `arena_ui.py` | 다크 테마 버튼·다이얼로그 |
 | `arena_core/` | 설정, NAS 다운로드(Synology 공유 링크 해석), 압축 해제, 업데이트 |
 | `arena_games/` | 게임 모듈 (`rhakmu.py`) |
-| `bridge/` | 라크무 런처에 넣을 연동 코드와 패치 |
+| `arena_games/rhakmu_core/` | 라크무 런처 소스 복사본 (`tools/sync_rhakmu.py`, 직접 고치지 않음) |
+| `arena_games/rhakmu_engine.py` | 라크무 런처 코드를 통합런처 안에서 실행하는 연결부 |
 | `arena.json` | 카탈로그 (통합런처 최신 버전·게임별 주소) |
 | `tests/` | 설치·연동 테스트 |

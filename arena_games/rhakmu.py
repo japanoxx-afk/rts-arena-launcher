@@ -1,41 +1,46 @@
-"""라크무 모듈.
+"""라크무 모듈 — 모든 기능을 통합런처가 직접 실행한다 (CLAUDE.md 규칙).
 
-규칙: 기능은 통합런처가 직접 실행한다 (CLAUDE.md). 맵 에디터·리플레이 목록·설치는 직접 하고,
-게임 실행·리플레이 재생은 아직 라크무 런처를 쓰는 상태로 이전 중이다.
+- 게임 실행(싱글·멀티)·리플레이 재생: rhakmu_engine (라크무 런처 소스를 통합런처 안에서 실행)
+- 리플레이 목록: .rkr 머리(gzip JSON 첫 줄)를 직접 읽음
+- 맵 에디터: rhakmu_core/map_editor_web.py 를 통합런처 안에서 실행, 데이터는 new-rakum 에서 동기화
+- 업데이트: 라크무 런처(new-rakum)가 새 버전을 내면 GitHub Actions 가 소스를 다시 옮겨 와
+  통합런처 새 버전을 자동 배포한다 (.github/workflows/sync-rhakmu.yml). 사용자 PC 는 통합런처 업데이트로 받는다.
 
-통합런처는 '껍데기'만 담당하고, 실제 게임 준비(패치·hosts·로컬 서버·해상도 적용)는
-기존 라크무 런처(RhakMuLauncher_vX.exe)를 숨김 모드(--arena-launch)로 호출해 처리한다.
-그래서 라크무 런처가 GitHub에 새 버전을 올리면 통합런처도 그 exe를 받아 그대로 쓴다.
-
-라크무 런처에 필요한 숨김 모드 인터페이스 (bridge/arena_bridge.py):
-  --arena-info <out.json>                       버전·업데이트 내역·지원 기능
-  --arena-launch single|multi --game-dir D --resolution R
-        (멀티는 라크무 런처에 저장된 서버 IP — 기본값 공식 프리서버 — 를 그대로 사용)
-  --arena-play-replay <file.rkr> --game-dir D   리플레이를 게임 화면으로 재생 (창 없이)
-  --arena-editor --game-dir D                   맵 에디터(브라우저) + 작은 상태 창
-
-리플레이 목록은 통합런처가 직접 보여 준다 (.rkr = gzip JSON 줄, 첫 줄이 머리).
-연동 전 라크무 런처에서도 재생은 된다: 모든 라크무 런처는 `RhakMuLauncher.exe <file.rkr>` 로
-리플레이를 게임 화면으로 재생한다 (이 경우 라크무 런처 창이 함께 뜬다).
-
-연동 여부는 라크무 version.json 의 "arena_api" 값(1 이상)으로 판단한다. 이 값이 없는
-구버전 라크무 런처는 절대 숨김 인자로 실행하지 않는다 (일반 런처 창이 떠 버리므로).
+라크무 런처 exe 는 받지도, 실행하지도 않는다.
 """
 import gzip
 import json
 import os
 import shlex
-import subprocess
-import tempfile
+import time
 from pathlib import Path
 
-from arena_core.net import download, fetch_json
+from arena_core.net import fetch_json
 from arena_core.paths import modules_dir
 from arena_core.updater import version_key
 
-from .base import NO_WINDOW, GameModule, NotReady
+from .base import GameModule, NotReady
 
-EXE_PREFIX = "RhakMuLauncher_v"
+VERSION_URL = "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json"
+
+
+class GameHandle:
+    """실행한 게임을 지켜보는 손잡이. poll() 은 Popen 처럼 실행 중이면 None."""
+
+    def __init__(self, engine, start_grace=60.0):
+        self.engine = engine
+        self.started = time.monotonic()
+        self.grace = start_grace
+        self.seen = False
+
+    def poll(self):
+        running = self.engine.game_running()
+        if running:
+            self.seen = True
+            return None
+        if not self.seen and time.monotonic() - self.started < self.grace:
+            return None                                # 아직 뜨는 중 (공식 패치 맞춤·패치 적용 시간)
+        return 0
 
 
 class RhakMu(GameModule):
@@ -56,131 +61,118 @@ class RhakMu(GameModule):
         ("2560x1440", "2560×1440 (와이드 확대)"),
     ]
     default_resolution = "1280x720"
-    _editor = None                    # 맵 에디터 웹 서버 (통합런처 프로세스 안)
 
-    # ── 라크무 런처 exe 관리 ─────────────────────────────
-    @property
-    def module_exe(self) -> Path | None:
-        p = self.state.get("module_exe")
-        return Path(p) if p and Path(p).is_file() else None
+    _app = None          # 통합런처 창 (엔진이 붙는 Tk 루트)
+    _engine = None       # rhakmu_engine.RhakMuEngine
+    _editor = None       # 맵 에디터 웹 서버
 
-    def arena_supported(self) -> bool:
-        return bool(self.module_exe) and int(self.state.get("arena_api") or 0) >= 1
-
-    def check_module_update(self, progress=None) -> str:
-        """라크무 런처 최신 버전 확인 → 필요하면 받아서 교체 → 업데이트 내역 갱신."""
-        info = fetch_json(self.catalog["version_url"])
-        latest = str(info.get("launcher_version", ""))
-        url = info.get("launcher_url", "")
-        if not latest or not url:
-            raise RuntimeError("라크무 런처 버전 정보가 올바르지 않습니다.")
-        current = self.module_version()
-        updated = False
-        if not self.module_exe or version_key(latest) > version_key(current):
-            folder = modules_dir(self.id)
-            target = folder / f"{EXE_PREFIX}{latest}.exe"
-            if progress:
-                progress(0, 0, f"라크무 런처 v{latest} 받는 중…")
-            download(url, target, progress,
-                     expected_size=int(info.get("launcher_size") or 0),
-                     sha256=info.get("launcher_sha256", ""))
-            if target.read_bytes()[:2] != b"MZ":
-                target.unlink(missing_ok=True)
-                raise RuntimeError("받은 라크무 런처가 실행 파일이 아닙니다.")
-            self.state.update(module_exe=str(target), module_version=latest)
-            self.state.pop("arena_info", None)
-            for old in folder.glob(f"{EXE_PREFIX}*.exe"):
-                if old != target:
-                    try:
-                        old.unlink()
-                    except OSError:
-                        pass                    # 실행 중이면 다음 기회에 정리
-            updated = True
-        if version_key(latest) >= version_key(self.module_version()):
-            self.state["arena_api"] = int(info.get("arena_api") or 0)
-        self.save()
-        if self.arena_supported() and (updated or not self.state.get("arena_info")):
-            self._refresh_arena_info()
-        if updated:
-            return f"라크무 런처를 v{latest}로 업데이트했습니다."
-        return f"라크무 런처가 최신 버전입니다 (v{latest})."
-
-    def _refresh_arena_info(self):
-        exe = self.module_exe
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "info.json"
-            subprocess.run([str(exe), "--arena-info", str(out)], cwd=str(exe.parent),
-                           timeout=90, creationflags=NO_WINDOW)
-            data = json.loads(out.read_text(encoding="utf-8"))
-        self.state["arena_info"] = data
-        self.save()
+    # ── 엔진 ─────────────────────────────────────────────
+    def attach(self, app):
+        """통합런처 창이 만들어진 뒤 호출. 설치되어 있으면 엔진(기록·업로드·방 알림)을 바로 켠다."""
+        self._app = app
+        self._cleanup_old_launcher_exe()
+        if self.is_installed:
+            try:
+                self.engine()
+            except Exception:
+                pass                                   # 실행 버튼을 누를 때 오류를 보여 준다
 
     @property
-    def features(self) -> dict:
-        return (self.state.get("arena_info") or {}).get("features", {})
+    def base_dir(self) -> Path:
+        return modules_dir(self.id)
+
+    def engine(self):
+        if self._engine is None:
+            if self._app is None:
+                raise RuntimeError("통합런처 창이 아직 준비되지 않았습니다.")
+            from . import rhakmu_engine
+            status = getattr(self._app, "status", None)
+            self._engine = rhakmu_engine.RhakMuEngine(self._app, self.base_dir, self.game_dir,
+                                                      status.set if status else None)
+            self._tile_mod_on_start()
+        elif self.game_dir and str(self.game_dir) != self._engine.cfg.get("game_dir"):
+            self._engine.set_game_dir(self.game_dir)
+        return self._engine
+
+    def _tile_mod_on_start(self):
+        """라크무 런처처럼 시작할 때 상하대칭 언덕 입구 타일 모드를 설치·갱신한다 (백그라운드).
+        이 입구를 쓴 맵은 함께 하는 모든 PC 에 모드가 있어야 하므로 맵 에디터를 안 열어도 한다."""
+        import threading
+        from arena_core import github_assets
+        engine = self._engine
+
+        def work():
+            try:
+                github_assets.sync(self.EDITOR_REPO, self.EDITOR_REF, ("map_editor_web/mod/",), self.editor_root,
+                                   fallback_files=("map_editor_web/mod/flip_ramp_tiles.tar.xz",))
+            except Exception:
+                if not self._mod_ready():
+                    return
+            engine.ensure_tile_mod_async(self.editor_root)
+        threading.Thread(target=work, name="tile-mod-sync", daemon=True).start()
+
+    def set_game_dir(self, path):
+        valid = super().set_game_dir(path)
+        if self._engine is not None:
+            self._engine.set_game_dir(valid)
+        return valid
+
+    def _cleanup_old_launcher_exe(self):
+        """이전 통합런처(v1.0.2 이하)가 받아 두던 라크무 런처 exe 정리 — 이제 쓰지 않는다."""
+        for old in self.base_dir.glob("RhakMuLauncher_v*.exe"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        for key in ("module_exe", "module_version", "arena_api", "arena_info"):
+            self.state.pop(key, None)
+
+    # ── 버전 / 업데이트 내역 ─────────────────────────────
+    def engine_info(self) -> dict:
+        from . import rhakmu_engine
+        return rhakmu_engine.upstream()
+
+    def module_version(self) -> str:
+        return str(self.engine_info().get("launcher_version", ""))
 
     def notes(self) -> str:
-        info = self.state.get("arena_info") or {}
-        if info.get("notes"):
-            return info["notes"]
-        if self.module_exe and not self.arena_supported():
-            return (f"받아 둔 라크무 런처 v{self.module_version()}는 아직 통합런처 연동(arena_api)을 지원하지 않습니다.\n\n"
-                    "연동 기능이 들어간 라크무 런처가 배포되면 자동으로 업데이트되며,\n"
-                    "그때부터 이곳에 업데이트 내역이 표시되고 게임을 바로 실행할 수 있습니다.")
-        return "라크무 런처 정보를 불러오는 중입니다…\n\n인터넷 연결을 확인한 뒤 '런처 업데이트 확인'을 눌러 주세요."
+        try:
+            from . import rhakmu_engine
+            return rhakmu_engine.core().NOTES
+        except Exception as exc:  # noqa: BLE001
+            return f"업데이트 내역을 불러오지 못했습니다: {exc}"
+
+    def check_module_update(self, progress=None) -> str:
+        """라크무 런처(new-rakum)의 최신 버전과 통합런처에 들어 있는 라크무 엔진 버전을 비교한다."""
+        info = fetch_json(VERSION_URL)
+        latest = str(info.get("launcher_version", ""))
+        mine = self.module_version()
+        if not latest:
+            raise RuntimeError("라크무 런처 버전 정보를 읽지 못했습니다.")
+        self.state["upstream_version"] = latest
+        self.save()
+        if version_key(latest) > version_key(mine):
+            return (f"라크무 런처 v{latest} 가 나왔습니다 (통합런처의 라크무 엔진: v{mine}).\n"
+                    "자동으로 통합런처 새 버전이 만들어지며, '통합런처 업데이트'로 받으면 반영됩니다.")
+        return f"라크무 엔진이 최신입니다 (v{mine})."
 
     # ── 실행 ─────────────────────────────────────────────
-    def _require_bridge(self):
-        if not self.module_exe:
-            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'런처 업데이트 확인'을 눌러 주세요.")
-        if not self.arena_supported():
-            raise NotReady("통합런처 연동이 들어간 라크무 런처가 아직 배포되지 않았습니다.\n"
-                           f"현재 라크무 런처: v{self.module_version()}")
-        return self.module_exe
-
     def launch(self, action, resolution, ip=None):
-        """(프로세스, 바로 게임을 띄웠는지).
-
-        연동 전 라크무 런처는 게임을 직접 띄울 수 없다: 실행 직전 패치·게임판 맞춤·서버 주소를
-        라크무 런처가 해야 하므로, 설치 경로를 미리 넣어 둔 라크무 런처 창을 연다."""
-        if not self.module_exe:
-            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'라크무 런처 업데이트'를 눌러 주세요.")
-        exe = self.module_exe
-        if self.arena_supported():
-            return self._popen([exe, "--arena-launch", action, "--game-dir", self.game_dir,
-                                "--resolution", resolution or self.default_resolution], exe.parent), True
-        self._write_rhakmu_game_dir()
-        return self._popen([exe], exe.parent), False
-
-    def _write_rhakmu_game_dir(self):
-        """라크무 런처 설정(%LOCALAPPDATA%\\RhakMu\\launcher_config.json)의 game_dir 만 바꾼다."""
-        root = os.environ.get("LOCALAPPDATA")
-        if not root or not self.game_dir:
-            return
-        path = Path(root) / "RhakMu" / "launcher_config.json"
-        try:
-            cfg = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
-            if not isinstance(cfg, dict):
-                return
-        except (OSError, ValueError):
-            return                                   # 읽을 수 없는 설정은 건드리지 않는다
-        if cfg.get("game_dir") == str(self.game_dir):
-            return
-        cfg["game_dir"] = str(self.game_dir)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".arena.tmp")
-            tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, path)
-        except OSError:
-            pass
+        """(손잡이, True). 라크무 런처의 실행 과정을 통합런처 안에서 그대로 수행한다."""
+        if not self.game_dir:
+            raise NotReady("먼저 라크무 설치 경로를 지정하세요.")
+        engine = self.engine()
+        if engine.game_running():
+            raise NotReady("라크무가 이미 실행 중입니다. 게임을 끈 뒤 다시 실행하세요.")
+        engine.play(action, resolution or self.default_resolution)
+        return GameHandle(engine), True
 
     # ── 리플레이 ─────────────────────────────────────────
     RACES = ("위국군", "아스트리아", "바르바로이")
 
     def replay_dirs(self) -> list[Path]:
-        """리플레이가 저장되는 폴더들: 통합런처가 받은 라크무 런처 + 따로 쓰던 라크무 런처."""
-        dirs = [modules_dir(self.id) / "replays"]
+        """리플레이 폴더: 통합런처(라크무 엔진)가 기록한 곳 + 따로 쓰던 라크무 런처 폴더."""
+        dirs = [self.base_dir / "replays"]
         exe = _registered_replay_launcher()
         if exe:
             dirs.append(Path(exe).parent / "replays")
@@ -218,19 +210,17 @@ class RhakMu(GameModule):
         except (OSError, ValueError, EOFError):
             row["ok"] = False
         if not row["date"]:
-            import time
             row["date"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
         return row
 
     def play_replay(self, path):
-        if not self.module_exe:
-            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'라크무 런처 업데이트'를 눌러 주세요.")
-        exe = self.module_exe
-        if self.arena_supported():
-            return self._popen([exe, "--arena-play-replay", str(path), "--game-dir", self.game_dir], exe.parent)
-        return self._popen([exe, str(path)], exe.parent)     # 연동 전 라크무 런처: 런처 창과 함께 재생
+        if not self.game_dir:
+            raise NotReady("먼저 라크무 설치 경로를 지정하세요.")
+        engine = self.engine()
+        engine.play_replay_file(path)
+        return GameHandle(engine)
 
-    # ── 맵 에디터 (통합런처가 직접 실행) ─────────────────────
+    # ── 맵 에디터 ─────────────────────────────────────────
     EDITOR_REPO, EDITOR_REF = "japanoxx-afk/new-rakum", "main"
     EDITOR_PREFIXES = ("map_editor_web/editor/RhakMuMapEditor.html",
                        "map_editor_web/editor/tiles/", "map_editor_web/mod/")
@@ -241,14 +231,16 @@ class RhakMu(GameModule):
 
     @property
     def editor_root(self) -> Path:
-        return modules_dir(self.id) / "map_editor"
+        return self.base_dir / "map_editor"
+
+    def _mod_ready(self) -> bool:
+        return (self.editor_root / "map_editor_web" / "mod" / "flip_ramp_tiles.tar.xz").is_file()
 
     def open_map_editor(self, progress=None):
-        """에디터 데이터 준비 → 상하대칭 타일 모드 설치·갱신 → 로컬 웹 서버 → 브라우저.
-
-        라크무 런처를 띄우지 않는다. 서버는 통합런처 프로세스 안에서 돈다 (127.0.0.1:47231)."""
+        """에디터 데이터 준비 → 타일 모드 설치·갱신 → 로컬 웹 서버(통합런처 안) → 브라우저."""
         from arena_core import github_assets
-        from . import rhakmu_map_editor as editor
+        from . import rhakmu_engine
+        editor = rhakmu_engine.core().map_editor_web
 
         game = self.game_dir
         if not game:
@@ -280,9 +272,13 @@ class RhakMu(GameModule):
     def stop_services(self):
         if self._editor is not None:
             self._editor.stop()
+        if self._engine is not None:
+            self._engine.shutdown()
+            self._engine = None
+
 
 def _registered_replay_launcher():
-    """.rkr 더블클릭에 연결된 라크무 런처 exe (라크무 런처가 켤 때마다 HKCU 에 등록)."""
+    """.rkr 더블클릭에 연결된 라크무 런처 exe (따로 쓰던 라크무 런처의 리플레이 폴더를 찾기 위해)."""
     if os.name != "nt":
         return None
     try:

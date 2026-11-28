@@ -75,6 +75,11 @@ class ArenaApp(tk.Tk):
 
         self._style()
         self._build_shell()
+        for m in self.modules:          # 게임별 백그라운드 기능(리플레이 기록·업로드·알림 등) 시작
+            try:
+                m.attach(self)
+            except Exception:
+                pass
         sel = self.settings.get("selected", "rhakmu")
         self.select(next((m for m in self.modules if m.id == sel and m.available), self.modules[0]))
         self.after(100, self._pump)
@@ -254,7 +259,7 @@ class ArenaApp(tk.Tk):
             self.play_buttons.append(b)
 
         ver = m.module_version()
-        info = f"런처 v{ver}" if ver else "런처 확인 중"
+        info = f"{m.name} 엔진 v{ver} (통합런처 내장)" if ver else ""
         tk.Label(box, text=info, bg=C["panel"], fg=C["muted"], font=font(9), anchor="w").pack(fill="x", pady=(10, 0))
         path = tk.Label(box, text=f"설치 위치: {m.game_dir}", bg=C["panel"], fg=C["dim"], font=font(8),
                         anchor="w", cursor="hand2", wraplength=self.px(330), justify="left")
@@ -272,7 +277,7 @@ class ArenaApp(tk.Tk):
         actions = tk.Frame(right, bg=C["bg"])
         actions.pack(fill="x")
         self.action_buttons = []
-        for text, cmd in ((f"⟳  {m.name} 런처 업데이트", self.on_check_update),
+        for text, cmd in ((f"⟳  {m.name} 업데이트 확인", self.on_check_update),
                           ("▶  리플레이", self.on_replay),
                           ("🗺  맵 에디터", self.on_map_editor)):
             b = FlatButton(actions, text=text, command=cmd, variant="card", size=10)
@@ -288,7 +293,7 @@ class ArenaApp(tk.Tk):
         tk.Label(head, text="업데이트 내역", bg=C["panel"], fg=C["blue"], font=font(10, "bold"),
                  anchor="w").pack(fill="x")
         ver = m.module_version()
-        title = f"{m.name} 런처 v{ver}" if ver else f"{m.name} 런처"
+        title = f"{m.name} v{ver}" if ver else m.name
         tk.Label(head, text=title, bg=C["panel"], fg=C["text"], font=font(16, "bold"), anchor="w").pack(fill="x")
         tk.Frame(card, bg=C["line"], height=1).pack(fill="x", padx=24)
         wrap = tk.Frame(card, bg=C["panel"], padx=24, pady=14)
@@ -485,13 +490,13 @@ class ArenaApp(tk.Tk):
                                    f")을 찾지 못했습니다.\n위치: {search_from}")
             m.set_game_dir(game_dir)
             zip_path.unlink(missing_ok=True)
-            if getattr(m, "module_exe", "n/a") is None:
-                progress(0, 0, "게임 런처 준비 중…")
-                m.check_module_update(progress)
             return game_dir
 
-        self.run_task(f"{m.name} 설치 준비 중…", work,
-                      lambda d: alert(self, "설치 완료", f"{m.name} 설치가 끝났습니다.\n\n설치 위치: {d}", "ok"))
+        def installed(d):
+            m.attach(self)              # 엔진(리플레이 기록 등) 시작
+            alert(self, "설치 완료", f"{m.name} 설치가 끝났습니다.\n\n설치 위치: {d}", "ok")
+
+        self.run_task(f"{m.name} 설치 준비 중…", work, installed)
 
     def on_change_path(self):
         m = self.current
@@ -505,42 +510,39 @@ class ArenaApp(tk.Tk):
                           initial=m.guess_existing_dir() or str(default_install_root()), must=must)
         if path:
             m.set_game_dir(path)
+            m.attach(self)
             self.status.set(f"설치 경로를 저장했습니다: {m.game_dir}")
             self.render()
 
     # ── 실행 ─────────────────────────────────────────────
     def on_play(self, action):
+        """게임 실행 — 통합런처 안에서 직접 (라크무 런처의 실행 과정을 그대로 수행).
+        게임 코드가 Tk 대화상자·타이머를 쓰므로 화면 스레드에서 실행한다."""
         m = self.current
-        if m.id in self.running:
+        if m.id in self.running or self.busy:
             return
         res = m.state.get("resolution", m.default_resolution)
-
-        def work(progress, cancelled):
-            # 실행 직전 최신 런처 확인 (오프라인이면 받아 둔 런처로 진행)
-            try:
-                self.catalog, _ = updater.load_catalog(online=True)
-                m.check_module_update(progress)
-            except Exception:
-                if not getattr(m, "module_exe", None):
-                    raise
-            progress(0, 0, f"{m.name} 실행 준비 중…")
-            return m.launch(action, res)
-
         label = dict(m.play_actions).get(action, "게임 시작")
-
-        def started(result):
-            proc, direct = result
-            self.running[m.id] = proc
-            if direct:
-                self.status.set(f"{m.name} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
+        self.status.set(f"{m.name} {label} 준비 중… (게임 파일 확인·패치 적용)")
+        for b in getattr(self, "play_buttons", []):
+            b.set_enabled(False)
+        self.update_idletasks()
+        try:
+            handle, _direct = m.launch(action, res)
+        except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ == "Reported":      # 게임 쪽 코드가 이미 오류 창을 보여 줌
+                self.status.set(f"{m.name} 실행 중단: {exc}")
+            elif isinstance(exc, NotReady):
+                alert(self, label, str(exc))
+                self.status.set("준비 완료")
             else:
-                self.status.set(f"{m.name} 런처 창이 열렸습니다 — 그 창에서 '{label}'을 눌러 주세요.")
-                alert(self, label,
-                      f"{m.name} 런처 창을 열었습니다. 설치 경로는 미리 넣어 두었으니\n"
-                      f"그 창 아래쪽의 '{label}' 버튼을 눌러 시작하세요.\n\n"
-                      "(통합런처 연동이 들어간 라크무 런처 v0.9116 이 배포되면 이 버튼으로 바로 실행됩니다)")
-
-        self.run_task(f"{m.name} 실행 준비 중…", work, started, show_progress=False)
+                alert(self, label, f"게임을 실행하지 못했습니다.\n{exc}", "error")
+                self.status.set("오류가 발생했습니다.")
+            self.render()
+            return
+        self.running[m.id] = handle
+        self.status.set(f"{m.name} {label} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
+        self.render()
 
     def on_check_update(self):
         m = self.current
@@ -553,12 +555,12 @@ class ArenaApp(tk.Tk):
                 raise RuntimeError(f"업데이트 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.\n({exc})")
 
         def done(msg):
-            alert(self, f"{m.name} 런처 업데이트", msg, "ok")
+            alert(self, f"{m.name} 업데이트 확인", msg, "ok")
             latest = updater.arena_update_available(self.catalog)
             if latest:
                 self._mark_arena_update(latest)
 
-        self.run_task(f"{m.name} 런처 업데이트 확인 중…", work, done)
+        self.run_task(f"{m.name} 업데이트 확인 중…", work, done)
 
     # ── 통합런처 자체 업데이트 ─────────────────────────────
     def on_check_arena_update(self):
@@ -702,15 +704,50 @@ class ReplayWindow(tk.Toplevel):
         if not sel:
             return
         row = self.rows[sel[0]]
+        if self.m.id in self.app.running:
+            alert(self, "리플레이", "게임이 실행 중입니다. 게임을 끈 뒤 다시 재생하세요.")
+            return
         try:
-            self.m.play_replay(row["path"])
+            handle = self.m.play_replay(row["path"])
+            if handle is not None:
+                self.app.running[self.m.id] = handle
+                self.app.render()
             self.app.status.set(f"리플레이 재생: {row['map']} ({row['date']})")
         except NotReady as exc:
             alert(self, "리플레이", str(exc))
         except Exception as exc:  # noqa: BLE001
-            alert(self, "리플레이", str(exc), "error")
+            if type(exc).__name__ != "Reported":          # Reported = 게임 쪽 코드가 이미 오류 창을 보여 줌
+                alert(self, "리플레이", str(exc), "error")
+
+def self_test(out_path):
+    """배포 전 검사 (CI): 패키지된 exe 안에서 라크무 엔진과 데이터 파일이 제대로 들어 있는지."""
+    import json
+    result = {"arena_version": ARENA_VERSION, "ok": False}
+    try:
+        from arena_games import rhakmu_engine
+        L = rhakmu_engine.core()
+        result["engine"] = rhakmu_engine.upstream().get("launcher_version")
+        result["launcher_version"] = L.APP_VERSION
+        result["viewport"] = L.viewport_patch.manifest().get("version")
+        result["minimap"] = L.minimap_patch.manifest().get("version")
+        result["game_1000d"] = bool(L.game_version.bundled_path()) if hasattr(L.game_version, "bundled_path") else None
+        res = L.get_resource_dir()
+        result["cnc_ddraw"] = os.path.isfile(os.path.join(res, "cnc_ddraw", "ddraw.dll"))
+        result["rkp2p"] = os.path.isfile(os.path.join(res, "rkp2p", "TG_Net.dll"))
+        result["notes"] = bool(L.NOTES)
+        result["ok"] = (result["engine"] == L.APP_VERSION and result["viewport"] == 10 and result["minimap"] == 1
+                        and result["cnc_ddraw"] and result["rkp2p"] and result["notes"]
+                        and result["game_1000d"] is not False)
+    except Exception as exc:  # noqa: BLE001
+        result["error"] = repr(exc)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
+    return 0 if result["ok"] else 1
+
 
 def main():
+    if "--self-test" in sys.argv:
+        sys.exit(self_test(sys.argv[sys.argv.index("--self-test") + 1]))
     if os.name == "nt":
         try:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)

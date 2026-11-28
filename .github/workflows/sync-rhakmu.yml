@@ -1,0 +1,115 @@
+# 라크무 런처(new-rakum) 자동 반영.
+#
+# 한 시간마다 new-rakum 의 version.json 을 본다. 라크무 런처 버전이 통합런처에 들어 있는
+# 라크무 엔진(arena_games/rhakmu_core/UPSTREAM.json)보다 새로우면:
+#   1) tools/sync_rhakmu.py 로 소스·데이터를 다시 옮겨 온다
+#   2) Windows 에서 테스트 (계약 검사 포함 — 라크무 쪽 변경이 통합런처와 안 맞으면 여기서 멈춘다)
+#   3) ARENA_VERSION 을 올린 커밋을 만든다. 그다음은 저장소 변수 RHAKMU_AUTO_RELEASE 에 따라:
+#      - 'true'  : main 에 올리고 release.yml 실행 → 새 RTS-Arena Release + arena.json (완전 자동)
+#      - 그 밖(기본): sync/rhakmu-v<버전> 브랜치에 올리고 이슈로 알림 → 사람이 병합하면 release.yml 이 배포
+# 사용자 런처는 시작할 때(또는 '통합런처 업데이트' 버튼) 새 버전을 안내하고 스스로 교체한다.
+# 실패하면 이슈를 열어 알린다.
+name: Sync RhakMu launcher
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "버전이 같아도 다시 옮겨 오기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: sync-rhakmu
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compare versions
+        id: cmp
+        shell: python
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          import json, os, time, urllib.request
+          url = "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json?t=%d" % time.time()
+          up = json.load(urllib.request.urlopen(url, timeout=30))["launcher_version"]
+          mine = json.load(open("arena_games/rhakmu_core/UPSTREAM.json", encoding="utf-8"))["launcher_version"]
+          key = lambda v: tuple(int(x) for x in v.split("."))
+          go = key(up) > key(mine) or os.environ.get("FORCE") == "true"
+          print(f"new-rakum launcher v{up} / RTS-Arena engine v{mine} -> sync: {go}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"upstream={up}\nmine={mine}\ngo={str(go).lower()}\n")
+
+      - name: Fetch new-rakum
+        if: steps.cmp.outputs.go == 'true'
+        run: git clone --depth 1 https://github.com/japanoxx-afk/new-rakum.git upstream
+
+      - name: Sync source
+        if: steps.cmp.outputs.go == 'true'
+        run: python tools/sync_rhakmu.py upstream
+
+      - name: Tests (contract check against the new RhakMu source)
+        if: steps.cmp.outputs.go == 'true'
+        run: |
+          python -m pip install --upgrade pip sv-ttk
+          python -m unittest discover -s tests -v
+
+      - name: Commit, then release or ask for review
+        if: steps.cmp.outputs.go == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO: ${{ vars.RHAKMU_AUTO_RELEASE }}
+        run: |
+          Remove-Item -Recurse -Force upstream
+          $engine = (Get-Content arena_games/rhakmu_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
+          $new = python tools/release_meta.py bump
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A arena_games/rhakmu_core arena_core/__init__.py
+          git commit -m "라크무 런처 v$engine 반영 → RTS-Arena v$new"
+          if ($env:AUTO -eq 'true') {
+            git push origin HEAD:main
+            # GITHUB_TOKEN 으로 push 하면 다른 워크플로가 자동으로 돌지 않으므로 직접 실행한다
+            gh workflow run release.yml --ref main
+            "auto release: RTS-Arena v$new"
+          } else {
+            $branch = "sync/rhakmu-v$engine"
+            git push --force origin "HEAD:refs/heads/$branch"
+            $title = "라크무 런처 v$engine 반영 준비됨 (RTS-Arena v$new)"
+            $open = gh issue list --state open --search "$title in:title" --json number --jq 'length'
+            if ($open -eq '0') {
+              gh issue create --title $title --body "new-rakum 의 라크무 런처 v$engine 소스를 옮겨 왔고 Windows 테스트(계약 검사 포함)를 통과했습니다.`n`n- 변경 보기 / 병합: ${{ github.server_url }}/${{ github.repository }}/compare/main...$branch`n- main 에 병합하면 release.yml 이 RTS-Arena v$new 를 배포하고, 사용자 런처가 업데이트를 안내합니다.`n- 완전 자동 배포를 원하면 저장소 Settings → Variables 에 RHAKMU_AUTO_RELEASE = true 를 추가하세요."
+            }
+            "review requested: $branch"
+          }
+
+      - name: Report failure
+        if: failure()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $title = "라크무 런처 v${{ steps.cmp.outputs.upstream }} 자동 반영 실패"
+          $open = gh issue list --state open --search "$title in:title" --json number --jq 'length'
+          if ($open -eq '0') {
+            gh issue create --title $title --body "Sync RhakMu launcher 워크플로가 실패했습니다: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`n`n라크무 쪽 변경이 통합런처 연결부(arena_games/rhakmu_engine.py)와 맞지 않을 수 있습니다. 테스트 출력의 '추가해야 할' 항목을 확인하세요."
+          }

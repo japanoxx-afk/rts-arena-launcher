@@ -1,9 +1,9 @@
 # RTS-Arena 통합런처 빌드·배포.
 #
-# 배포: arena_core/__init__.py 의 ARENA_VERSION 을 올려 main 에 push 하면 끝.
-#   → Windows 에서 테스트·빌드 → 그 버전의 Release(v<버전>)가 아직 없으면
-#     태그 v<버전> 과 Release 를 만들고 RTS-Arena.exe 를 첨부한다.
-#   버전을 안 올린 push 는 테스트·빌드만 한다 (Release 는 그대로).
+# - main 에 push(또는 수동/자동 실행)될 때마다 Windows 에서 테스트·빌드한다.
+# - ARENA_VERSION 의 Release(v<버전>)가 아직 없으면: 태그와 Release 를 만들고 RTS-Arena.exe 를 올린 뒤,
+#   arena.json(통합런처 최신 버전·주소·크기·SHA256)을 갱신해 main 에 올린다 → 사용자 런처가 업데이트를 안내.
+# - 라크무 런처가 새 버전을 내면 sync-rhakmu.yml 이 소스를 옮겨 오고 버전을 올린 뒤 이 워크플로를 실행한다.
 name: Build & Release
 
 on:
@@ -15,34 +15,69 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang
+
+      - name: Build rkp2p (hole punching TG_Net.dll)
+        run: python arena_games/rhakmu_core/rkp2p/build.py
+
+      - name: Arena upload token
+        shell: pwsh
+        env:
+          ARENA_UPLOAD_TOKEN: ${{ secrets.ARENA_UPLOAD_TOKEN }}
+        run: |
+          # 라크무 전적 사이트 업로드 토큰 (저장소에는 넣지 않는다)
+          if ($env:ARENA_UPLOAD_TOKEN) {
+            python -c "import os; print('ARENA_TOKEN = %r' % os.environ['ARENA_UPLOAD_TOKEN'], file=open('arena_games/rhakmu_core/arena_secret.py', 'w', encoding='utf-8'))"
+            "arena_secret.py written"
+          } else { "ARENA_UPLOAD_TOKEN secret not set: replay uploads will be sent without a token" }
 
       - name: Tests
         run: python -m unittest discover -s tests -v
 
       - name: Read version
         id: ver
-        shell: python
+        shell: pwsh
         run: |
-          import os, re
-          src = open("arena_core/__init__.py", encoding="utf-8").read()
-          version = re.search(r'ARENA_VERSION = "([^"]+)"', src).group(1)
-          print("ARENA_VERSION", version)
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"tag=v{version}\n")
+          $v = python tools/release_meta.py version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "tag=v$v" >> $env:GITHUB_OUTPUT
 
       - name: Build exe
+        run: python -m PyInstaller --noconfirm --clean RTSArena.spec
+
+      - name: Self-test exe (RhakMu engine and data inside the package)
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip pyinstaller
-          python -m PyInstaller --noconfirm --clean RTSArena.spec
+          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--self-test', "$PWD\selftest.json" -PassThru -Wait
+          Get-Content selftest.json
+          if ($p.ExitCode -ne 0) { throw "self-test failed" }
+
+      - name: Smoke-start exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/RTS-Arena.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "RTS-Arena.exe exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          "RTS-Arena.exe stayed up"
 
       - name: Hash
         id: hash
@@ -59,25 +94,35 @@ jobs:
           name: RTS-Arena
           path: dist/RTS-Arena.exe
 
-      - name: Publish release (new version only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Publish release and catalog (new version only)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $env:TAG already exists - skipping (bump ARENA_VERSION to publish)"
             exit 0
           }
+          $engine = (Get-Content arena_games/rhakmu_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
           $notes = @"
           RTS-Arena Launcher $env:TAG
 
+          - 라크무 엔진: 라크무 런처 v$engine 소스 내장
           - 크기: ${{ steps.hash.outputs.size }} bytes
           - SHA256: ${{ steps.hash.outputs.sha }}
-
-          arena.json 의 arena_size / arena_sha256 에 위 값을 넣으면 자체 업데이트 때 무결성 검사를 합니다.
           "@
-          gh release create $env:TAG dist/RTS-Arena.exe --target $env:GITHUB_SHA --title "RTS-Arena Launcher $env:TAG" --notes $notes
-          exit $LASTEXITCODE
+          gh release create $env:TAG dist/RTS-Arena.exe --target $(git rev-parse HEAD) --title "RTS-Arena Launcher $env:TAG" --notes $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # 사용자 런처가 읽는 arena.json 을 새 Release 로 (Release 가 생긴 뒤에 바꿔야 404 가 없다)
+          git fetch origin main
+          git checkout -B main origin/main
+          python tools/release_meta.py catalog $env:VER ${{ steps.hash.outputs.size }} ${{ steps.hash.outputs.sha }}
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add arena.json
+          git commit -m "arena.json: $env:TAG [skip ci]"
+          git push origin main

@@ -1,7 +1,3 @@
-# 출처: japanoxx-afk/new-rakum map_editor_web.py (main e755857) — 그대로 옮김.
-# 통합런처는 이 코드를 자기 프로세스에서 직접 돌린다 (라크무 런처를 띄우지 않음).
-# 에디터 데이터(map_editor_web/editor, mod)는 실행 때 new-rakum 에서 받아 캐시한다 (arena_core.github_assets).
-# 라크무 쪽 map_editor_web.py 의 API 가 바뀌면 이 파일도 같이 맞춘다.
 """라크무 웹 맵 에디터 연동 (런처 내장).
 
 - 에디터(HTML + 타일 아틀라스)를 로컬 HTTP 서버(127.0.0.1:47231)로 띄우고 브라우저로 연다.

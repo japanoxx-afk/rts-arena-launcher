@@ -3,3 +3,8 @@ __pycache__/
 build/
 dist/
 *.spec.bak
+# 빌드 때만 생기는 파일
+arena_games/rhakmu_core/arena_secret.py
+arena_games/rhakmu_core/rkp2p/TG_Net.dll
+arena_games/rhakmu_core/rkp2p/test/*.dll
+arena_games/rhakmu_core/rkp2p/test/*.exe
