@@ -1,14 +1,14 @@
 # RTS-Arena 통합런처 빌드·배포.
 #
-# 배포:  git tag v1.0.1 && git push origin v1.0.1
-#   → Windows 에서 테스트·빌드 → GitHub Release 에 RTS-Arena.exe 첨부
-#   (태그 버전은 arena_core/__init__.py 의 ARENA_VERSION 과 같아야 한다)
+# 배포: arena_core/__init__.py 의 ARENA_VERSION 을 올려 main 에 push 하면 끝.
+#   → Windows 에서 테스트·빌드 → 그 버전의 Release(v<버전>)가 아직 없으면
+#     태그 v<버전> 과 Release 를 만들고 RTS-Arena.exe 를 첨부한다.
+#   버전을 안 올린 push 는 테스트·빌드만 한다 (Release 는 그대로).
 name: Build & Release
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -28,16 +28,16 @@ jobs:
       - name: Tests
         run: python -m unittest discover -s tests -v
 
-      - name: Check tag matches ARENA_VERSION
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Read version
+        id: ver
         shell: python
         run: |
-          import os, re, sys
+          import os, re
           src = open("arena_core/__init__.py", encoding="utf-8").read()
           version = re.search(r'ARENA_VERSION = "([^"]+)"', src).group(1)
-          tag = os.environ["GITHUB_REF_NAME"].removeprefix("v")
-          print("ARENA_VERSION", version, "tag", tag)
-          sys.exit(0 if version == tag else "tag and ARENA_VERSION differ")
+          print("ARENA_VERSION", version)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"tag=v{version}\n")
 
       - name: Build exe
         run: |
@@ -59,18 +59,25 @@ jobs:
           name: RTS-Arena
           path: dist/RTS-Arena.exe
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish release (new version only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:TAG already exists - skipping (bump ARENA_VERSION to publish)"
+            exit 0
+          }
           $notes = @"
-          RTS-Arena Launcher $env:GITHUB_REF_NAME
+          RTS-Arena Launcher $env:TAG
 
           - 크기: ${{ steps.hash.outputs.size }} bytes
           - SHA256: ${{ steps.hash.outputs.sha }}
 
           arena.json 의 arena_size / arena_sha256 에 위 값을 넣으면 자체 업데이트 때 무결성 검사를 합니다.
           "@
-          gh release create $env:GITHUB_REF_NAME dist/RTS-Arena.exe --title "RTS-Arena Launcher $env:GITHUB_REF_NAME" --notes $notes
+          gh release create $env:TAG dist/RTS-Arena.exe --target $env:GITHUB_SHA --title "RTS-Arena Launcher $env:TAG" --notes $notes
+          exit $LASTEXITCODE

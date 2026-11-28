@@ -2,8 +2,8 @@
 
 > **다운로드: [최신 RTS-Arena.exe](https://github.com/japanoxx-afk/rts-arena-launcher/releases/latest/download/RTS-Arena.exe)**
 >
-> 전적 웹 사이트([rtsarena](https://github.com/japanoxx-afk/rtsarena))와 별개 저장소. 배포는 `v<버전>` 태그 →
-> GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 테스트·빌드하고 Release 에 `RTS-Arena.exe` 를 올린다.
+> 전적 웹 사이트([rtsarena](https://github.com/japanoxx-afk/rtsarena))와 별개 저장소. 버전을 올려 main 에 push 하면
+> GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 테스트·빌드하고 `v<버전>` Release 에 `RTS-Arena.exe` 를 올린다.
 
 라크무 · 태조왕건 · 삼국지 천명2 런처를 하나로 묶는 배틀넷 스타일 통합런처입니다.
 1차 버전은 **라크무**를 지원하고, 나머지 두 게임은 상단 게임 바에 '준비 중'으로 표시됩니다.
@@ -64,7 +64,7 @@ build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 
 
 1. `arena_core/__init__.py` 의 `ARENA_VERSION` 을 올린다 (예: 1.0.1).
 2. `arena.json` 의 `arena_version` 과 `arena_url`(태그 이름 포함)을 같은 버전으로 맞춘다.
-3. main 에 올린 뒤 `git tag v1.0.1 && git push origin v1.0.1`
+3. main 에 push 한다. 그 버전의 Release 가 없으면 Actions 가 태그 `v1.0.1` 과 Release 를 자동으로 만든다.
 4. Actions 가 Release 를 만들면, Release 설명의 크기·SHA256 을 `arena.json` 의 `arena_size` / `arena_sha256` 에 넣어 main 에 올린다.
    이미 설치된 통합런처는 다음 실행 때 새 버전을 안내하고 스스로 교체한다.
 
