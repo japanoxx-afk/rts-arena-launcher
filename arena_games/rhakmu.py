@@ -8,13 +8,20 @@
   --arena-info <out.json>                       버전·업데이트 내역·지원 기능
   --arena-launch single|multi --game-dir D --resolution R
         (멀티는 라크무 런처에 저장된 서버 IP — 기본값 공식 프리서버 — 를 그대로 사용)
-  --arena-replay --game-dir D
-  --arena-editor --game-dir D
+  --arena-play-replay <file.rkr> --game-dir D   리플레이를 게임 화면으로 재생 (창 없이)
+  --arena-editor --game-dir D                   맵 에디터(브라우저) + 작은 상태 창
+
+리플레이 목록은 통합런처가 직접 보여 준다 (.rkr = gzip JSON 줄, 첫 줄이 머리).
+연동 전 라크무 런처에서도 재생은 된다: 모든 라크무 런처는 `RhakMuLauncher.exe <file.rkr>` 로
+리플레이를 게임 화면으로 재생한다 (이 경우 라크무 런처 창이 함께 뜬다).
 
 연동 여부는 라크무 version.json 의 "arena_api" 값(1 이상)으로 판단한다. 이 값이 없는
 구버전 라크무 런처는 절대 숨김 인자로 실행하지 않는다 (일반 런처 창이 떠 버리므로).
 """
+import gzip
 import json
+import os
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path
@@ -132,10 +139,82 @@ class RhakMu(GameModule):
         return self._popen([exe, "--arena-launch", action, "--game-dir", self.game_dir,
                             "--resolution", resolution or self.default_resolution], exe.parent)
 
-    def open_replay(self):
-        exe = self._require_bridge()
-        return self._popen([exe, "--arena-replay", "--game-dir", self.game_dir], exe.parent)
+    # ── 리플레이 ─────────────────────────────────────────
+    RACES = ("위국군", "아스트리아", "바르바로이")
 
+    def replay_dirs(self) -> list[Path]:
+        """리플레이가 저장되는 폴더들: 통합런처가 받은 라크무 런처 + 따로 쓰던 라크무 런처."""
+        dirs = [modules_dir(self.id) / "replays"]
+        exe = _registered_replay_launcher()
+        if exe:
+            dirs.append(Path(exe).parent / "replays")
+        out = []
+        for d in dirs:
+            try:
+                key = d.resolve()
+            except OSError:
+                continue
+            if key not in [o.resolve() for o in out]:
+                out.append(d)
+        return out
+
+    def list_replays(self) -> list[dict]:
+        rows = []
+        for d in self.replay_dirs():
+            if not d.is_dir():
+                continue
+            for path in d.glob("*.rkr"):
+                rows.append(self._replay_row(path))
+        rows.sort(key=lambda r: r["mtime"], reverse=True)
+        return rows
+
+    def _replay_row(self, path: Path) -> dict:
+        st = path.stat()
+        row = {"path": path, "mtime": st.st_mtime, "date": "", "map": path.stem, "players": "", "ok": True}
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                h = json.loads(f.readline())
+            row["date"] = str(h.get("date", "")).replace("T", " ")[:16]
+            row["map"] = Path(str(h.get("map", "")).replace("\\", "/")).stem or path.stem
+            row["players"] = ",  ".join(
+                f"{p.get('name', '?')} ({self.RACES[p['race']] if p.get('race') in (0, 1, 2) else '?'})"
+                for p in h.get("players", []) if isinstance(p, dict))
+        except (OSError, ValueError, EOFError):
+            row["ok"] = False
+        if not row["date"]:
+            import time
+            row["date"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+        return row
+
+    def play_replay(self, path):
+        if not self.module_exe:
+            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'라크무 런처 업데이트'를 눌러 주세요.")
+        exe = self.module_exe
+        if self.arena_supported():
+            return self._popen([exe, "--arena-play-replay", str(path), "--game-dir", self.game_dir], exe.parent)
+        return self._popen([exe, str(path)], exe.parent)     # 연동 전 라크무 런처: 런처 창과 함께 재생
+
+    # ── 맵 에디터 ─────────────────────────────────────────
     def open_map_editor(self, progress=None):
-        exe = self._require_bridge()
-        return self._popen([exe, "--arena-editor", "--game-dir", self.game_dir], exe.parent)
+        if not self.module_exe:
+            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'라크무 런처 업데이트'를 눌러 주세요.")
+        exe = self.module_exe
+        if self.arena_supported():
+            return self._popen([exe, "--arena-editor", "--game-dir", self.game_dir], exe.parent), True
+        # 연동 전: 라크무 런처를 그대로 열어 '맵 에디터' 탭을 쓰게 한다
+        return self._popen([exe], exe.parent), False
+
+
+def _registered_replay_launcher():
+    """.rkr 더블클릭에 연결된 라크무 런처 exe (라크무 런처가 켤 때마다 HKCU 에 등록)."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Classes\RhakMu.Replay\shell\open\command") as k:
+            cmd = winreg.QueryValueEx(k, "")[0]
+        exe = shlex.split(cmd, posix=False)[0].strip('"')
+        return exe if os.path.isfile(exe) else None
+    except (OSError, ValueError, IndexError):
+        return None

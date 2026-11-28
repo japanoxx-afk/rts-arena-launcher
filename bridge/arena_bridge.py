@@ -9,6 +9,8 @@
   --arena-launch single|multi --game-dir <폴더> [--resolution 1280x720]
         게임을 실행하고, 게임이 끝날 때까지 백그라운드 기능을 유지한 뒤 종료한다.
         multi 는 라크무 런처에 저장된 서버 IP(기본: 공식 프리서버)를 사용한다.
+  --arena-play-replay <file.rkr> --game-dir <폴더>
+        리플레이를 게임 화면으로 재생한다 (라크무 런처 창 없이). 재생이 끝나면 종료.
   --arena-replay --game-dir <폴더>
         리플레이 목록 창만 띄운다 (라크무 런처의 리플레이 탭과 동일).
   --arena-editor --game-dir <폴더>
@@ -53,7 +55,7 @@ def write_info(path, g):
         "version": g["APP_VERSION"],
         "arena_api": ARENA_API,
         "notes": g["NOTES"],
-        "features": {"single": True, "multi": True, "replay": True, "map_editor": True,
+        "features": {"single": True, "multi": True, "replay": True, "replay_play": True, "map_editor": True,
                      "resolutions": list(RESOLUTIONS)},
     }
     pathlib.Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -151,6 +153,31 @@ class Bridge:
         app.mainloop()
         return 0 if state["seen"] else 1
 
+    def _watch_game(self, start_timeout=START_TIMEOUT, grace=AFTER_GAME_GRACE):
+        """게임이 뜨고 끝날 때까지 기다렸다가 정리한다. 게임을 띄웠으면 True."""
+        app, find = self.app, self.g["replay_memory"].find_game_pid
+        state = {"seen": False, "deadline": time.monotonic() + start_timeout, "ended": None}
+
+        def watch():
+            running = bool(find())
+            now = time.monotonic()
+            if running:
+                state["seen"] = True
+            elif state["seen"]:
+                state["ended"] = state["ended"] or now
+                if now - state["ended"] >= grace:
+                    return self.shutdown()
+            elif self.errors or now > state["deadline"]:
+                return self.shutdown()
+            app.after(1000, watch)
+        app.after(2000, watch)
+        app.mainloop()
+        return state["seen"]
+
+    def play_replay(self, path):
+        self.app.after(50, lambda: self.app._play_replay_ingame(pathlib.Path(path)))
+        return 0 if self._watch_game(grace=3) else 1
+
     # ── 리플레이 / 맵 에디터 창 ─────────────────────────
     def _window(self, title, size):
         win = self.tk.Toplevel(self.app)
@@ -198,6 +225,8 @@ def main(argv, g):
     bridge = Bridge(argv, g)
     if "--arena-launch" in argv:
         return bridge.launch(_arg(argv, "--arena-launch", "single"))
+    if "--arena-play-replay" in argv:
+        return bridge.play_replay(_arg(argv, "--arena-play-replay"))
     if "--arena-replay" in argv:
         return bridge.replay()
     if "--arena-editor" in argv:

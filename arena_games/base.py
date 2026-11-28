@@ -93,10 +93,18 @@ class GameModule:
     def launch(self, action: str, resolution: str | None, ip: str | None = None):
         raise NotReady("아직 지원하지 않습니다.")
 
-    def open_replay(self):
-        raise NotReady("리플레이 기능은 준비 중입니다.")
+    def list_replays(self) -> list:
+        """[{path, date, map, players, ok}] 최신순. 리플레이가 없는 게임은 NotReady."""
+        raise NotReady("이 게임은 리플레이를 지원하지 않습니다.")
+
+    def replay_dirs(self) -> list:
+        return []
+
+    def play_replay(self, path):
+        raise NotReady("리플레이 재생은 준비 중입니다.")
 
     def open_map_editor(self, progress=None):
+        """(프로세스, 바로 열렸는지)"""
         raise NotReady("맵 에디터는 준비 중입니다.")
 
     @staticmethod

@@ -108,6 +108,13 @@ class ArenaApp(tk.Tk):
         s.layout("Arena.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
             ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
         s.map("Arena.Vertical.TScrollbar", background=[("active", C["line"])])
+        s.configure("Arena.Treeview", background=C["card"], fieldbackground=C["card"], foreground=C["text"],
+                    bordercolor=C["card"], lightcolor=C["card"], darkcolor=C["card"],
+                    rowheight=self.px(30), font=font(10))
+        s.map("Arena.Treeview", background=[("selected", C["blue_dn"])], foreground=[("selected", "#ffffff")])
+        s.configure("Arena.Treeview.Heading", background=C["panel"], foreground=C["muted"], relief="flat",
+                    bordercolor=C["panel"], lightcolor=C["panel"], darkcolor=C["panel"], font=font(9, "bold"))
+        s.map("Arena.Treeview.Heading", background=[("active", C["panel"])])
 
     def _build_shell(self):
         # 상단 바: 로고 / 커뮤니티 아이콘
@@ -579,19 +586,115 @@ class ArenaApp(tk.Tk):
                       lambda r: self.destroy())
 
     def on_replay(self):
+        m = self.current
         try:
-            self.current.open_replay()
-            self.status.set("리플레이를 실행했습니다.")
+            rows = m.list_replays()
+        except NotReady as exc:
+            alert(self, "리플레이", str(exc))
+            return
+        ReplayWindow(self, m, rows)
+
+    def on_map_editor(self):
+        m = self.current
+
+        def done(result):
+            _proc, direct = result
+            if direct:
+                self.status.set("맵 에디터를 브라우저로 열었습니다.")
+            else:
+                alert(self, "맵 에디터",
+                      "라크무 런처 창을 열었습니다.\n위쪽 '맵 에디터' 탭에서 '맵 에디터 열기'를 눌러 주세요.\n\n"
+                      "(통합런처 연동이 들어간 라크무 런처가 배포되면 이 버튼으로 바로 열립니다)")
+        self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p), done, show_progress=False)
+
+
+class ReplayWindow(tk.Toplevel):
+    """리플레이 목록 (최신순). 더블클릭 또는 '재생' = 게임 화면으로 재생."""
+
+    def __init__(self, app, module, rows):
+        super().__init__(app, bg=C["panel"])
+        self.app, self.m = app, module
+        self.title(f"{module.name} 리플레이")
+        self.geometry(f"{app.px(860)}x{app.px(520)}")
+        self.minsize(app.px(640), app.px(360))
+        self.transient(app)
+
+        head = tk.Frame(self, bg=C["panel"], padx=20, pady=14)
+        head.pack(fill="x")
+        tk.Label(head, text=f"{module.name} 리플레이", bg=C["panel"], fg=C["text"],
+                 font=font(15, "bold")).pack(side="left")
+        self.count = tk.Label(head, text="", bg=C["panel"], fg=C["muted"], font=font(9))
+        self.count.pack(side="left", padx=10)
+        FlatButton(head, text="새로고침", command=self.refresh, size=9).pack(side="right")
+        FlatButton(head, text="폴더 열기", command=self.open_folder, size=9).pack(side="right", padx=6)
+
+        body = tk.Frame(self, bg=C["panel"], padx=20)
+        body.pack(fill="both", expand=True)
+        cols = ("date", "map", "players")
+        self.tree = ttk.Treeview(body, columns=cols, show="headings", style="Arena.Treeview",
+                                 selectmode="browse")
+        for c, t, w in (("date", "날짜", 140), ("map", "맵", 170), ("players", "참가자 (진영)", 420)):
+            self.tree.heading(c, text=t, anchor="w")
+            self.tree.column(c, width=app.px(w), anchor="w", stretch=(c == "players"))
+        sb = ttk.Scrollbar(body, orient="vertical", style="Arena.Vertical.TScrollbar", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<Double-1>", lambda e: self.play())
+        self.tree.bind("<Return>", lambda e: self.play())
+        self.empty = tk.Label(body, text="아직 저장된 리플레이가 없습니다.\n\n통합런처로 게임을 하면 경기마다 자동으로 저장됩니다.",
+                              bg=C["card"], fg=C["muted"], font=font(10), justify="center")
+
+        foot = tk.Frame(self, bg=C["panel"], padx=20, pady=14)
+        foot.pack(fill="x")
+        tk.Label(foot, text="더블클릭하면 게임 화면으로 재생합니다 · 재생 중 1·2·4 배속, Esc → 나가기",
+                 bg=C["panel"], fg=C["dim"], font=font(9)).pack(side="left")
+        self.play_btn = FlatButton(foot, text="▶  재생", variant="primary", command=self.play, padx=22)
+        self.play_btn.pack(side="right")
+        self.rows = {}
+        self.fill(rows)
+
+    def fill(self, rows):
+        self.tree.delete(*self.tree.get_children())
+        self.rows = {}
+        for i, r in enumerate(rows):
+            iid = str(i)
+            self.rows[iid] = r
+            self.tree.insert("", "end", iid=iid, values=(r["date"], r["map"] + ("" if r["ok"] else " (손상)"),
+                                                          r["players"]))
+        self.count.config(text=f"{len(rows)}개")
+        if rows:
+            self.empty.place_forget()
+            self.tree.selection_set("0")
+            self.tree.focus("0")
+        else:
+            self.empty.place(relx=0.5, rely=0.45, anchor="center", relwidth=0.9, relheight=0.5)
+        self.play_btn.set_enabled(bool(rows))
+
+    def refresh(self):
+        try:
+            self.fill(self.m.list_replays())
+        except Exception as exc:  # noqa: BLE001
+            alert(self, "리플레이", str(exc), "error")
+
+    def open_folder(self):
+        for d in self.m.replay_dirs():
+            d.mkdir(parents=True, exist_ok=True)
+            open_folder(d)
+            return
+
+    def play(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        row = self.rows[sel[0]]
+        try:
+            self.m.play_replay(row["path"])
+            self.app.status.set(f"리플레이 재생: {row['map']} ({row['date']})")
         except NotReady as exc:
             alert(self, "리플레이", str(exc))
         except Exception as exc:  # noqa: BLE001
             alert(self, "리플레이", str(exc), "error")
-
-    def on_map_editor(self):
-        m = self.current
-        self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p),
-                      lambda r: self.status.set("맵 에디터를 실행했습니다."))
-
 
 def main():
     if os.name == "nt":

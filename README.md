@@ -50,9 +50,22 @@ RTS-Arena.exe ──(arena.json)──> 통합런처 최신 버전 / NAS 설치�
 통합런처는 `version.json`에 `"arena_api": 1`이 있는 라크무 런처만 숨김 모드로 실행합니다
 (구버전을 숨김 인자로 실행하면 일반 런처 창이 떠 버리기 때문).
 
-1. `bridge/arena_bridge.py` 를 new-rakum 저장소에 추가
-2. `bridge/launcher.py.patch` 적용 (`if __name__ == "__main__":` 아래 3줄)
-3. 빌드 후 `version.json`에 `"arena_api": 1` 추가해 배포
+`bridge/new-rakum-v0.9116-arena.patch` 를 new-rakum 에 적용하면 됩니다 (main 에 깨끗이 적용 확인):
+
+```
+git checkout -b launcher-v0.9116-arena
+git am path\to\new-rakum-v0.9116-arena.patch
+git push -u origin launcher-v0.9116-arena     # build-launcher.yml 이 exe·version.json(arena_api:1)을 만들어 커밋
+```
+
+그다음 main 에 병합하면 통합런처가 자동으로 v0.9116 을 받아 연동을 켭니다.
+
+| 기능 | 연동 전 (v0.9115 이하) | 연동 후 (v0.9116~) |
+|---|---|---|
+| 리플레이 목록 | 통합런처 창에서 바로 표시 | 같음 |
+| 리플레이 재생 | 라크무 런처 창과 함께 게임 화면 재생 | 런처 창 없이 게임 화면 재생 |
+| 맵 에디터 | 라크무 런처 창을 열어 '맵 에디터' 탭 안내 | 브라우저로 바로 열림 |
+| 멀티/싱글 | 안내 메시지 | 바로 실행 |
 
 ## 실행 / 빌드
 
