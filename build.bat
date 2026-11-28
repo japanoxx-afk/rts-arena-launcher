@@ -6,6 +6,16 @@ cd /d "%~dp0"
 set "PY=python"
 where python >nul 2>&1 || set "PY=py"
 
+echo [0/3] Installing build tools (pyinstaller, sv-ttk, ziglang)...
+%PY% -m pip install --quiet pyinstaller sv-ttk ziglang
+echo       Building rkp2p hole punching DLL...
+%PY% arena_games\rhakmu_core\rkp2p\build.py
+if errorlevel 1 (
+    echo [ERROR] rkp2p build failed.
+    pause
+    exit /b 1
+)
+
 echo [1/3] Running tests...
 %PY% -m unittest discover -s tests
 if errorlevel 1 (
@@ -15,11 +25,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [2/3] Checking PyInstaller...
-%PY% -m PyInstaller --version >nul 2>&1
-if errorlevel 1 %PY% -m pip install pyinstaller
-
-echo [3/3] Building...
+echo [2/3] Building...
 %PY% -m PyInstaller --noconfirm --clean RTSArena.spec
 if errorlevel 1 (
     echo.
@@ -32,5 +38,7 @@ echo.
 echo Done: dist\RTS-Arena.exe
 certutil -hashfile "dist\RTS-Arena.exe" SHA256
 for %%A in ("dist\RTS-Arena.exe") do echo Size: %%~zA bytes
-echo Put the size and SHA256 above into arena.json (arena_size / arena_sha256) when publishing.
+echo [3/3] Self-test (engine and data inside the exe)...
+start /wait "" "dist\RTS-Arena.exe" --self-test "%CD%\selftest.json"
+type selftest.json
 pause
