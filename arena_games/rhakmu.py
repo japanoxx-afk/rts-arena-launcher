@@ -34,6 +34,7 @@ class RhakMu(GameModule):
     subtitle = "RHAKMU"
     icon = "icon_rhakmu.png"
     logo = "logo_rhakmu.png"
+    hero = "hero_rhakmu"
     required_files = ["Launcher.exe", "Rhakmu.exe"]
     fallback_folder = "RhakMu"
     known_install_dirs = [r"C:\Program Files (x86)\TriggerSoft\RhakMu"]

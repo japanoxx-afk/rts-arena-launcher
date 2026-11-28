@@ -20,6 +20,7 @@ class GameModule:
     subtitle = ""
     icon = "icon_default.png"
     logo = "logo_default.png"
+    hero = None                       # 왼쪽 패널 대표 그림 (assets/<hero>_100.png 등). 없으면 logo
     available = True                  # False면 상단 바에 '준비 중'으로만 표시
     required_files: list = []         # 설치 폴더 판별용
     fallback_folder = "Game"          # ZIP이 폴더로 감싸져 있지 않을 때 만들 폴더명

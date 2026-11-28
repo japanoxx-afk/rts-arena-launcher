@@ -92,6 +92,11 @@ class ArenaApp(tk.Tk):
                 self.images[name] = None
         return self.images[name]
 
+    def hero_img(self, base):
+        """<base>_100/125/150/200.png 중 현재 화면 배율에 가장 가까운 것."""
+        pct = min((100, 125, 150, 200), key=lambda p: abs(p - self.k * 100))
+        return self.img(f"{base}_{pct}.png") or self.img(f"{base}_100.png")
+
     def _style(self):
         s = ttk.Style(self)
         s.theme_use("clam")
@@ -181,7 +186,10 @@ class ArenaApp(tk.Tk):
         self._render_right(right, m)
 
     def _render_left(self, left, m):
-        tk.Label(left, image=self.img(m.logo), bg=C["panel"]).pack(pady=(26, 0))
+        if m.hero:   # 패널 폭을 꽉 채우는 대표 그림 (화면 배율에 맞는 크기 선택)
+            tk.Label(left, image=self.hero_img(m.hero), bg=C["panel"], bd=0).pack(fill="x")
+        else:
+            tk.Label(left, image=self.img(m.logo), bg=C["panel"]).pack(pady=(26, 0))
         tk.Frame(left, bg=C["panel"]).pack(fill="both", expand=True)
         box = tk.Frame(left, bg=C["panel"], padx=22)
         box.pack(fill="x", pady=(0, 18))
