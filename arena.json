@@ -1,8 +1,8 @@
 {
-  "arena_version": "1.0.1",
-  "arena_url": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/download/v1.0.1/RTS-Arena.exe",
-  "arena_size": 13840993,
-  "arena_sha256": "7b78dc1ebed00d312a5d02341019373d24b86cf238c851ca04d74bff19aef1d8",
+  "arena_version": "1.0.2",
+  "arena_url": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/download/v1.0.2/RTS-Arena.exe",
+  "arena_size": 0,
+  "arena_sha256": "",
   "games": {
     "rhakmu": {
       "version_url": "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json",
