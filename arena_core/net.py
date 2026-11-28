@@ -100,7 +100,7 @@ def resolve_synology(url: str, opener) -> str:
 
 # ── 다운로드 ───────────────────────────────────────────────────
 def download(url: str, dest: Path, progress=None, cancel=None,
-             expected_size: int = 0, sha256: str = "", expect_zip=False) -> Path:
+             expected_size: int = 0, sha256: str = "", expect_zip=False, allow_html=False) -> Path:
     """dest로 다운로드. .part 파일로 이어받기 지원, 크기/해시/ZIP 서명 검증."""
     opener = make_opener()
     if is_synology_share(url):
@@ -121,14 +121,14 @@ def download(url: str, dest: Path, progress=None, cancel=None,
     except urllib.error.HTTPError as e:
         if e.code == 416 and have:          # 이미 다 받은 상태
             part.unlink(missing_ok=True)
-            return download(url, dest, progress, cancel, expected_size, sha256, expect_zip)
+            return download(url, dest, progress, cancel, expected_size, sha256, expect_zip, allow_html)
         raise DownloadError(f"다운로드 실패 (HTTP {e.code})")
     except urllib.error.URLError as e:
         raise DownloadError(f"서버에 연결할 수 없습니다: {e.reason}")
 
     with resp:
         ctype = resp.headers.get("Content-Type", "")
-        if "text/html" in ctype:
+        if "text/html" in ctype and not allow_html:
             raise DownloadError("파일 대신 웹페이지가 내려왔습니다. 공유 링크 설정(공개/만료)을 확인하세요.")
         if resp.status != 206:
             have = 0                          # 서버가 이어받기를 지원하지 않음

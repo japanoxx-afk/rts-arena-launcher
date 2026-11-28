@@ -105,8 +105,11 @@ class GameModule:
         raise NotReady("리플레이 재생은 준비 중입니다.")
 
     def open_map_editor(self, progress=None):
-        """(프로세스, 바로 열렸는지)"""
+        """맵 에디터를 통합런처가 직접 연다. (주소, 안내 문구)"""
         raise NotReady("맵 에디터는 준비 중입니다.")
+
+    def stop_services(self):
+        """통합런처가 닫힐 때: 이 모듈이 띄운 백그라운드 서비스 정리."""
 
     @staticmethod
     def _popen(args, cwd):

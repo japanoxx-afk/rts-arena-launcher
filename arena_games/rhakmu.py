@@ -1,5 +1,8 @@
 """라크무 모듈.
 
+규칙: 기능은 통합런처가 직접 실행한다 (CLAUDE.md). 맵 에디터·리플레이 목록·설치는 직접 하고,
+게임 실행·리플레이 재생은 아직 라크무 런처를 쓰는 상태로 이전 중이다.
+
 통합런처는 '껍데기'만 담당하고, 실제 게임 준비(패치·hosts·로컬 서버·해상도 적용)는
 기존 라크무 런처(RhakMuLauncher_vX.exe)를 숨김 모드(--arena-launch)로 호출해 처리한다.
 그래서 라크무 런처가 GitHub에 새 버전을 올리면 통합런처도 그 exe를 받아 그대로 쓴다.
@@ -53,6 +56,7 @@ class RhakMu(GameModule):
         ("2560x1440", "2560×1440 (와이드 확대)"),
     ]
     default_resolution = "1280x720"
+    _editor = None                    # 맵 에디터 웹 서버 (통합런처 프로세스 안)
 
     # ── 라크무 런처 exe 관리 ─────────────────────────────
     @property
@@ -226,16 +230,56 @@ class RhakMu(GameModule):
             return self._popen([exe, "--arena-play-replay", str(path), "--game-dir", self.game_dir], exe.parent)
         return self._popen([exe, str(path)], exe.parent)     # 연동 전 라크무 런처: 런처 창과 함께 재생
 
-    # ── 맵 에디터 ─────────────────────────────────────────
-    def open_map_editor(self, progress=None):
-        if not self.module_exe:
-            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'라크무 런처 업데이트'를 눌러 주세요.")
-        exe = self.module_exe
-        if self.arena_supported():
-            return self._popen([exe, "--arena-editor", "--game-dir", self.game_dir], exe.parent), True
-        # 연동 전: 라크무 런처를 그대로 열어 '맵 에디터' 탭을 쓰게 한다
-        return self._popen([exe], exe.parent), False
+    # ── 맵 에디터 (통합런처가 직접 실행) ─────────────────────
+    EDITOR_REPO, EDITOR_REF = "japanoxx-afk/new-rakum", "main"
+    EDITOR_PREFIXES = ("map_editor_web/editor/RhakMuMapEditor.html",
+                       "map_editor_web/editor/tiles/", "map_editor_web/mod/")
+    EDITOR_FALLBACK = ("map_editor_web/editor/RhakMuMapEditor.html",
+                       *(f"map_editor_web/editor/tiles/{t}{k}.js"
+                         for t in ("DUNGEON", "EAST", "SAVAGE", "WEST") for k in ("", "_OBJ")),
+                       "map_editor_web/mod/flip_ramp_tiles.tar.xz")
 
+    @property
+    def editor_root(self) -> Path:
+        return modules_dir(self.id) / "map_editor"
+
+    def open_map_editor(self, progress=None):
+        """에디터 데이터 준비 → 상하대칭 타일 모드 설치·갱신 → 로컬 웹 서버 → 브라우저.
+
+        라크무 런처를 띄우지 않는다. 서버는 통합런처 프로세스 안에서 돈다 (127.0.0.1:47231)."""
+        from arena_core import github_assets
+        from . import rhakmu_map_editor as editor
+
+        game = self.game_dir
+        if not game:
+            raise NotReady("먼저 라크무 설치 경로를 지정하세요.")
+        if progress:
+            progress(0, 0, "맵 에디터 업데이트 확인 중…")
+        github_assets.sync(self.EDITOR_REPO, self.EDITOR_REF, self.EDITOR_PREFIXES, self.editor_root,
+                           progress, fallback_files=self.EDITOR_FALLBACK)
+        mod_note = ""
+        try:
+            r = editor.ensure_mod(game, self.editor_root)
+            mod_note = {"installed": "상하대칭 언덕 입구 타일 모드를 설치했습니다.",
+                        "updated": "상하대칭 언덕 입구 타일 모드를 최신으로 갱신했습니다."}.get(r, "")
+        except PermissionError:
+            mod_note = "타일 모드를 설치할 권한이 없습니다 (관리자 권한으로 통합런처를 실행하세요)."
+        except (OSError, RuntimeError) as exc:
+            mod_note = f"타일 모드 설치 실패: {exc}"
+        if self._editor is None:
+            self._editor = editor.EditorServer(self.editor_root)
+        try:
+            url = self._editor.open(game)
+        except OSError as exc:
+            if getattr(exc, "errno", None) in (98, 10048):
+                raise NotReady(f"맵 에디터 포트 {editor.PORT} 를 다른 프로그램이 쓰고 있습니다.\n"
+                               "라크무 런처의 맵 에디터가 켜져 있으면 그 런처를 닫고 다시 누르세요.")
+            raise
+        return url, mod_note
+
+    def stop_services(self):
+        if self._editor is not None:
+            self._editor.stop()
 
 def _registered_replay_launcher():
     """.rkr 더블클릭에 연결된 라크무 런처 exe (라크무 런처가 켤 때마다 HKCU 에 등록)."""

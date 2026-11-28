@@ -608,15 +608,19 @@ class ArenaApp(tk.Tk):
         m = self.current
 
         def done(result):
-            _proc, direct = result
-            if direct:
-                self.status.set("맵 에디터를 브라우저로 열었습니다.")
-            else:
-                alert(self, "맵 에디터",
-                      "라크무 런처 창을 열었습니다.\n위쪽 '맵 에디터' 탭에서 '맵 에디터 열기'를 눌러 주세요.\n\n"
-                      "(통합런처 연동이 들어간 라크무 런처가 배포되면 이 버튼으로 바로 열립니다)")
-        self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p), done, show_progress=False)
+            url, note = result
+            self.status.set(f"맵 에디터 실행 중 — 브라우저에서 편집 ({url}). 통합런처를 닫으면 에디터도 종료됩니다.")
+            if note:
+                alert(self, "맵 에디터", note)
+        self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p), done)
 
+    def destroy(self):
+        for m in getattr(self, "modules", []):
+            try:
+                m.stop_services()
+            except Exception:
+                pass
+        super().destroy()
 
 class ReplayWindow(tk.Toplevel):
     """리플레이 목록 (최신순). 더블클릭 또는 '재생' = 게임 화면으로 재생."""
