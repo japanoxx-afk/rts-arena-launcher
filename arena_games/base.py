@@ -91,6 +91,7 @@ class GameModule:
 
     # ── 실행 ─────────────────────────────────────────────
     def launch(self, action: str, resolution: str | None, ip: str | None = None):
+        """(프로세스, 바로 게임을 띄웠는지)"""
         raise NotReady("아직 지원하지 않습니다.")
 
     def list_replays(self) -> list:

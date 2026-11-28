@@ -135,9 +135,41 @@ class RhakMu(GameModule):
         return self.module_exe
 
     def launch(self, action, resolution, ip=None):
-        exe = self._require_bridge()
-        return self._popen([exe, "--arena-launch", action, "--game-dir", self.game_dir,
-                            "--resolution", resolution or self.default_resolution], exe.parent)
+        """(프로세스, 바로 게임을 띄웠는지).
+
+        연동 전 라크무 런처는 게임을 직접 띄울 수 없다: 실행 직전 패치·게임판 맞춤·서버 주소를
+        라크무 런처가 해야 하므로, 설치 경로를 미리 넣어 둔 라크무 런처 창을 연다."""
+        if not self.module_exe:
+            raise NotReady("라크무 런처를 아직 받지 못했습니다.\n'라크무 런처 업데이트'를 눌러 주세요.")
+        exe = self.module_exe
+        if self.arena_supported():
+            return self._popen([exe, "--arena-launch", action, "--game-dir", self.game_dir,
+                                "--resolution", resolution or self.default_resolution], exe.parent), True
+        self._write_rhakmu_game_dir()
+        return self._popen([exe], exe.parent), False
+
+    def _write_rhakmu_game_dir(self):
+        """라크무 런처 설정(%LOCALAPPDATA%\\RhakMu\\launcher_config.json)의 game_dir 만 바꾼다."""
+        root = os.environ.get("LOCALAPPDATA")
+        if not root or not self.game_dir:
+            return
+        path = Path(root) / "RhakMu" / "launcher_config.json"
+        try:
+            cfg = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+            if not isinstance(cfg, dict):
+                return
+        except (OSError, ValueError):
+            return                                   # 읽을 수 없는 설정은 건드리지 않는다
+        if cfg.get("game_dir") == str(self.game_dir):
+            return
+        cfg["game_dir"] = str(self.game_dir)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".arena.tmp")
+            tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
     # ── 리플레이 ─────────────────────────────────────────
     RACES = ("위국군", "아스트리아", "바르바로이")

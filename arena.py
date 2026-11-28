@@ -526,9 +526,19 @@ class ArenaApp(tk.Tk):
             progress(0, 0, f"{m.name} 실행 준비 중…")
             return m.launch(action, res)
 
-        def started(proc):
+        label = dict(m.play_actions).get(action, "게임 시작")
+
+        def started(result):
+            proc, direct = result
             self.running[m.id] = proc
-            self.status.set(f"{m.name} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
+            if direct:
+                self.status.set(f"{m.name} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
+            else:
+                self.status.set(f"{m.name} 런처 창이 열렸습니다 — 그 창에서 '{label}'을 눌러 주세요.")
+                alert(self, label,
+                      f"{m.name} 런처 창을 열었습니다. 설치 경로는 미리 넣어 두었으니\n"
+                      f"그 창 아래쪽의 '{label}' 버튼을 눌러 시작하세요.\n\n"
+                      "(통합런처 연동이 들어간 라크무 런처 v0.9116 이 배포되면 이 버튼으로 바로 실행됩니다)")
 
         self.run_task(f"{m.name} 실행 준비 중…", work, started, show_progress=False)
 
