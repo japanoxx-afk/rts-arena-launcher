@@ -122,6 +122,13 @@ class ArenaApp(tk.Tk):
                            command=lambda u=url: webbrowser.open(u))
             b.pack(side="right", padx=(0, 6) if icon == "youtube.png" else (0, 2))
             Tooltip(b, tip)
+        tk.Frame(top, bg=C["line"], width=1).pack(side="right", fill="y", pady=16, padx=8)
+        # 통합런처 자체 업데이트 (수동). 새 버전이 발견되면 금색으로 바뀐다.
+        self.arena_update_btn = FlatButton(top, text="⟳  통합런처 업데이트", variant="ghost", size=9,
+                                           weight="normal", padx=12, pady=6,
+                                           command=self.on_check_arena_update)
+        self.arena_update_btn.pack(side="right")
+        Tooltip(self.arena_update_btn, "RTS-Arena 런처 새 버전 확인 (새 게임 추가 등)")
 
         # 게임 바 (배틀넷 즐겨찾기 줄)
         strip = tk.Frame(self, bg=C["strip"], height=self.px(84))
@@ -258,7 +265,7 @@ class ArenaApp(tk.Tk):
         actions = tk.Frame(right, bg=C["bg"])
         actions.pack(fill="x")
         self.action_buttons = []
-        for text, cmd in (("⟳  런처 업데이트 확인", self.on_check_update),
+        for text, cmd in ((f"⟳  {m.name} 런처 업데이트", self.on_check_update),
                           ("▶  리플레이", self.on_replay),
                           ("🗺  맵 에디터", self.on_map_editor)):
             b = FlatButton(actions, text=text, command=cmd, variant="card", size=10)
@@ -414,12 +421,9 @@ class ArenaApp(tk.Tk):
             online, msgs = result
             self.status.set(" / ".join(msgs) if msgs else "준비 완료")
             latest = updater.arena_update_available(self.catalog)
-            if latest and confirm(self, "통합런처 업데이트",
-                                  f"새 통합런처가 있습니다.\n\n현재 v{ARENA_VERSION}  →  최신 v{latest}\n\n지금 업데이트할까요?",
-                                  "업데이트", "나중에"):
-                self.run_task("통합런처 업데이트 받는 중…",
-                              lambda p, c: updater.apply_arena_update(self.catalog, p),
-                              lambda r: self.destroy())
+            if latest:
+                self._mark_arena_update(latest)
+                self._offer_arena_update(latest)
 
         self.run_task("업데이트 확인 중…", work, done, show_progress=False)
 
@@ -532,15 +536,47 @@ class ArenaApp(tk.Tk):
                 raise RuntimeError(f"업데이트 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.\n({exc})")
 
         def done(msg):
-            alert(self, "런처 업데이트", msg, "ok")
+            alert(self, f"{m.name} 런처 업데이트", msg, "ok")
             latest = updater.arena_update_available(self.catalog)
-            if latest and confirm(self, "통합런처 업데이트",
-                                  f"새 통합런처 v{latest}가 있습니다. 지금 업데이트할까요?", "업데이트", "나중에"):
-                self.run_task("통합런처 업데이트 받는 중…",
-                              lambda p, c: updater.apply_arena_update(self.catalog, p),
-                              lambda r: self.destroy())
+            if latest:
+                self._mark_arena_update(latest)
 
-        self.run_task("런처 업데이트 확인 중…", work, done)
+        self.run_task(f"{m.name} 런처 업데이트 확인 중…", work, done)
+
+    # ── 통합런처 자체 업데이트 ─────────────────────────────
+    def on_check_arena_update(self):
+        def work(progress, cancelled):
+            self.catalog, online = updater.load_catalog(online=True)
+            if not online:
+                raise RuntimeError("업데이트 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.")
+            return updater.arena_update_available(self.catalog)
+
+        def done(latest):
+            if latest:
+                self._mark_arena_update(latest)
+                self._offer_arena_update(latest)
+            else:
+                alert(self, "통합런처 업데이트", f"최신 버전입니다. (v{ARENA_VERSION})", "ok")
+
+        self.run_task("통합런처 업데이트 확인 중…", work, done, show_progress=False)
+
+    def _mark_arena_update(self, latest):
+        b = self.arena_update_btn
+        b._fg = C["gold"]
+        b.config(text=f"●  새 버전 v{latest}", fg=C["gold"])
+
+    def _offer_arena_update(self, latest):
+        if not confirm(self, "통합런처 업데이트",
+                       f"새 통합런처가 있습니다.\n\n현재 v{ARENA_VERSION}  →  최신 v{latest}\n\n"
+                       "업데이트하면 런처가 다시 시작됩니다. 지금 업데이트할까요?",
+                       "업데이트", "나중에"):
+            return
+        if self.running:
+            alert(self, "통합런처 업데이트", "게임이 실행 중입니다. 게임을 종료한 뒤 다시 눌러 주세요.", "warn")
+            return
+        self.run_task(f"통합런처 v{latest} 받는 중…",
+                      lambda p, c: updater.apply_arena_update(self.catalog, p),
+                      lambda r: self.destroy())
 
     def on_replay(self):
         try:
