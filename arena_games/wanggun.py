@@ -87,7 +87,8 @@ class TaejoWanggeon(GameModule):
             status = getattr(self._app, "status", None)
             self._engine = wanggun_engine.WangGunEngine(self._app, self.base_dir, self.game_dir,
                                                         status.set if status else None,
-                                                        server_ip=self.catalog.get("server_ip", SERVER_IP))
+                                                        server_ip=self.catalog.get("server_ip", SERVER_IP),
+                                                        p2p_port=int(self.catalog.get("p2p_port", 9000)))
         elif self.game_dir and str(self.game_dir) != self._engine.cfg.get("game_dir"):
             self._engine.set_game_dir(self.game_dir)
         return self._engine
@@ -243,6 +244,12 @@ class TaejoWanggeon(GameModule):
                         values = wanggun_engine.mod("display_config").read_global(
                             ini.read_text(encoding="utf-8", errors="replace"))
                         out.append("  [ddraw] " + "; ".join(f"{k}={v}" for k, v in values.items())[:1500])
+                    from . import wanggun_holepunch as hp
+                    out.append(f"  홀펀칭 DLL: {hp.state(folder)}; " + (folder / hp.INI).read_text(encoding="ascii", errors="replace")
+                               .replace("\n", " ") if (folder / hp.INI).is_file() else f"  홀펀칭 DLL: {hp.state(folder)}")
+                    tail = hp.log_tail(folder)
+                    if tail:
+                        out.append("  wgp2p.log: " + tail.replace("\n", " | "))
                     for err in sorted(folder.glob("*.err"))[-3:] + sorted(folder.glob("*.ERR"))[-3:]:
                         out.append(f"  {err.name}: " + err.read_text(encoding="cp949", errors="replace")[-1500:])
         except Exception as exc:  # noqa: BLE001
@@ -257,6 +264,8 @@ class TaejoWanggeon(GameModule):
         log = self.base_dir / "mapeditor-compat.log"
         if log.is_file():
             out.append("맵에디터 준비: " + log.read_text(encoding="utf-8", errors="replace")[:500])
+        if self._engine is not None and self._engine.p2p_status:
+            out.append("홀펀칭 (마지막 실행): " + self._engine.p2p_status)
         if self.portmap_result:
             out.append("P2P 포트 (게임 시작 때): " + " / ".join(self.portmap_result.get("lines", [])))
         sessions = Path(os.environ.get("LOCALAPPDATA", str(self.base_dir))) / "WGReplay" / "sessions"

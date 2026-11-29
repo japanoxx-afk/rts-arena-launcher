@@ -1037,7 +1037,10 @@ def self_test(out_path):
                      "patch_notes", "tools.build_editor_directions"):
             wanggun_engine.mod(name)
         result["wanggun_modules"] = True
-        result["ok"] = bool(result["ok"] and result["wanggun_engine"] == W.APP_VERSION and result["wanggun_patches"])
+        from arena_games import wanggun_holepunch
+        result["wanggun_p2p"] = wanggun_holepunch.is_proxy(wanggun_holepunch.proxy_path().read_bytes())
+        result["ok"] = bool(result["ok"] and result["wanggun_engine"] == W.APP_VERSION and result["wanggun_patches"]
+                            and result["wanggun_p2p"])
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["wanggun_error"] = repr(exc)

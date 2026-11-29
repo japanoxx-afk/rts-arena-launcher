@@ -1,0 +1,23 @@
+LIBRARY WG_Net.dll
+EXPORTS
+    WGNet_Buffer_Send2UDP = WGNetOrg.WGNet_Buffer_Send2UDP @1
+    WGNet_ConnectToServer = WGNetOrg.WGNet_ConnectToServer @2
+    WGNet_CreateUDPSocket @3
+    WGNet_DeleteUDPSocket = WGNetOrg.WGNet_DeleteUDPSocket @4
+    WGNet_DisconnectFromServer = WGNetOrg.WGNet_DisconnectFromServer @5
+    WGNet_Get_HostNameFromIPAddress = WGNetOrg.WGNet_Get_HostNameFromIPAddress @6
+    WGNet_Get_IPAddressFromHostName = WGNetOrg.WGNet_Get_IPAddressFromHostName @7
+    WGNet_Get_MyIPaddress @8
+    WGNet_GotoURL = WGNetOrg.WGNet_GotoURL @9
+    WGNet_InitSockAddr = WGNetOrg.WGNet_InitSockAddr @10
+    WGNet_Packet_AppendData = WGNetOrg.WGNet_Packet_AppendData @11
+    WGNet_Packet_AppendString = WGNetOrg.WGNet_Packet_AppendString @12
+    WGNet_Packet_GetDataPtr = WGNetOrg.WGNet_Packet_GetDataPtr @13
+    WGNet_Packet_GetStringPtr = WGNetOrg.WGNet_Packet_GetStringPtr @14
+    WGNet_Packet_Peek = WGNetOrg.WGNet_Packet_Peek @15
+    WGNet_Packet_Register2SendQ = WGNetOrg.WGNet_Packet_Register2SendQ @16
+    WGNet_Packet_Send2UDP = WGNetOrg.WGNet_Packet_Send2UDP @17
+    WGNet_Socket_Free = WGNetOrg.WGNet_Socket_Free @18
+    WGNet_Socket_Init = WGNetOrg.WGNet_Socket_Init @19
+    WGNet_UDPPacket_Peek = WGNetOrg.WGNet_UDPPacket_Peek @20
+    WGNet_WndProc = WGNetOrg.WGNet_WndProc @21

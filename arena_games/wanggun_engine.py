@@ -188,7 +188,7 @@ class _Quiet:
 class WangGunEngine(tk.Frame):
     """보이지 않는 위젯. 태조왕건 런처 App 의 실행 메서드가 여기에 붙는다 (core() 참고)."""
 
-    def __init__(self, master, base_dir, game_dir, status=None, server_ip=None):
+    def __init__(self, master, base_dir, game_dir, status=None, server_ip=None, p2p_port=9000):
         L = core()
         super().__init__(master)                       # pack 하지 않는다 (화면에 안 보임)
         self.L = L
@@ -197,6 +197,8 @@ class WangGunEngine(tk.Frame):
         ensure_patches(self.base_dir)
         self._status = status or (lambda text: None)
         self.server_ip = server_ip
+        self.p2p_port = p2p_port
+        self.p2p_status = ""                           # 마지막 홀펀칭 설치 결과 (진단용)
 
         # ── 태조왕건 런처 App.__init__ / _build_settings_tab / _build_replay_tab 중 화면과 무관한 부분 ──
         self.cfg = L.load_config(self.base_dir)
@@ -298,6 +300,22 @@ class WangGunEngine(tk.Frame):
                 mapped.setdefault(name.lower(), parts[0])
         return [d for d in self.domains if mapped.get(d.lower()) != self.server_ip]
 
+    def setup_holepunch(self, mode, enabled):
+        """수정 게임 폴더의 WG_Net.dll 을 홀펀칭 프록시로 (wanggun_holepunch). 실패해도 게임은 예전처럼 실행된다."""
+        from . import wanggun_holepunch as hp
+        m = "800x600" if mode == "원본" else mode
+        try:
+            exe, _ = mod("replay_runtime").replay_executable(self.base_dir, dict(self.cfg), m)
+        except Exception as exc:  # noqa: BLE001 — 준비 실패는 게임 실행이 다시 알려 준다
+            self.p2p_status = f"홀펀칭 준비 못 함: {exc}"
+            return
+        on = bool(enabled and self.server_ip and hp.internet(self.server_ip))
+        try:
+            self.p2p_status = hp.install(exe.parent, on, self.server_ip or "", self.p2p_port)
+        except (OSError, ValueError) as exc:
+            self.p2p_status = f"홀펀칭 설치 실패: {exc}"
+        log.info("wanggun p2p (%s): %s", exe.parent.name, self.p2p_status)
+
     def _run_reporting(self, fn, *args):
         """태조왕건 코드는 실패하면 스스로 오류 창을 띄우고 돌아온다 → 그 경우를 알아내 Reported 로 알린다."""
         mb = self.L.messagebox
@@ -320,6 +338,7 @@ class WangGunEngine(tk.Frame):
         modes = mod("game_launch").MODES
         self.game_mode_var.set(mode if mode in modes else "1280x720")
         self.apply_hosts()
+        self.setup_holepunch(self.game_mode_var.get(), True)
         self.session = None
         self._run_reporting(self._on_launch_game)
         if self.session is None:
@@ -337,6 +356,7 @@ class WangGunEngine(tk.Frame):
         if key not in self.replay_rows:
             raise Reported("목록에 없는 리플레이입니다. 새로고침한 뒤 다시 고르세요.")
         self.replay_tree.selection_set(key)
+        self.setup_holepunch(self.game_mode_var.get(), False)      # 재생은 네트워크를 쓰지 않는다
         self.session = None
         self._session_started = time.monotonic()
         self._run_reporting(self._play_replay)

@@ -38,6 +38,9 @@ jobs:
       - name: Build rkp2p (hole punching TG_Net.dll)
         run: python arena_games/rhakmu_core/rkp2p/build.py
 
+      - name: Build wgp2p (TaejoWanggeon hole punching WG_Net.dll)
+        run: python arena_games/wanggun_p2p/build.py
+
       - name: TaejoWanggeon game patch data (from the TaejoWanggeon launcher release, sha256-checked)
         run: python tools/fetch_wanggun_data.py
 

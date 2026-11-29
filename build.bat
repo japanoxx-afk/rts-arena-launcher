@@ -8,6 +8,13 @@ where python >nul 2>&1 || set "PY=py"
 
 echo [0/3] Installing build tools (pyinstaller, sv-ttk, ziglang, pillow, pefile)...
 %PY% -m pip install --quiet pyinstaller sv-ttk ziglang pillow pefile
+echo       Building TaejoWanggeon hole punching DLL...
+%PY% arena_games\wanggun_p2p\build.py
+if errorlevel 1 (
+    echo [ERROR] wgp2p build failed.
+    pause
+    exit /b 1
+)
 echo       Fetching TaejoWanggeon game patch data...
 %PY% tools\fetch_wanggun_data.py
 if errorlevel 1 (

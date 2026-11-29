@@ -58,6 +58,10 @@ for folder, _, files in os.walk(WG):
                     if isinstance(n, ast.ImportFrom) and n.module and n.level == 0 else [])
             hidden += [m for m in mods if m.split('.')[0] not in wg_local]
 hidden += ['PIL.Image', 'PIL.ImageTk', 'pefile', 'winreg', 'uuid', 'queue']
+wgp2p = os.path.join('arena_games', 'wanggun_p2p', 'WG_Net.dll')     # 태조왕건 홀펀칭 (wanggun_p2p/build.py)
+if not os.path.isfile(wgp2p):
+    raise SystemExit('wanggun_p2p/WG_Net.dll 없음: 먼저 python arena_games/wanggun_p2p/build.py')
+datas.append((wgp2p, 'wanggun_p2p'))
 patches = os.path.join(WG, 'runtime-patches.zip')
 if not os.path.isfile(patches):
     raise SystemExit('runtime-patches.zip 없음: 먼저 python tools/fetch_wanggun_data.py')

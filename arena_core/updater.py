@@ -24,6 +24,7 @@ DEFAULT_CATALOG = {
             "version_url": "https://raw.githubusercontent.com/japanoxx-afk/wanggun/main/version.json",
             "setup_url": "https://akansas.synology.me:5001/sharing/0dlak4HGr",
             "server_ip": "112.159.73.235",                         # 태조왕건 서버 (hosts 에 적는 주소)
+            "p2p_port": 9000,                                      # 홀펀칭 중개 (더미서버 2.2+ UDP)
         },
     },
 }

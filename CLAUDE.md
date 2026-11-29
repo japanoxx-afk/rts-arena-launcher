@@ -55,6 +55,12 @@
 
 - 게임 모듈 `p2p_ports = [("UDP", 6112)]` (태조왕건). 게임 시작 때 `arena_core/portmap.py` 가 윈도우 방화벽 인바운드 허용 +
   공유기 UPnP 포트 전달을 하고, 실패하면 한 번 안내(공유기 UPnP 켜기 / 포트 포워딩). 결과는 진단 리포트에 남는다. 닫을 때 전달 해제.
+- **태조왕건 홀펀칭 (wgp2p)**: 라크무 rkp2p 를 `tools/make_wgp2p.py` 가 이름·포트만 바꿔 `arena_games/wanggun_p2p/` 로 만든다
+  (WG_Net.dll 은 TG_Net.dll 과 같은 구조: WGNet_*, UDP 6112. 만든 파일은 직접 고치지 않음, `--check` 를 테스트가 부름).
+  게임 시작 때 `arena_games/wanggun_holepunch.py` 가 **수정 게임 폴더**(.wanggun-launcher\…\replay-<해상도>)의 WG_Net.dll 을
+  프록시로 바꾸고(원래 것은 WGNetOrg.dll) wgp2p.ini(server = games.wanggeon.server_ip : p2p_port 9000)를 쓴다. 공인 IP 서버일 때만 켬.
+  서버 = 태조왕건 더미서버 2.2+ UDP 9000 (wanggun PR #1, 라크무 P2PRendezvous 와 같은 RKP2 규약). 실패해도 예전처럼 직접 보냄.
+  빌드: `python arena_games/wanggun_p2p/build.py` (zig). 시험: tests/test_wgp2p.py (Windows 에서 두 시험 게임이 실제로 홀펀칭·중계).
 - 이유: NAS 로비 서버는 참가자에게 방장의 공인 IP 를 준다. 방장 공유기가 그 포트를 막으면 참가자가 방에 들어가자마자 로비로 튕긴다
   (예전엔 Radmin VPN 가상 LAN 이라 문제없었음). 라크무는 자체 홀펀칭(rkp2p)이 있어 쓰지 않는다.
 
