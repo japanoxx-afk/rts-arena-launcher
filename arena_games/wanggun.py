@@ -44,6 +44,7 @@ class TaejoWanggeon(GameModule):
     subtitle = "WANGGEON"
     icon = "icon_wanggeon.png"
     logo = "logo_wanggeon.png"
+    hero = "hero_wanggeon"
     required_files = ["WangGun.exe"]
     fallback_folder = "WangGun"
     known_install_dirs = [r"C:\Program Files\태조왕건"]
