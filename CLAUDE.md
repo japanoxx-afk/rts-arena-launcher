@@ -27,6 +27,10 @@
 | `arena_games/wanggun.py` | 화면 ↔ 엔진: 게임 시작(hosts → 서버 `games.wanggeon.server_ip`), 내부 해상도, 리플레이 목록·재생, 맵 에디터(설치 폴더 MapEditor.exe, 호환 설정·지형 적용 후) |
 | `tests/test_wanggun_engine.py` | **계약 검사**: 메서드·속성, 맵에디터 실행 과정, 해상도 목록, 모듈 이름 충돌, 복사본 무수정 |
 
+- **리플레이 자동 업로드**: 태조왕건 런처에는 없던 기능. `arena_core/replay_upload.py` 가 Replays\*.wgr 를
+  rtsarena `POST /api/wanggun/replays`(X-Arena-Token = 업로드 토큰)로 올린다 (30초마다 + 게임 끝날 때, 처음엔 최근 3일).
+  서버가 더미서버 경기(같은 사람·끝 시각)에 붙인다. 자체 업로더가 없는 새 게임도 이 모듈을 쓴다.
+- 경기 결과: 더미서버 2.3+ 는 0x24FF 의 'Results:Win/Lose' 글자로 판단 (첫 바이트는 결과가 아님 — 2026-11-29 실제 확인).
 - 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처
   Release exe 에서 꺼내(`tools/pyi_archive.py`, 실행하지 않음) SHA-256 을 맞춰 본 뒤 통합런처 exe 안에 넣는다.
@@ -83,7 +87,7 @@
 - 기본: `sync/rhakmu-v<버전>` 브랜치 + 이슈로 알림 → 사람이 main 에 병합하면 release.yml 이 배포.
   저장소 변수 `RHAKMU_AUTO_RELEASE=true` 는 사용자가 직접 켜는 설정이며, 켜면 바로 main·Release 까지 간다.
 - 계약 검사 실패 = 라크무 쪽에 새 메서드·속성이 생김 → 배포하지 않고 이슈. `rhakmu_engine.py` 를 맞춘다.
-- 전적 업로드 토큰: 저장소 Secret `ARENA_UPLOAD_TOKEN` (new-rakum 과 같은 값).
+- 전적 업로드 토큰: 저장소 Secret `ARENA_UPLOAD_TOKEN` (new-rakum·NAS rtsarena 와 같은 값). **없으면 라크무·태조왕건 리플레이 업로드가 401** (에러리포트는 토큰 없이 받음).
 
 ## 배포
 

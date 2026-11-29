@@ -28,14 +28,19 @@ SERVER_IP = "112.159.73.235"          # 태조왕건 서버 (NAS). arena.json �
 class SessionHandle:
     """실행한 게임(기록·재생)을 지켜보는 손잡이. poll() 은 Popen 처럼 실행 중이면 None."""
 
-    def __init__(self, engine):
+    def __init__(self, engine, on_end=None):
         self.engine = engine
+        self.on_end = on_end
 
     def poll(self):
         try:
-            return None if self.engine.running() else 0
+            code = None if self.engine.running() else 0
         except Exception:
-            return 0
+            code = 0
+        if code is not None and self.on_end:
+            on_end, self.on_end = self.on_end, None
+            on_end()                                     # 경기가 끝남 → 리플레이 업로드 바로 확인
+        return code
 
 
 class TaejoWanggeon(GameModule):
@@ -64,6 +69,7 @@ class TaejoWanggeon(GameModule):
 
     _app = None
     _engine = None
+    _uploader = None
 
     # ── 엔진 ─────────────────────────────────────────────
     @property
@@ -71,8 +77,10 @@ class TaejoWanggeon(GameModule):
         return modules_dir(self.id)
 
     def attach(self, app):
-        """통합런처 창이 만들어진 뒤 호출. 태조왕건 런처처럼 시작할 때 맵에디터·지형을 검증·적용한다."""
+        """통합런처 창이 만들어진 뒤 호출. 태조왕건 런처처럼 시작할 때 맵에디터·지형을 검증·적용하고,
+        경기 리플레이(.wgr) 자동 업로드를 시작한다 (태조왕건 런처에는 없던 기능 — 라크무처럼 전적 사이트에 올림)."""
         self._app = app
+        self.uploader().start()
         if self.is_installed:
             try:
                 self.engine().prepare_map_editor_async()
@@ -149,7 +157,7 @@ class TaejoWanggeon(GameModule):
         if engine.running():
             raise NotReady("태조왕건이 이미 실행 중입니다. 게임을 끈 뒤 다시 실행하세요.")
         engine.play(resolution or self.default_resolution)
-        return SessionHandle(engine), True
+        return SessionHandle(engine, self._poke_upload), True
 
     # ── 리플레이 ─────────────────────────────────────────
     def replay_dirs(self) -> list[Path]:
@@ -252,7 +260,8 @@ class TaejoWanggeon(GameModule):
         import zipfile
         from . import wanggun_engine
         out = [f"엔진: 태조왕건 런처 v{self.module_version()} ({self.engine_info().get('source', '')})",
-               f"설치 경로: {self.state.get('game_dir', '(없음)')}", f"작업 폴더: {self.base_dir}"]
+               f"설치 경로: {self.state.get('game_dir', '(없음)')}", f"작업 폴더: {self.base_dir}",
+               self.uploader().describe()]
         game = self.game_dir
         try:
             with zipfile.ZipFile(wanggun_engine.patches_path(self.base_dir)) as z:
@@ -321,7 +330,22 @@ class TaejoWanggeon(GameModule):
             pass
         return "\n".join(out)
 
+    # ── 리플레이 자동 업로드 ─────────────────────────────
+    def uploader(self):
+        if self._uploader is None:
+            from arena_core import replay_upload, reporter
+            site = (self._catalog() or {}).get("site_url") or "https://akansas.synology.me"
+            self._uploader = replay_upload.ReplayUploader(
+                self.server_key, self.replay_dirs, ".wgr", site, reporter.upload_token, self.base_dir)
+        return self._uploader
+
+    def _poke_upload(self):
+        if self._uploader is not None:
+            self._uploader.poke()
+
     def stop_services(self):
+        if self._uploader is not None:
+            self._uploader.stop()
         if self._engine is not None:
             self._engine.shutdown()
             self._engine = None

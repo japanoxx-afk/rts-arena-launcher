@@ -1,0 +1,109 @@
+"""리플레이 자동 업로드 (태조왕건 .wgr → rtsarena POST /api/wanggun/replays)."""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from arena_core import replay_upload as ru  # noqa: E402
+
+GOT = []
+MODE = {"code": 200, "status": "created"}
+
+
+class Stub(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        GOT.append({"path": self.path, "token": self.headers.get("X-Arena-Token"),
+                    "name": urllib.parse.unquote(self.headers.get("X-Filename", "")), "body": body})
+        out = json.dumps({"ok": MODE["code"] == 200, "status": MODE["status"], "message": "m", "match": "abc"}).encode()
+        self.send_response(MODE["code"])
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+
+class UploadTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+        cls.url = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+
+    def setUp(self):
+        GOT.clear()
+        MODE.update(code=200, status="created")
+        self.tmp = Path(tempfile.mkdtemp())
+        self.rep = self.tmp / "Replays"
+        self.rep.mkdir()
+        self.old = time.time() - 60
+
+    def file(self, name, data=b"PK", age=60):
+        p = self.rep / name
+        p.write_bytes(data)
+        os.utime(p, (time.time() - age, time.time() - age))
+        return p
+
+    def make(self, url=None, token="tok"):
+        return ru.ReplayUploader("wanggun", lambda: [self.rep], ".wgr", url or self.url, lambda: token, self.tmp)
+
+    def test_uploads_new_files_once(self):
+        self.file("a.wgr", b"one")
+        self.file("b.wgr", b"two")
+        self.file("note.txt")
+        self.file("old.wgr", age=10 * 86400)                                   # 처음 켤 때 3일보다 오래된 것은 안 올림
+        self.file("writing.wgr", age=1)                                       # 막 쓰는 중
+        u = self.make()
+        done = u.run_once()
+        self.assertEqual([n for n, _ in done], ["a.wgr", "b.wgr"])
+        self.assertEqual(GOT[0]["path"], "/api/wanggun/replays")
+        self.assertEqual((GOT[0]["token"], GOT[0]["name"], GOT[0]["body"]), ("tok", "a.wgr", b"one"))
+        self.assertEqual(self.make().run_once(), [])                           # 기록이 남아 다시 안 올림
+        self.assertIn("올린 파일 2개", u.describe())
+
+    def test_rejected_is_final_server_error_retries(self):
+        self.file("solo.wgr")
+        MODE.update(code=422, status="rejected")
+        u = self.make()
+        u.run_once()
+        self.assertEqual(u.run_once(), [])                                      # 혼자 한 경기: 다시 안 보냄
+        self.file("x.wgr", b"x")
+        MODE.update(code=500, status="error")
+        u.run_once()
+        MODE.update(code=200, status="merged")
+        self.assertEqual([n for n, _ in u.run_once()], ["x.wgr"])               # 서버 오류는 다시 시도
+
+    def test_token_error_stops(self):
+        self.file("a.wgr")
+        self.file("b.wgr", b"b")
+        MODE.update(code=401, status="rejected")
+        u = self.make(token="")
+        self.assertEqual(len(u.run_once()), 1)
+        self.assertTrue(u.blocked)
+        self.assertEqual(u.run_once(), [])
+        self.assertIn("토큰 없음", u.describe())
+
+    def test_offline_retries(self):
+        self.file("a.wgr")
+        u = self.make(url="http://127.0.0.1:1")
+        self.assertEqual(u.run_once(), [])
+        self.assertIn("연결 실패", u.last)
+        self.assertFalse(u.state["files"])
+
+
+if __name__ == "__main__":
+    unittest.main()
