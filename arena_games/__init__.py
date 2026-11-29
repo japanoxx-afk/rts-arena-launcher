@@ -10,6 +10,7 @@ class Cheonmyeong2(ComingSoon):
     subtitle = "CHEONMYEONG II"
     icon = "icon_cheonmyeong2.png"
     logo = "logo_cheonmyeong2.png"
+    server_key = "samchun"            # 모듈은 준비 중이어도 프리서버 접속자는 보여 준다
 
 
 MODULES = [RhakMu, TaejoWanggeon, Cheonmyeong2]

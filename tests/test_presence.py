@@ -1,0 +1,76 @@
+"""실시간 접속자: 하트비트 내용(익명 ID·게임만), 응답 해석, 종료 시 leave, 서버가 없을 때 표시 안 함."""
+import json
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from arena_core import presence  # noqa: E402
+from arena_games import MODULES  # noqa: E402
+
+RESPONSE = {"ok": True, "launcher": {"online": 3, "games": {}, "playing": {}},
+            "servers": {"rakmu": {"online": 5, "ok": True}, "wanggun": {"online": None, "ok": False}}}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.got.append((body, self.headers.get("X-Arena-Token")))
+        out = json.dumps(RESPONSE).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *a):
+        pass
+
+
+class FakeSettings(dict):
+    def set(self, k, v):
+        self[k] = v
+
+
+class PresenceTest(unittest.TestCase):
+    def setUp(self):
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.srv.got = []
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/api/presence"
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def test_beat_and_leave(self):
+        s = FakeSettings()
+        cid = presence.install_id(s)
+        self.assertEqual(presence.install_id(s), cid)                  # 한 번 만들면 유지
+        p = presence.Presence(lambda: self.url, lambda: "tok", cid, lambda: ("rhakmu", ["rhakmu"]))
+        p.beat()
+        body, token = self.srv.got[0]
+        self.assertEqual(set(body), {"id", "game", "playing", "version"})  # 이름·계정·PC 정보 없음
+        self.assertEqual((body["id"], body["game"], body["playing"], token), (cid, "rhakmu", ["rhakmu"], "tok"))
+        self.assertEqual(p.launcher_online(), 3)
+        self.assertEqual(p.server_online("rakmu"), 5)
+        self.assertIs(p.server_online("wanggun"), False)                # 서버 확인 불가
+        self.assertIsNone(p.server_online("samchun"))                   # 정보 없음 → 표시 안 함
+        p.stop()
+        self.assertEqual(self.srv.got[-1][0], {"id": cid, "leave": True})
+
+    def test_no_server_shows_nothing(self):
+        p = presence.Presence(lambda: "http://127.0.0.1:9/api/presence", lambda: "", "a" * 32, lambda: ("x", []))
+        p.beat()
+        self.assertIsNone(p.launcher_online())
+
+    def test_every_game_has_server_key(self):
+        """새 게임도 프리서버 접속자를 보여 주도록 server_key 를 정한다 (rtsarena <KEY>_ONLINE_URL)."""
+        for cls in MODULES:
+            self.assertTrue(cls.server_key, f"{cls.__name__}.server_key 가 없습니다")
+
+
+if __name__ == "__main__":
+    unittest.main()

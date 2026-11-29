@@ -41,6 +41,16 @@
 - 게임 모듈은 `report_sections()` 로 진단 정보를 넣는다 (라크무 = 라크무 런처 `diag_report.build_report`).
   새 게임도 같은 방식으로 진단 정보를 제공한다. 비밀번호·토큰은 넣지 않는다.
 
+## 실시간 접속자 (모든 게임 공통 — 새 게임도 똑같이)
+
+- 상단 `● 접속 중 N명` = 통합런처를 켜 둔 사람 수, 게임 아이콘 오른쪽 아래 `● n` / 게임 화면 `● 서버 접속 n명` = 그 게임 프리서버 접속자.
+- `arena_core/presence.py`: 30초마다 rtsarena `POST /api/presence` (익명 설치 ID·보고 있는 게임·실행 중 게임·버전만), 응답으로 접속자 수.
+  닫을 때 leave. 서버가 없거나 실패하면 표시만 숨김. 주소 = `arena.json` 의 `presence_url` 또는 `site_url` + `/api/presence`.
+- 서버(rtsarena `arena/online.py`, `deploy/ONLINE.md`)가 각 게임 서버 상태 JSON(`<KEY>_ONLINE_URL`, 키 `online`)을 모아 준다.
+- **새 게임 추가 조건**: 게임 모듈에 `server_key`(= rtsarena 키) 지정 + 게임 서버가 `{"online": n}` JSON 을 주고 rtsarena 스택에
+  `<KEY>_ONLINE_URL` 추가. `tests/test_presence.py` 가 모든 모듈의 server_key 를 검사한다.
+  현재: rhakmu→rakmu(server 0.9025 /online 필요, new-rakum PR #37), wanggeon→wanggun(/healthz sessions), cheonmyeong2→samchun(/healthz).
+
 ## 현재 상태 (규칙 대비)
 
 싱글/멀티, 리플레이 목록·게임 화면 재생, 맵 에디터, 타일 모드, 리플레이 자동 기록, 전적 업로드,

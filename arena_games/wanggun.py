@@ -45,6 +45,7 @@ class TaejoWanggeon(GameModule):
     icon = "icon_wanggeon.png"
     logo = "logo_wanggeon.png"
     hero = "hero_wanggeon"
+    server_key = "wanggun"                 # 프리서버 접속자 (rtsarena WANGGUN_ONLINE_URL)
     required_files = ["WangGun.exe"]
     fallback_folder = "WangGun"
     known_install_dirs = [r"C:\Program Files\태조왕건"]

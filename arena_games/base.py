@@ -26,6 +26,8 @@ class GameModule:
     fallback_folder = "Game"          # ZIP이 폴더로 감싸져 있지 않을 때 만들 폴더명
     known_install_dirs: list = []     # '이미 설치됨' 선택 시 미리 채워 줄 경로
     play_actions = [("play", "게임 시작")]
+    # 프리서버 접속자 표시 키 = 전적 사이트 /api/online 의 servers 키 (rtsarena <KEY>_ONLINE_URL). 없으면 표시 안 함
+    server_key = None
     resolutions = []                  # [(key, label)]
     default_resolution = None
 
@@ -44,6 +46,10 @@ class GameModule:
 
     def save(self):
         self.settings.save()
+
+    def online_key(self):
+        """프리서버 접속자 키. arena.json 의 games.<id>.server_key 가 있으면 그것 (배포 없이 바꾸기)."""
+        return self.catalog.get("server_key", self.server_key)
 
     # ── 설치 경로 ─────────────────────────────────────────
     def validate(self, path) -> Path | None:

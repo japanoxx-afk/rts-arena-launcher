@@ -19,7 +19,7 @@ import webbrowser
 from tkinter import ttk
 
 from arena_core import ARENA_NAME, ARENA_VERSION, DISCORD_URL, YOUTUBE_URL
-from arena_core import reporter, updater
+from arena_core import presence, reporter, updater
 from arena_core.installer import extract, find_dir_with, plan
 from arena_core.net import Cancelled, download
 from arena_core.paths import app_data_dir, asset, default_install_root
@@ -90,6 +90,12 @@ class ArenaApp(tk.Tk):
         self.select(next((m for m in self.modules if m.id == sel and m.available), self.modules[0]))
         self.after(100, self._pump)
         self.after(300, self._startup_checks)
+        # 실시간 접속자 (통합런처 사용자 수 + 게임별 프리서버 접속자): 전적 사이트에 30초마다 알리고 받음
+        self.presence = presence.Presence(self._presence_url, reporter.upload_token,
+                                          presence.install_id(self.settings),
+                                          lambda: (self.current.id, list(self.running)))
+        self.presence.start()
+        self.after(1500, self._refresh_online)
 
     # ── 기본 골격 ─────────────────────────────────────────
     def px(self, v):
@@ -146,9 +152,12 @@ class ArenaApp(tk.Tk):
                                            weight="normal", padx=12, pady=6,
                                            command=self.on_check_arena_update)
         self.arena_update_btn.pack(side="right")
+        self.online_lbl = tk.Label(top, text="", bg=C["top"], fg=C["green"], font=font(9, "bold"))
+        Tooltip(self.online_lbl, "지금 통합런처를 켜 둔 사람 수 (30초마다 갱신)")
         b = FlatButton(top, text="⚠  문제 보내기", variant="ghost", size=9, weight="normal", padx=12, pady=6,
                        command=lambda: self.open_report())
         b.pack(side="right")
+        self.online_lbl.pack(side="right", padx=(0, 10))
         Tooltip(b, "에러리포트를 서버로 보내 문제 분석을 요청합니다")
         Tooltip(self.arena_update_btn, "RTS-Arena 런처 새 버전 확인 (새 게임 추가 등)")
 
@@ -158,6 +167,7 @@ class ArenaApp(tk.Tk):
         strip.pack_propagate(False)
         tk.Label(strip, text="게임", bg=C["strip"], fg=C["muted"], font=font(10, "bold")).pack(side="left", padx=(20, 14))
         self.tiles = {}                 # game_id -> 선택 표시 줄
+        self.tile_badges = {}           # game_id -> 프리서버 접속자 표시 (아이콘 오른쪽 아래)
         self.tile_wraps = {}            # game_id -> 타일 틀 (드래그로 순서 바꿈)
         for m in self.modules:
             self.tiles[m.id] = self._make_tile(strip, m)
@@ -191,6 +201,11 @@ class ArenaApp(tk.Tk):
         line.pack(fill="x", side="bottom")
         tip = module.name if module.available else f"{module.name} (준비 중)"
         Tooltip(tile, tip)
+        badge = tk.Label(tile, text="", bg=C["top"], fg=C["green"], font=font(7, "bold"), padx=3, pady=0)
+        badge.bind("<ButtonPress-1>", lambda e: self._drag_start(e, module, tile))
+        badge.bind("<B1-Motion>", self._drag_move)
+        badge.bind("<ButtonRelease-1>", lambda e: self._drag_end(module, tile))
+        self.tile_badges[module.id] = badge
         tile.bind("<Enter>", lambda e: self._drag is None and tile.config(bg=C["card"]))
         tile.bind("<Leave>", lambda e: self._drag is None and tile.config(bg=C["strip"]))
         tile.bind("<ButtonPress-1>", lambda e: self._drag_start(e, module, tile))
@@ -251,6 +266,8 @@ class ArenaApp(tk.Tk):
     # ── 게임 선택 / 화면 구성 ─────────────────────────────
     def select(self, module):
         self.current = module
+        if getattr(self, "presence", None):
+            self.presence.poke()
         if module.available:
             self.settings.set("selected", module.id)
         for gid, line in self.tiles.items():
@@ -350,6 +367,10 @@ class ArenaApp(tk.Tk):
             b.set_enabled(m.available and not self.busy and (m.is_installed or "업데이트" in text))
             self.action_buttons.append(b)
         tk.Label(actions, text=m.name, bg=C["bg"], fg=C["text"], font=font(18, "bold")).pack(side="left")
+        self.server_lbl = tk.Label(actions, text="", bg=C["bg"], fg=C["green"], font=font(10, "bold"))
+        self.server_lbl.pack(side="left", padx=(14, 0))
+        Tooltip(self.server_lbl, f"{m.name} 프리서버에 지금 접속한 사람 수")
+        self._refresh_online(schedule=False)
 
         card = tk.Frame(right, bg=C["panel"])
         card.pack(fill="both", expand=True, pady=(14, 0))
@@ -611,6 +632,7 @@ class ArenaApp(tk.Tk):
             self.render()
             return
         self.running[m.id] = handle
+        self.presence.poke()
         self.status.set(f"{m.name} {label} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
         self.render()
 
@@ -734,7 +756,39 @@ class ArenaApp(tk.Tk):
                 alert(self, "맵 에디터", note)
         self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p), done)
 
+    # ── 실시간 접속자 ───────────────────────────────────
+    def _presence_url(self):
+        c = self.catalog or {}
+        return c.get("presence_url") or (c.get("site_url") or "https://akansas.synology.me").rstrip("/") + "/api/presence"
+
+    def _refresh_online(self, schedule=True):
+        """접속자 표시 갱신: 상단(통합런처 사용자), 게임 아이콘·게임 화면(프리서버 접속자)."""
+        p = getattr(self, "presence", None)
+        if p is not None:
+            n = p.launcher_online()
+            self.online_lbl.config(text=f"●  접속 중 {n}명" if n is not None else "")
+            for m in self.modules:
+                badge = self.tile_badges.get(m.id)
+                v = p.server_online(m.online_key()) if m.online_key() else None
+                if badge is None:
+                    continue
+                if v is None or v is False:
+                    badge.place_forget()
+                else:
+                    badge.config(text=f"● {v}")
+                    badge.place(relx=1.0, rely=1.0, x=-6, y=-4, anchor="se")
+            lbl = getattr(self, "server_lbl", None)
+            if lbl is not None and lbl.winfo_exists():
+                key = self.current.online_key()
+                v = p.server_online(key) if key else None
+                lbl.config(text="" if v is None else ("●  서버 상태 확인 불가" if v is False else f"●  서버 접속 {v}명"),
+                           fg=C["dim"] if v is False else C["green"])
+        if schedule:
+            self.after(2000, self._refresh_online)
+
     def destroy(self):
+        if getattr(self, "presence", None):
+            self.presence.stop()
         for m in getattr(self, "modules", []):
             try:
                 m.stop_services()

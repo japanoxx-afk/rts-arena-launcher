@@ -16,6 +16,8 @@
 ## 화면 구성
 
 - **상단 바**: RTS-ARENA 로고, 디스코드·유튜브 아이콘 (클릭하면 브라우저로 열림)
+- **실시간 접속자**: 상단 `● 접속 중 N명`(통합런처 사용자), 게임 아이콘 오른쪽 아래·게임 화면 제목 옆에 그 게임 프리서버 접속자
+  (전적 사이트 `/api/online`, rtsarena `deploy/ONLINE.md`). 익명 설치 ID 만 보냅니다.
 - **게임 바**: 게임 아이콘. 누르면 그 게임의 런처 화면으로 바뀝니다. **드래그하면 순서가 바뀌고** 저장됩니다.
 - **왼쪽**: 게임 로고 / 해상도 / 실행 버튼(라크무 `멀티플레이`·`싱글플레이`, 태조왕건 `게임 시작`) / ⚙(설치 경로)
   - 게임이 없으면 `설치` 버튼 하나만 보입니다.
@@ -82,6 +84,7 @@ build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 
 `arena_games/` 에 `GameModule`을 상속한 파일을 만들고 `arena_games/__init__.py`의 `MODULES`에 넣습니다.
 필수 항목: `required_files`(설치 폴더 판별), `play_actions`, `check_module_update`, `notes`, `launch`.
 `arena.json`의 `games.<id>`에 `version_url`, `setup_url`을 넣으면 됩니다.
+프리서버 접속자 표시: 모듈의 `server_key` + 게임 서버 `{"online": n}` + rtsarena `<KEY>_ONLINE_URL`.
 조건 정리: 개별 런처 소스를 `<game>_core/` 로 옮겨 오는 sync 도구 + 연결부 엔진 + 계약 검사 테스트 + 자동 반영 워크플로 + `report_sections()`.
 
 ## 폴더
