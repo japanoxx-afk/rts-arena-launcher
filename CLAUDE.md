@@ -59,7 +59,7 @@
 ## P2P 게임 포트 (방장 PC 로 직접 접속하는 게임 — 새 게임도 똑같이)
 
 - 게임 모듈 `p2p_ports = [("UDP", 6112)]` (태조왕건). 게임 시작 때 `arena_core/portmap.py` 가 윈도우 방화벽 인바운드 허용 +
-  공유기 UPnP 포트 전달을 하고, 실패하면 한 번 안내(공유기 UPnP 켜기 / 포트 포워딩). 결과는 진단 리포트에 남는다. 닫을 때 전달 해제.
+  공유기 UPnP 포트 전달을 한다. 실패해도 창은 띄우지 않는다(홀펀칭·중계로 방장도 됨, 사용자 확인) — 결과는 로그·진단 리포트에만. 닫을 때 전달 해제.
 - **태조왕건 홀펀칭 (wgp2p)**: 라크무 rkp2p 를 `tools/make_wgp2p.py` 가 이름·포트만 바꿔 `arena_games/wanggun_p2p/` 로 만든다
   (WG_Net.dll 은 TG_Net.dll 과 같은 구조: WGNet_*, UDP 6112. 만든 파일은 직접 고치지 않음, `--check` 를 테스트가 부름).
   게임 시작 때 `arena_games/wanggun_holepunch.py` 가 **수정 게임 폴더**(.wanggun-launcher\…\replay-<해상도>)의 WG_Net.dll 을
