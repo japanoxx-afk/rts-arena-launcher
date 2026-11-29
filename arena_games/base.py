@@ -108,6 +108,10 @@ class GameModule:
         """맵 에디터를 통합런처가 직접 연다. (주소, 안내 문구)"""
         raise NotReady("맵 에디터는 준비 중입니다.")
 
+    def report_sections(self) -> list:
+        """에러리포트에 넣을 진단 정보 [{"name", "text"}]. 비밀번호·토큰은 넣지 않는다."""
+        return [{"name": f"{self.name} 설치 정보", "text": f"설치 경로: {self.state.get('game_dir', '(없음)')}"}]
+
     def attach(self, app):
         """통합런처 창이 만들어진 뒤 한 번 호출된다 (백그라운드 기능 시작 등)."""
 

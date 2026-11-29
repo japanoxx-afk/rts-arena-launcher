@@ -13,6 +13,7 @@ from .paths import app_data_dir
 # 네트워크가 안 될 때 사용하는 내장 기본값. 원격 arena.json이 있으면 덮어쓴다.
 DEFAULT_CATALOG = {
     "arena_version": ARENA_VERSION,
+    "report_url": "http://112.159.73.235:30013/api/reports",   # 에러리포트 받는 곳 (전적 사이트)
     "games": {
         "rhakmu": {
             "version_url": "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json",

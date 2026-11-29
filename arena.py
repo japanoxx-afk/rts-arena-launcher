@@ -12,12 +12,14 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
+import traceback
 import webbrowser
 from tkinter import ttk
 
 from arena_core import ARENA_NAME, ARENA_VERSION, DISCORD_URL, YOUTUBE_URL
-from arena_core import updater
+from arena_core import reporter, updater
 from arena_core.installer import extract, find_dir_with, plan
 from arena_core.net import Cancelled, download
 from arena_core.paths import app_data_dir, asset, default_install_root
@@ -67,11 +69,15 @@ class ArenaApp(tk.Tk):
         self.settings = Settings()
         self.catalog, _ = updater.load_catalog(online=False)
         self.modules = [cls(self.settings, lambda: self.catalog) for cls in MODULES]
+        order = self.settings.get("game_order") or []          # 사용자가 드래그로 정한 순서
+        rank = {gid: i for i, gid in enumerate(order)}
+        self.modules.sort(key=lambda m: rank.get(m.id, len(rank) + MODULES.index(type(m))))
         self.images = {}
         self.events = queue.Queue()
         self.busy = False
         self.cancel_flag = False
         self.running = {}                 # game_id -> Popen (게임 실행 중)
+        self.last_error = None            # 최근 오류 (문제 보내기에 자동으로 붙음)
 
         self._style()
         self._build_shell()
@@ -140,6 +146,10 @@ class ArenaApp(tk.Tk):
                                            weight="normal", padx=12, pady=6,
                                            command=self.on_check_arena_update)
         self.arena_update_btn.pack(side="right")
+        b = FlatButton(top, text="⚠  문제 보내기", variant="ghost", size=9, weight="normal", padx=12, pady=6,
+                       command=lambda: self.open_report())
+        b.pack(side="right")
+        Tooltip(b, "에러리포트를 서버로 보내 문제 분석을 요청합니다")
         Tooltip(self.arena_update_btn, "RTS-Arena 런처 새 버전 확인 (새 게임 추가 등)")
 
         # 게임 바 (배틀넷 즐겨찾기 줄)
@@ -147,9 +157,12 @@ class ArenaApp(tk.Tk):
         strip.pack(fill="x", padx=10, pady=(8, 0))
         strip.pack_propagate(False)
         tk.Label(strip, text="게임", bg=C["strip"], fg=C["muted"], font=font(10, "bold")).pack(side="left", padx=(20, 14))
-        self.tiles = {}
+        self.tiles = {}                 # game_id -> 선택 표시 줄
+        self.tile_wraps = {}            # game_id -> 타일 틀 (드래그로 순서 바꿈)
         for m in self.modules:
             self.tiles[m.id] = self._make_tile(strip, m)
+        tk.Label(strip, text="드래그해서 순서 변경", bg=C["strip"], fg=C["dim"],
+                 font=font(8)).pack(side="right", padx=16)
 
         # 본문
         self.body = tk.Frame(self, bg=C["bg"])
@@ -178,10 +191,62 @@ class ArenaApp(tk.Tk):
         line.pack(fill="x", side="bottom")
         tip = module.name if module.available else f"{module.name} (준비 중)"
         Tooltip(tile, tip)
-        tile.bind("<Enter>", lambda e: tile.config(bg=C["card"]))
-        tile.bind("<Leave>", lambda e: tile.config(bg=C["strip"]))
-        tile.bind("<ButtonRelease-1>", lambda e: self.select(module))
+        tile.bind("<Enter>", lambda e: self._drag is None and tile.config(bg=C["card"]))
+        tile.bind("<Leave>", lambda e: self._drag is None and tile.config(bg=C["strip"]))
+        tile.bind("<ButtonPress-1>", lambda e: self._drag_start(e, module, tile))
+        tile.bind("<B1-Motion>", self._drag_move)
+        tile.bind("<ButtonRelease-1>", lambda e: self._drag_end(module, tile))
+        self.tile_wraps[module.id] = wrap
         return line
+
+    # ── 게임 아이콘 드래그로 순서 바꾸기 ───────────────────
+    _drag = None
+
+    def _drag_start(self, event, module, tile):
+        self._drag = {"id": module.id, "x0": event.x_root, "moved": False}
+
+    def _drag_move(self, event):
+        d = self._drag
+        if d is None:
+            return
+        if not d["moved"]:
+            if abs(event.x_root - d["x0"]) < 8:         # 살짝 흔들린 클릭은 선택으로 처리
+                return
+            d["moved"] = True
+            w = self.tile_wraps[d["id"]]
+            for child in w.winfo_children():
+                child.config(bg=C["card_hi"])
+            w.config(bg=C["card_hi"])
+            self.config(cursor="fleur")
+        ids = [m.id for m in self.modules]
+        wraps = [self.tile_wraps[i] for i in ids]
+        centers = [w.winfo_rootx() + w.winfo_width() / 2 for w in wraps]
+        target = sum(1 for i, c in enumerate(centers) if ids[i] != d["id"] and event.x_root > c)
+        current = ids.index(d["id"])
+        if target != current:
+            moving = self.modules.pop(current)
+            self.modules.insert(target, moving)
+            self._repack_tiles()
+
+    def _repack_tiles(self):
+        for w in self.tile_wraps.values():
+            w.pack_forget()
+        for m in self.modules:
+            self.tile_wraps[m.id].pack(side="left", fill="y", padx=2)
+
+    def _drag_end(self, module, tile):
+        d, self._drag = self._drag, None
+        self.config(cursor="")
+        if d and d["moved"]:
+            w = self.tile_wraps[d["id"]]
+            w.config(bg=C["strip"])
+            for child in w.winfo_children():
+                child.config(bg=C["strip"])
+            self.tiles[d["id"]].config(bg=C["blue"] if self.current.id == d["id"] else C["strip"])
+            self.settings.set("game_order", [m.id for m in self.modules])
+            self.status.set("게임 순서를 저장했습니다.")
+        else:
+            self.select(module)
 
     # ── 게임 선택 / 화면 구성 ─────────────────────────────
     def select(self, module):
@@ -357,6 +422,7 @@ class ArenaApp(tk.Tk):
                 result = fn(progress, lambda: self.cancel_flag)
                 self.events.put(("done", done, result, None))
             except Exception as exc:  # noqa: BLE001 — 사용자에게 그대로 안내
+                exc._arena_tb = traceback.format_exc()
                 self.events.put(("done", done, None, exc))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -382,8 +448,10 @@ class ArenaApp(tk.Tk):
                         self.status.set("취소했습니다. 다시 시도하면 이어서 받습니다.")
                     elif exc is not None:
                         self.status.set("오류가 발생했습니다.")
-                        kind = "info" if isinstance(exc, NotReady) else "error"
-                        alert(self, "안내" if kind == "info" else "오류", str(exc), kind)
+                        if isinstance(exc, NotReady):
+                            alert(self, "안내", str(exc), "info")
+                        else:
+                            self.error_dialog("오류", str(exc), getattr(exc, "_arena_tb", ""))
                     else:
                         self.status.set("준비 완료")
                     self.render()
@@ -532,17 +600,64 @@ class ArenaApp(tk.Tk):
         except Exception as exc:  # noqa: BLE001
             if type(exc).__name__ == "Reported":      # 게임 쪽 코드가 이미 오류 창을 보여 줌
                 self.status.set(f"{m.name} 실행 중단: {exc}")
+                self.offer_report(f"{m.name} {label} 실행 중단", str(exc), module=m)
             elif isinstance(exc, NotReady):
                 alert(self, label, str(exc))
                 self.status.set("준비 완료")
             else:
-                alert(self, label, f"게임을 실행하지 못했습니다.\n{exc}", "error")
                 self.status.set("오류가 발생했습니다.")
+                self.error_dialog(f"{m.name} {label}", f"게임을 실행하지 못했습니다.\n{exc}",
+                                  traceback.format_exc(), module=m)
             self.render()
             return
         self.running[m.id] = handle
         self.status.set(f"{m.name} {label} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
         self.render()
+
+    # ── 에러리포트 ───────────────────────────────────────
+    def report_callback_exception(self, exc, val, tb):
+        """Tk 콜백에서 처리되지 않은 오류 → 기록하고 리포트를 권한다."""
+        text = "".join(traceback.format_exception(exc, val, tb))
+        reporter.log.error("unhandled: %s", text)
+        try:
+            self.error_dialog("예상하지 못한 오류", str(val) or exc.__name__, text, module=self.current)
+        except Exception:
+            pass
+
+    def _remember_error(self, title, message, tb="", module=None):
+        reporter.log.error("%s: %s\n%s", title, message, tb)
+        self.last_error = {"title": title, "message": message, "traceback": tb, "time": time.time(),
+                           "game": getattr(module or self.current, "id", "")}
+        return self.last_error
+
+    def error_dialog(self, title, message, tb="", module=None):
+        """오류 안내 + [에러리포트 보내기]."""
+        from arena_ui import Dialog
+        err = self._remember_error(title, message, tb, module)
+        d = Dialog(self, title)
+        tk.Label(d.body, text=title, bg=C["panel"], fg=C["red"], font=font(13, "bold"), anchor="w").pack(fill="x")
+        tk.Label(d.body, text=message, bg=C["panel"], fg=C["text"], font=font(10), justify="left",
+                 anchor="w", wraplength=410).pack(fill="x", pady=(8, 0))
+        tk.Label(d.body, text="문제 분석을 위해 에러리포트를 보내 주시면 원인을 찾는 데 도움이 됩니다.",
+                 bg=C["panel"], fg=C["muted"], font=font(9), anchor="w", wraplength=410,
+                 justify="left").pack(fill="x", pady=(10, 0))
+        d.add_button("닫기", lambda: d.done(False))
+        d.add_button("에러리포트 보내기", lambda: d.done(True), "primary")
+        if d.run():
+            self.open_report(err, module or self.current)
+
+    def offer_report(self, title, message, module=None):
+        """게임 쪽 코드가 이미 오류 창을 띄운 경우: 리포트만 권한다."""
+        err = self._remember_error(title, message, "", module)
+        if confirm(self, "에러리포트", f"{title}\n{message}\n\n문제 분석을 위해 에러리포트를 보낼까요?",
+                   "에러리포트 보내기", "닫기"):
+            self.open_report(err, module or self.current)
+
+    def open_report(self, error=None, module=None):
+        module = module or self.current
+        if error is None and self.last_error and time.time() - self.last_error["time"] < 3600:
+            error = self.last_error                    # 최근 1시간 안의 오류는 자동으로 붙인다
+        ReportDialog(self, module, error)
 
     def on_check_update(self):
         m = self.current
@@ -716,8 +831,83 @@ class ReplayWindow(tk.Toplevel):
         except NotReady as exc:
             alert(self, "리플레이", str(exc))
         except Exception as exc:  # noqa: BLE001
-            if type(exc).__name__ != "Reported":          # Reported = 게임 쪽 코드가 이미 오류 창을 보여 줌
-                alert(self, "리플레이", str(exc), "error")
+            if type(exc).__name__ == "Reported":          # 게임 쪽 코드가 이미 오류 창을 보여 줌
+                self.app.offer_report(f"{self.m.name} 리플레이 재생 중단", str(exc), module=self.m)
+            else:
+                self.app.error_dialog(f"{self.m.name} 리플레이", str(exc), traceback.format_exc(), module=self.m)
+
+class ReportDialog:
+    """에러리포트 보내기: 설명 입력 → (보낼 내용 보기) → 보내기 → 번호 안내."""
+
+    def __init__(self, app, module, error=None):
+        from arena_ui import Dialog
+        self.app, self.m = app, module
+        self.error = {k: v for k, v in (error or {}).items() if k in ("title", "message", "traceback")} or None
+        d = self.d = Dialog(app, "에러리포트 보내기", width=560)
+        d.heading("에러리포트 보내기",
+                  f"{module.name} 문제 분석을 위해 아래 정보를 전적 사이트 서버로 보냅니다.\n"
+                  "통합런처·게임 버전, PC 사양, 게임 파일 상태, 설정(비밀번호·토큰은 가림), 최근 오류와 로그.")
+        if self.error:
+            tk.Label(d.body, text=f"함께 보낼 오류: {self.error.get('title', '')}", bg=C["panel"], fg=C["gold"],
+                     font=font(9, "bold"), anchor="w", wraplength=500, justify="left").pack(fill="x", pady=(10, 0))
+        tk.Label(d.body, text="어떤 상황이었는지 적어 주세요 (선택)", bg=C["panel"], fg=C["muted"],
+                 font=font(9), anchor="w").pack(fill="x", pady=(12, 4))
+        self.text = tk.Text(d.body, height=6, bg=C["card"], fg=C["text"], insertbackground=C["text"],
+                            relief="flat", font=font(10), wrap="word", highlightthickness=1,
+                            highlightbackground=C["line"], highlightcolor=C["blue"])
+        self.text.pack(fill="x")
+        self.text.focus_set()
+        link = tk.Label(d.body, text="보낼 내용 보기", bg=C["panel"], fg=C["blue"], cursor="hand2",
+                        font=font(9, "underline"), anchor="w")
+        link.pack(fill="x", pady=(8, 0))
+        link.bind("<ButtonRelease-1>", lambda e: self.preview())
+        d.add_button("취소", d.cancel)
+        d.add_button("보내기", self.send, "primary")
+        d.run()
+
+    def _build(self):
+        return reporter.build(self.m, "error" if self.error else "manual",
+                              self.text.get("1.0", "end"), self.error)
+
+    def preview(self):
+        self.d.config(cursor="watch")
+        self.d.update_idletasks()
+        try:
+            text = reporter.preview_text(self._build())
+        finally:
+            self.d.config(cursor="")
+        win = tk.Toplevel(self.d, bg=C["panel"])
+        win.title("보낼 내용")
+        win.geometry(f"{self.app.px(820)}x{self.app.px(560)}")
+        box = tk.Text(win, bg=C["card"], fg=C["text"], font=("Consolas", 9), wrap="none", relief="flat")
+        sb = ttk.Scrollbar(win, orient="vertical", style="Arena.Vertical.TScrollbar", command=box.yview)
+        box.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        box.pack(fill="both", expand=True, padx=10, pady=10)
+        box.insert("1.0", text)
+        box.config(state="disabled")
+
+    def send(self):
+        description = self.text.get("1.0", "end")
+        kind = "error" if self.error else "manual"
+        module, error = self.m, self.error
+        url = self.app.catalog.get("report_url") or reporter.DEFAULT_REPORT_URL
+        self.d.done(True)
+
+        def done(rid):
+            try:
+                self.app.clipboard_clear()
+                self.app.clipboard_append(rid)
+            except tk.TclError:
+                pass
+            self.app.last_error = None
+            alert(self.app, "에러리포트를 보냈습니다",
+                  f"리포트 번호: {rid}\n(클립보드에 복사했습니다)\n\n디스코드에 이 번호와 함께 상황을 알려 주시면 빠르게 확인할 수 있습니다.",
+                  "ok")
+        self.app.run_task("에러리포트 만드는 중… (진단 정보 수집)",
+                          lambda p, c: reporter.send(reporter.build(module, kind, description, error), url),
+                          done, show_progress=False)
+
 
 def self_test(out_path):
     """배포 전 검사 (CI): 패키지된 exe 안에서 라크무 엔진과 데이터 파일이 제대로 들어 있는지."""
@@ -754,6 +944,8 @@ def main():
         except Exception:
             pass
     relaunch_as_admin()
+    reporter.setup_logging()
+    reporter.log.info("RTS-Arena %s start (frozen=%s)", ARENA_VERSION, getattr(sys, "frozen", False))
     updater.cleanup_old_binaries()
     ArenaApp().mainloop()
 

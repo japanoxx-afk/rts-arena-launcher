@@ -156,6 +156,17 @@ class RhakMu(GameModule):
                     "자동으로 통합런처 새 버전이 만들어지며, '통합런처 업데이트'로 받으면 반영됩니다.")
         return f"라크무 엔진이 최신입니다 (v{mine})."
 
+    # ── 에러리포트 ───────────────────────────────────────
+    def report_sections(self) -> list:
+        """라크무 런처의 '진단 리포트'와 같은 내용: PC 사양, 게임 파일 상태(해시), 설정(비밀번호·토큰 가림),
+        최근 실행 오류(launcher-errors.log), ddraw.ini, RhakMU.ERR, Launcher.LOG, rkp2p.log."""
+        from . import rhakmu_engine
+        L = rhakmu_engine.core()
+        cfg = self._engine.cfg if self._engine is not None else L.load_config(str(self.base_dir))
+        game = str(self.game_dir or cfg.get("game_dir", L.DEFAULT_GAME_DIR))
+        text = L.diag_report.build_report(str(self.base_dir), game, L.APP_VERSION, cfg)
+        return [{"name": f"라크무 진단 리포트 (엔진 v{L.APP_VERSION})", "text": text}]
+
     # ── 실행 ─────────────────────────────────────────────
     def launch(self, action, resolution, ip=None):
         """(손잡이, True). 라크무 런처의 실행 과정을 통합런처 안에서 그대로 수행한다."""

@@ -18,6 +18,13 @@
 | `arena_games/rhakmu.py` | 화면 ↔ 엔진: 싱글·멀티, 리플레이 목록·재생, 맵 에디터, 타일 모드 |
 | `tests/test_rhakmu_engine.py` | **계약 검사**: launcher.py 를 읽어 실행 경로가 쓰는 메서드·속성을 엔진이 모두 제공하는지 확인 |
 
+## 에러리포트
+
+- `arena_core/reporter.py`: 리포트 만들기·보내기. 서버 = rtsarena `POST /api/reports` (X-Arena-Token = 업로드 토큰),
+  주소는 `arena.json` 의 `report_url`. 로그: `%LOCALAPPDATA%\RTS-Arena\arena.log`.
+- 게임 모듈은 `report_sections()` 로 진단 정보를 넣는다 (라크무 = 라크무 런처 `diag_report.build_report`).
+  새 게임도 같은 방식으로 진단 정보를 제공한다. 비밀번호·토큰은 넣지 않는다.
+
 ## 현재 상태 (규칙 대비)
 
 싱글/멀티, 리플레이 목록·게임 화면 재생, 맵 에디터, 타일 모드, 리플레이 자동 기록, 전적 업로드,
