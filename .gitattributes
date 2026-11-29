@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 *.png binary
 *.ico binary
+# 옮겨 온 태조왕건 런처 소스는 바이트 그대로 (UPSTREAM.json 해시와 같아야 함)
+arena_games/wanggun_core/** -text
