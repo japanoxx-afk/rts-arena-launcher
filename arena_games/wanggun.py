@@ -45,6 +45,7 @@ class TaejoWanggeon(GameModule):
     icon = "icon_wanggeon.png"
     logo = "logo_wanggeon.png"
     hero = "hero_wanggeon"
+    p2p_ports = [("UDP", 6112)]        # 참가자가 방장 PC 로 들어오는 게임 포트 (dummyserver: UDP 6112 = IPX/P2P)
     server_key = "wanggun"                 # 프리서버 접속자 (rtsarena WANGGUN_ONLINE_URL)
     required_files = ["WangGun.exe"]
     fallback_folder = "WangGun"
@@ -256,6 +257,8 @@ class TaejoWanggeon(GameModule):
         log = self.base_dir / "mapeditor-compat.log"
         if log.is_file():
             out.append("맵에디터 준비: " + log.read_text(encoding="utf-8", errors="replace")[:500])
+        if self.portmap_result:
+            out.append("P2P 포트 (게임 시작 때): " + " / ".join(self.portmap_result.get("lines", [])))
         sessions = Path(os.environ.get("LOCALAPPDATA", str(self.base_dir))) / "WGReplay" / "sessions"
         try:
             recent = sorted((p for p in sessions.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[-5:]

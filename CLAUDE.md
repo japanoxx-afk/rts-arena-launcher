@@ -51,6 +51,13 @@
   `<KEY>_ONLINE_URL` 추가. `tests/test_presence.py` 가 모든 모듈의 server_key 를 검사한다.
   현재: rhakmu→rakmu(server 0.9025 /online 필요, new-rakum PR #37), wanggeon→wanggun(/healthz sessions), cheonmyeong2→samchun(/healthz).
 
+## P2P 게임 포트 (방장 PC 로 직접 접속하는 게임 — 새 게임도 똑같이)
+
+- 게임 모듈 `p2p_ports = [("UDP", 6112)]` (태조왕건). 게임 시작 때 `arena_core/portmap.py` 가 윈도우 방화벽 인바운드 허용 +
+  공유기 UPnP 포트 전달을 하고, 실패하면 한 번 안내(공유기 UPnP 켜기 / 포트 포워딩). 결과는 진단 리포트에 남는다. 닫을 때 전달 해제.
+- 이유: NAS 로비 서버는 참가자에게 방장의 공인 IP 를 준다. 방장 공유기가 그 포트를 막으면 참가자가 방에 들어가자마자 로비로 튕긴다
+  (예전엔 Radmin VPN 가상 LAN 이라 문제없었음). 라크무는 자체 홀펀칭(rkp2p)이 있어 쓰지 않는다.
+
 ## 현재 상태 (규칙 대비)
 
 싱글/멀티, 리플레이 목록·게임 화면 재생, 맵 에디터, 타일 모드, 리플레이 자동 기록, 전적 업로드,

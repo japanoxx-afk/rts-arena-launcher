@@ -28,6 +28,9 @@ class GameModule:
     play_actions = [("play", "게임 시작")]
     # 프리서버 접속자 표시 키 = 전적 사이트 /api/online 의 servers 키 (rtsarena <KEY>_ONLINE_URL). 없으면 표시 안 함
     server_key = None
+    # 방장 PC 로 직접 접속(P2P)하는 게임 포트 [("UDP", 6112)]. 게임 시작 때 방화벽 허용 + 공유기 UPnP 전달 (arena_core.portmap)
+    p2p_ports: list = []
+    portmap_result = None             # 마지막 포트 열기 결과 (진단 리포트용)
     resolutions = []                  # [(key, label)]
     default_resolution = None
 

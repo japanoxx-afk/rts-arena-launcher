@@ -19,7 +19,7 @@ import webbrowser
 from tkinter import ttk
 
 from arena_core import ARENA_NAME, ARENA_VERSION, DISCORD_URL, YOUTUBE_URL
-from arena_core import presence, reporter, updater
+from arena_core import portmap, presence, reporter, updater
 from arena_core.installer import extract, find_dir_with, plan
 from arena_core.net import Cancelled, download
 from arena_core.paths import app_data_dir, asset, default_install_root
@@ -633,6 +633,7 @@ class ArenaApp(tk.Tk):
             return
         self.running[m.id] = handle
         self.presence.poke()
+        self._open_p2p_ports(m)
         self.status.set(f"{m.name} {label} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
         self.render()
 
@@ -756,6 +757,39 @@ class ArenaApp(tk.Tk):
                 alert(self, "맵 에디터", note)
         self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p), done)
 
+    # ── P2P 게임 포트 (방장 PC 로 직접 접속하는 게임) ──────
+    _portmap_pending = None
+
+    def _open_p2p_ports(self, m):
+        """방화벽 허용 + 공유기 UPnP 전달을 뒤에서. 실패하면 한 번 안내 (방장을 하면 상대가 못 들어올 수 있음)."""
+        if not m.p2p_ports:
+            return
+
+        def work():
+            try:
+                m.portmap_result = portmap.open_ports(m.p2p_ports, f"RTS-Arena {m.name}")
+            except Exception as exc:  # noqa: BLE001
+                m.portmap_result = {"ok": False, "lines": [f"포트 열기 오류: {exc}"]}
+            self._portmap_pending = m
+        threading.Thread(target=work, name="portmap", daemon=True).start()
+
+    def _check_portmap(self):
+        m, self._portmap_pending = self._portmap_pending, None
+        if m is None or not m.portmap_result:
+            return
+        if m.portmap_result.get("ok"):
+            self.status.set(f"{m.name} 실행 중 — 게임 포트 자동 열기 완료 (방장 가능)")
+            return
+        if getattr(m, "_portmap_warned", False):
+            return
+        m._portmap_warned = True
+        ports = ", ".join(f"{p} {n}" for p, n in m.p2p_ports)
+        alert(self, f"{m.name} 게임 포트",
+              f"공유기의 게임 포트({ports})를 자동으로 열지 못했습니다.\n\n"
+              "다른 사람이 만든 방에 들어가는 것은 문제없지만, 내가 방장을 하면 상대가 들어오자마자 로비로 튕길 수 있습니다.\n\n"
+              f"해결: 공유기 관리 화면에서 UPnP 를 켜거나, 포트 포워딩으로 {ports} 를 이 PC 로 전달하세요.\n\n"
+              + "\n".join(m.portmap_result.get("lines", [])), "warn")
+
     # ── 실시간 접속자 ───────────────────────────────────
     def _presence_url(self):
         c = self.catalog or {}
@@ -783,12 +817,14 @@ class ArenaApp(tk.Tk):
                 v = p.server_online(key) if key else None
                 lbl.config(text="" if v is None else ("●  서버 상태 확인 불가" if v is False else f"●  서버 접속 {v}명"),
                            fg=C["dim"] if v is False else C["green"])
+        self._check_portmap()
         if schedule:
             self.after(2000, self._refresh_online)
 
     def destroy(self):
         if getattr(self, "presence", None):
             self.presence.stop()
+        portmap.close_ports()
         for m in getattr(self, "modules", []):
             try:
                 m.stop_services()
