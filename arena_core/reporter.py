@@ -153,6 +153,8 @@ def send(report: dict, url: str = DEFAULT_REPORT_URL, token: str | None = None, 
             msg = ""
         if e.code == 404:
             msg = "서버에 에러리포트 받기 기능이 아직 없습니다 (NAS 업데이트 필요)."
+        elif e.code == 401:
+            msg = "서버가 토큰을 요구하는 예전 버전입니다 (NAS 의 전적 사이트 업데이트 필요)."
         raise RuntimeError(f"에러리포트를 보내지 못했습니다 (HTTP {e.code}). {msg}".strip())
     except (urllib.error.URLError, OSError) as e:
         raise RuntimeError(f"에러리포트 서버에 연결할 수 없습니다: {getattr(e, 'reason', e)}")

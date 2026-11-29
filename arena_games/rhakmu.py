@@ -305,6 +305,10 @@ class RhakMu(GameModule):
             progress(0, 0, "맵 에디터 업데이트 확인 중…")
         github_assets.sync(self.EDITOR_REPO, self.EDITOR_REF, self.EDITOR_PREFIXES, self.editor_root,
                            progress, fallback_files=self.EDITOR_FALLBACK)
+        html = self.editor_root / self.EDITOR_FALLBACK[0]
+        if not html.is_file():
+            raise NotReady("맵 에디터 파일을 받지 못했습니다 (GitHub 연결 실패).\n"
+                           "인터넷 연결과 보안 프로그램(github.com 차단 여부)을 확인한 뒤 다시 눌러 주세요.")
         mod_note = ""
         try:
             r = editor.ensure_mod(game, self.editor_root)
