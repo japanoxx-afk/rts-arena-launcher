@@ -19,6 +19,7 @@
 import importlib
 import importlib.util
 import json
+import logging
 import os
 import sys
 import threading
@@ -26,6 +27,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 
+log = logging.getLogger("arena")
 CORE = Path(__file__).resolve().parent / "wanggun_core"
 SHADOWED = ("launcher", "launcher_update", "map_preview")     # 라크무 런처에도 있는 모듈 이름
 
@@ -266,8 +268,35 @@ class WangGunEngine(tk.Frame):
             return
         try:
             self.L.HostsManager.apply_ip(self.server_ip, self.domains)
-        except PermissionError as exc:
-            raise RuntimeError("hosts 파일을 고칠 권한이 없습니다. 통합런처를 관리자 권한으로 실행하세요.") from exc
+            error = None
+        except OSError as exc:                         # 권한 없음 또는 보안 프로그램이 쓰기를 막음
+            error = exc
+        time.sleep(0.5)                                # 보안 프로그램이 바로 되돌리는 경우까지 확인
+        missing = self.hosts_missing()
+        if missing:
+            log.warning("hosts 적용 실패 (%s): %s", error, ", ".join(missing))
+            raise Reported(
+                "hosts 파일에 태조왕건 서버 주소를 적지 못했습니다.\n"
+                "보안 프로그램(V3·알약·윈도우 보안 등)이 hosts 변경을 막았을 수 있습니다.\n\n"
+                f"- 보안 프로그램에서 RTS-Arena.exe 를 예외(허용)로 등록한 뒤 다시 실행하세요.\n"
+                f"- 또는 {self.L.HOSTS_PATH} 에 아래 줄을 직접 넣으세요:\n"
+                + "\n".join(f"  {self.server_ip} {d}" for d in missing)
+                + (f"\n\n(오류: {error})" if error else ""))
+        log.info("hosts 적용 확인: %s → %s", ", ".join(self.domains), self.server_ip)
+
+    def hosts_missing(self) -> list:
+        """hosts 에 '서버 IP 도메인' 이 실제로 들어 있지 않은 도메인 목록 (주석 줄 제외)."""
+        try:
+            with open(self.L.HOSTS_PATH, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return list(self.domains)
+        mapped = {}
+        for line in lines:
+            parts = line.split("#", 1)[0].split()
+            for name in parts[1:]:
+                mapped.setdefault(name.lower(), parts[0])
+        return [d for d in self.domains if mapped.get(d.lower()) != self.server_ip]
 
     def _run_reporting(self, fn, *args):
         """태조왕건 코드는 실패하면 스스로 오류 창을 띄우고 돌아온다 → 그 경우를 알아내 Reported 로 알린다."""

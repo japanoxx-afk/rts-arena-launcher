@@ -182,6 +182,33 @@ class EngineContractTest(unittest.TestCase):
             engine.shutdown()
         root.destroy()
 
+    def test_hosts_applied_and_verified(self):
+        """게임 시작 전 hosts: 서버 주소를 적고 다시 읽어 확인. 보안 프로그램이 막으면 안내(Reported)."""
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("화면이 없는 환경")
+        root.withdraw()
+        L = wanggun_engine.core()
+        with tempfile.TemporaryDirectory() as tmp:
+            hosts = Path(tmp) / "hosts"
+            hosts.write_text("127.0.0.1 localhost\n1.2.3.4 wanggun.trigger.co.kr\n", encoding="utf-8")
+            with mock.patch.object(L, "HOSTS_PATH", str(hosts)), mock.patch.object(wanggun_engine.time, "sleep"):
+                engine = wanggun_engine.WangGunEngine(root, Path(tmp) / "base", None, server_ip="112.159.73.235")
+                engine.apply_hosts()
+                self.assertEqual(engine.hosts_missing(), [])
+                text = hosts.read_text(encoding="utf-8")
+                self.assertIn("127.0.0.1 localhost", text)
+                self.assertNotIn("1.2.3.4", text)
+                # 보안 프로그램이 쓰기를 막은 경우 (파일이 그대로)
+                hosts.write_text("127.0.0.1 localhost\n", encoding="utf-8")
+                with mock.patch.object(L.HostsManager, "apply_ip", side_effect=PermissionError(13, "denied")):
+                    with self.assertRaises(wanggun_engine.Reported) as ctx:
+                        engine.apply_hosts()
+                self.assertIn("112.159.73.235 king.e2soft.com", str(ctx.exception))
+                engine.shutdown()
+        root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()
