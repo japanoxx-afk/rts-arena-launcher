@@ -73,6 +73,19 @@ jobs:
           Get-Content selftest.json
           if ($p.ExitCode -ne 0) { throw "self-test failed" }
 
+      - name: TaejoWanggeon replay worker runs inside the exe (--replay-worker)
+        shell: pwsh
+        run: |
+          # 태조왕건 코드는 경기 기록·재생 감시를 'sys.executable --replay-worker <request.json>' 으로 띄운다.
+          # 게임 없이: 없는 게임 exe 를 주면 작업 프로세스가 status.json 에 failed 를 써야 한다.
+          $s = Join-Path $env:RUNNER_TEMP "wg-session"
+          New-Item -ItemType Directory -Force $s | Out-Null
+          @{ session = $s; exe = (Join-Path $s "missing.exe"); engine = @{}; action = "play" } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $s "request.json")
+          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--replay-worker', (Join-Path $s "request.json") -PassThru -Wait
+          $st = Get-Content (Join-Path $s "status.json") -Raw | ConvertFrom-Json
+          $st | ConvertTo-Json
+          if ($st.state -ne 'failed') { throw "replay worker did not run" }
+
       - name: Smoke-start exe
         shell: pwsh
         run: |
