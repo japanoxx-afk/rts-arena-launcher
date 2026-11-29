@@ -33,10 +33,13 @@ jobs:
           python-version: "3.12"
 
       - name: Install build tools
-        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang
+        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile
 
       - name: Build rkp2p (hole punching TG_Net.dll)
         run: python arena_games/rhakmu_core/rkp2p/build.py
+
+      - name: TaejoWanggeon game patch data (from the TaejoWanggeon launcher release, sha256-checked)
+        run: python tools/fetch_wanggun_data.py
 
       - name: Arena upload token
         shell: pwsh
@@ -63,7 +66,7 @@ jobs:
       - name: Build exe
         run: python -m PyInstaller --noconfirm --clean RTSArena.spec
 
-      - name: Self-test exe (RhakMu engine and data inside the package)
+      - name: Self-test exe (RhakMu / TaejoWanggeon engines and data inside the package)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--self-test', "$PWD\selftest.json" -PassThru -Wait
@@ -108,10 +111,12 @@ jobs:
             exit 0
           }
           $engine = (Get-Content arena_games/rhakmu_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
+          $wg = (Get-Content arena_games/wanggun_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
           $notes = @"
           RTS-Arena Launcher $env:TAG
 
           - 라크무 엔진: 라크무 런처 v$engine 소스 내장
+          - 태조왕건 엔진: 태조왕건 런처 v$wg 소스 내장
           - 크기: ${{ steps.hash.outputs.size }} bytes
           - SHA256: ${{ steps.hash.outputs.sha }}
           "@

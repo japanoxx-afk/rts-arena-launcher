@@ -8,3 +8,5 @@ arena_games/rhakmu_core/arena_secret.py
 arena_games/rhakmu_core/rkp2p/TG_Net.dll
 arena_games/rhakmu_core/rkp2p/test/*.dll
 arena_games/rhakmu_core/rkp2p/test/*.exe
+
+arena_games/wanggun_core/runtime-patches.zip

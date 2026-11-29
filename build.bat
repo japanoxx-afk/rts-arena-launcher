@@ -6,8 +6,15 @@ cd /d "%~dp0"
 set "PY=python"
 where python >nul 2>&1 || set "PY=py"
 
-echo [0/3] Installing build tools (pyinstaller, sv-ttk, ziglang)...
-%PY% -m pip install --quiet pyinstaller sv-ttk ziglang
+echo [0/3] Installing build tools (pyinstaller, sv-ttk, ziglang, pillow, pefile)...
+%PY% -m pip install --quiet pyinstaller sv-ttk ziglang pillow pefile
+echo       Fetching TaejoWanggeon game patch data...
+%PY% tools\fetch_wanggun_data.py
+if errorlevel 1 (
+    echo [ERROR] TaejoWanggeon patch data download failed.
+    pause
+    exit /b 1
+)
 echo       Building rkp2p hole punching DLL...
 %PY% arena_games\rhakmu_core\rkp2p\build.py
 if errorlevel 1 (

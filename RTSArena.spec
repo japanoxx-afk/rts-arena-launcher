@@ -3,6 +3,12 @@
 #
 # 라크무 엔진: arena_games/rhakmu_core 의 라크무 런처 소스를 최상위 모듈(launcher, minimap_patch …)로 넣는다.
 # 라크무 모듈들은 데이터 파일을 sys._MEIPASS 기준으로 찾으므로, 라크무 런처 exe 와 같은 상대 위치에 둔다.
+#
+# 태조왕건 엔진: arena_games/wanggun_core 는 라크무와 이름이 같은 모듈(launcher 등)이 있어 PYZ 에 넣지 않고
+# .py 그대로 같은 경로에 넣는다 (wanggun_engine 이 그 폴더에서 불러온다). 그 모듈들이 쓰는 표준 라이브러리·
+# Pillow·pefile 은 아래에서 소스를 읽어 hiddenimports 로 넣는다. 게임 수정 데이터 runtime-patches.zip 은
+# 태조왕건 코드가 찾는 위치(sys._MEIPASS)에 둔다 — 빌드 전에 tools/fetch_wanggun_data.py 로 준비.
+import ast
 import os
 from PyInstaller.utils.hooks import collect_data_files
 
@@ -31,10 +37,37 @@ if os.path.isfile(core(os.path.join('rkp2p', 'TG_Net.dll'))):   # 빌드 때 rkp
     datas.append((core(os.path.join('rkp2p', 'TG_Net.dll')), 'rkp2p'))
 datas += collect_data_files('sv_ttk')
 
+WG = os.path.join('arena_games', 'wanggun_core')
+wg_local = set()
+for folder, _, files in os.walk(WG):
+    if '__pycache__' in folder:
+        continue
+    for f in files:
+        if f.endswith(('.py', '.json')):
+            datas.append((os.path.join(folder, f), folder))
+            if f.endswith('.py'):
+                wg_local.add(os.path.splitext(f)[0])
+wg_local.add('tools')
+for folder, _, files in os.walk(WG):
+    for f in files:
+        if not f.endswith('.py'):
+            continue
+        for n in ast.walk(ast.parse(open(os.path.join(folder, f), encoding='utf-8').read())):
+            mods = ([a.name for a in n.names] if isinstance(n, ast.Import) else
+                    [n.module] + [f'{n.module}.{a.name}' for a in n.names]
+                    if isinstance(n, ast.ImportFrom) and n.module and n.level == 0 else [])
+            hidden += [m for m in mods if m.split('.')[0] not in wg_local]
+hidden += ['PIL.Image', 'PIL.ImageTk', 'pefile', 'winreg', 'uuid', 'queue']
+patches = os.path.join(WG, 'runtime-patches.zip')
+if not os.path.isfile(patches):
+    raise SystemExit('runtime-patches.zip 없음: 먼저 python tools/fetch_wanggun_data.py')
+datas.append((patches, '.'))
+hidden = sorted(set(hidden))
+
 a = Analysis(['arena.py'], pathex=[CORE], binaries=[],
              datas=datas,
              hiddenimports=hidden, hookspath=[], hooksconfig={}, runtime_hooks=[],
-             excludes=['PIL', 'numpy'], noarchive=False, optimize=0)
+             excludes=['numpy'], noarchive=False, optimize=0)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name='RTS-Arena',
           debug=False, bootloader_ignore_signals=False, strip=False, upx=True,

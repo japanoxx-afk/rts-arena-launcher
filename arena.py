@@ -726,7 +726,10 @@ class ArenaApp(tk.Tk):
 
         def done(result):
             url, note = result
-            self.status.set(f"맵 에디터 실행 중 — 브라우저에서 편집 ({url}). 통합런처를 닫으면 에디터도 종료됩니다.")
+            if url:          # 웹 에디터 (라크무)
+                self.status.set(f"맵 에디터 실행 중 — 브라우저에서 편집 ({url}). 통합런처를 닫으면 에디터도 종료됩니다.")
+            else:            # 게임 폴더의 에디터 프로그램 (태조왕건 MapEditor.exe)
+                self.status.set(f"{m.name} 맵 에디터를 실행했습니다.")
             if note:
                 alert(self, "맵 에디터", note)
         self.run_task("맵 에디터 준비 중…", lambda p, c: m.open_map_editor(p), done)
@@ -930,12 +933,35 @@ def self_test(out_path):
                         and result["game_1000d"] is not False)
     except Exception as exc:  # noqa: BLE001
         result["error"] = repr(exc)
+    try:   # 태조왕건 엔진: 소스·수정 데이터·맵에디터 패치에 쓰는 라이브러리가 exe 안에 있는지
+        import hashlib
+        from arena_games import wanggun_engine
+        W = wanggun_engine.core()
+        info = wanggun_engine.upstream()
+        z = wanggun_engine.patches_path(".")
+        result["wanggun_engine"] = info.get("launcher_version")
+        result["wanggun_launcher_version"] = W.APP_VERSION
+        result["wanggun_patches"] = (z.is_file() and hashlib.sha256(z.read_bytes()).hexdigest()
+                                     == info["runtime_patches"]["sha256"])
+        for name in ("replay_runtime", "portable_runtime", "map_editor_runtime", "replay_details",
+                     "patch_notes", "tools.build_editor_directions"):
+            wanggun_engine.mod(name)
+        result["wanggun_modules"] = True
+        result["ok"] = bool(result["ok"] and result["wanggun_engine"] == W.APP_VERSION and result["wanggun_patches"])
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["wanggun_error"] = repr(exc)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     return 0 if result["ok"] else 1
 
 
 def main():
+    if "--replay-worker" in sys.argv:
+        # 태조왕건 경기 기록·재생 감시 프로세스 (태조왕건 코드가 sys.executable = 통합런처 exe 로 띄운다)
+        from arena_games import wanggun_engine
+        wanggun_engine.run_worker(sys.argv[sys.argv.index("--replay-worker") + 1])
+        return
     if "--self-test" in sys.argv:
         sys.exit(self_test(sys.argv[sys.argv.index("--self-test") + 1]))
     if os.name == "nt":

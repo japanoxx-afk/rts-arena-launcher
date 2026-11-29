@@ -18,6 +18,22 @@
 | `arena_games/rhakmu.py` | 화면 ↔ 엔진: 싱글·멀티, 리플레이 목록·재생, 맵 에디터, 타일 모드 |
 | `tests/test_rhakmu_engine.py` | **계약 검사**: launcher.py 를 읽어 실행 경로가 쓰는 메서드·속성을 엔진이 모두 제공하는지 확인 |
 
+## 태조왕건 구조
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/wanggun_core/` | 태조왕건 런처 소스 복사본 (`tools/sync_wanggun.py` 가 만듦, **직접 고치지 않음**). `UPSTREAM.json` = 원본·버전·파일 해시·수정 데이터 SHA-256 |
+| `arena_games/wanggun_engine.py` | 연결부. 태조왕건 런처 `App` 메서드(`APP_METHODS`)를 보이지 않는 위젯에 붙여 실행. 라크무와 이름이 같은 모듈(launcher·launcher_update·map_preview)은 `SHADOWED` — 소스 폴더를 sys.path 맨 뒤에 두고 launcher.py 는 `wanggun_launcher` 로 불러온다 |
+| `arena_games/wanggun.py` | 화면 ↔ 엔진: 게임 시작(hosts → 서버 `games.wanggeon.server_ip`), 내부 해상도, 리플레이 목록·재생, 맵 에디터(설치 폴더 MapEditor.exe, 호환 설정·지형 적용 후) |
+| `tests/test_wanggun_engine.py` | **계약 검사**: 메서드·속성, 맵에디터 실행 과정, 해상도 목록, 모듈 이름 충돌, 복사본 무수정 |
+
+- 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
+- 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처
+  Release exe 에서 꺼내(`tools/pyi_archive.py`, 실행하지 않음) SHA-256 을 맞춰 본 뒤 통합런처 exe 안에 넣는다.
+- 태조왕건 런처 소스는 GitHub(wanggun)에 최신이 없다(Release exe 만 있음). 새 버전 반영:
+  개발 PC 의 소스 폴더(`Documents\ChatGPT\wanggun`)에서 `python tools/sync_wanggun.py <폴더>` 또는 소스를 wanggun main 에 올리면
+  `sync-wanggun.yml`(매시 47분)이 자동으로 옮겨 온다. 소스가 없으면 이슈로 알린다. 저장소 변수 `WANGGUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
+
 ## 에러리포트
 
 - `arena_core/reporter.py`: 리포트 만들기·보내기. 서버 = rtsarena `POST /api/reports` (X-Arena-Token = 업로드 토큰),
@@ -29,6 +45,8 @@
 
 싱글/멀티, 리플레이 목록·게임 화면 재생, 맵 에디터, 타일 모드, 리플레이 자동 기록, 전적 업로드,
 마우스 가두기, 방 알림, 설치(NAS ZIP) — 모두 통합런처가 직접 실행. 라크무 런처 exe 는 쓰지 않음.
+태조왕건: 게임 시작(수정 게임 준비·경기 자동 기록), 리플레이 목록·재생, 맵 에디터(MapEditor.exe 호환 적용), 설치(NAS ZIP)
+— 통합런처가 직접 실행. 태조왕건 런처 exe 는 쓰지 않음 (빌드 때 데이터 파일만 꺼냄).
 
 ## 자동 반영 (라크무 런처 → 통합런처)
 

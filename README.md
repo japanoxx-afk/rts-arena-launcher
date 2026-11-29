@@ -6,7 +6,7 @@
 > GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 테스트·빌드하고 `v<버전>` Release 에 `RTS-Arena.exe` 를 올린다.
 
 라크무 · 태조왕건 · 삼국지 천명2 런처를 하나로 묶는 배틀넷 스타일 통합런처입니다.
-1차 버전은 **라크무**를 지원하고, 나머지 두 게임은 상단 게임 바에 '준비 중'으로 표시됩니다.
+**라크무**와 **태조왕건**을 지원하고, 삼국지 천명2는 상단 게임 바에 '준비 중'으로 표시됩니다.
 
 ## 원칙
 
@@ -17,18 +17,23 @@
 
 - **상단 바**: RTS-ARENA 로고, 디스코드·유튜브 아이콘 (클릭하면 브라우저로 열림)
 - **게임 바**: 게임 아이콘. 누르면 그 게임의 런처 화면으로 바뀝니다. **드래그하면 순서가 바뀌고** 저장됩니다.
-- **왼쪽**: 게임 로고 / 해상도 / `싱글플레이` · `멀티플레이` / ⚙(설치 경로)
+- **왼쪽**: 게임 로고 / 해상도 / 실행 버튼(라크무 `멀티플레이`·`싱글플레이`, 태조왕건 `게임 시작`) / ⚙(설치 경로)
   - 게임이 없으면 `설치` 버튼 하나만 보입니다.
 - **오른쪽 위**: `맵 에디터` · `리플레이` · `<게임> 업데이트 확인` (원본 런처 최신 버전과 비교)
 - **상단 바 `⚠ 문제 보내기`**: 에러리포트를 전적 사이트(NAS)로 보냄. 게임 실행이 실패하면 오류 창에도 `에러리포트 보내기` 버튼이 뜹니다.
   보내는 내용(통합런처·게임 버전, PC 사양, 게임 파일 상태, 설정 — 비밀번호·토큰은 가림, 최근 오류·로그)은 `보낼 내용 보기`로 확인할 수 있고,
   보내면 리포트 번호를 알려 줍니다. 서버 쪽은 rtsarena `deploy/REPORTS.md` (`POST /api/reports`, 관리 화면 `/admin/reports`).
 - **상단 바 `통합런처 업데이트`**: RTS-Arena 자체 새 버전 확인·설치 (새 게임 추가 등). 시작할 때도 자동 확인하며, 새 버전이 있으면 금색으로 표시
-- **가운데**: 업데이트 내역 (라크무 런처의 패치노트를 그대로 표시)
+- **가운데**: 업데이트 내역 (각 게임 런처의 패치노트를 그대로 표시)
 - **하단 상태 줄**: 다운로드·압축 해제 진행률, 취소
 
-그 밖의 옵션(패치, hosts, 내부 해상도, 리플레이 기록 등)은 화면에 보이지 않고 라크무 런처가 자동 적용합니다.
-통합런처에는 로컬 서버 기능이 없습니다 (싱글은 오프라인, 멀티는 라크무 런처에 저장된 서버 — 기본 공식 프리서버).
+그 밖의 옵션(패치, hosts, 내부 해상도, 리플레이 기록 등)은 화면에 보이지 않고 통합런처 안의 게임 엔진(각 런처 소스)이 자동 적용합니다.
+통합런처에는 로컬 서버 기능이 없습니다 (라크무: 싱글은 오프라인, 멀티는 저장된 서버 — 기본 공식 프리서버 /
+태조왕건: hosts 를 태조왕건 서버(`arena.json` 의 `games.wanggeon.server_ip`)로 맞춘 뒤 실행, 싱글·멀티는 게임 안 메뉴).
+
+태조왕건은 태조왕건 런처처럼 원본 게임 파일을 고치지 않고 게임 폴더 안 `.wanggun-launcher\` 에 수정본(내부 해상도별)을 준비해
+실행하며, 경기를 자동 기록합니다 (기본 20경기, `%LOCALAPPDATA%\RTS-Arena\modules\wanggeon\Replays`).
+맵 에디터는 설치 폴더의 `MapEditor.exe` 를 호환 설정·2시·10시 지형 적용 후 엽니다.
 
 ## 처음 실행 (게임이 없는 PC)
 
@@ -51,8 +56,10 @@ rts-arena-launcher: ARENA_VERSION +1 → (병합 또는 자동) → Release (rel
 사용자 RTS-Arena.exe: 시작할 때 / '통합런처 업데이트' 버튼 → 새 exe 로 교체
 ```
 
-라크무 런처 exe 는 받지도 실행하지도 않습니다. 라크무 런처의 소스가 통합런처 안에 들어 있고
-(`arena_games/rhakmu_core`), 게임 실행·리플레이·맵 에디터 모두 통합런처가 직접 실행합니다.
+라크무·태조왕건 런처 exe 는 실행하지 않습니다. 각 런처의 소스가 통합런처 안에 들어 있고
+(`arena_games/rhakmu_core`, `arena_games/wanggun_core`), 게임 실행·리플레이·맵 에디터 모두 통합런처가 직접 실행합니다.
+태조왕건 런처 소스는 GitHub 에 최신본이 없어서, 새 버전이 나오면 sync-wanggun.yml 이 이슈로 알리고
+소스 폴더에서 `python tools/sync_wanggun.py <폴더>` 로 옮겨 옵니다 (소스가 wanggun main 에 올라오면 자동).
 구조와 규칙은 [CLAUDE.md](CLAUDE.md).
 
 ## 실행 / 빌드
@@ -75,6 +82,7 @@ build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 
 `arena_games/` 에 `GameModule`을 상속한 파일을 만들고 `arena_games/__init__.py`의 `MODULES`에 넣습니다.
 필수 항목: `required_files`(설치 폴더 판별), `play_actions`, `check_module_update`, `notes`, `launch`.
 `arena.json`의 `games.<id>`에 `version_url`, `setup_url`을 넣으면 됩니다.
+조건 정리: 개별 런처 소스를 `<game>_core/` 로 옮겨 오는 sync 도구 + 연결부 엔진 + 계약 검사 테스트 + 자동 반영 워크플로 + `report_sections()`.
 
 ## 폴더
 
@@ -83,8 +91,10 @@ build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 
 | `arena.py` | 메인 화면 |
 | `arena_ui.py` | 다크 테마 버튼·다이얼로그 |
 | `arena_core/` | 설정, NAS 다운로드(Synology 공유 링크 해석), 압축 해제, 업데이트 |
-| `arena_games/` | 게임 모듈 (`rhakmu.py`) |
+| `arena_games/` | 게임 모듈 (`rhakmu.py`, `wanggun.py`) |
 | `arena_games/rhakmu_core/` | 라크무 런처 소스 복사본 (`tools/sync_rhakmu.py`, 직접 고치지 않음) |
 | `arena_games/rhakmu_engine.py` | 라크무 런처 코드를 통합런처 안에서 실행하는 연결부 |
+| `arena_games/wanggun_core/` | 태조왕건 런처 소스 복사본 (`tools/sync_wanggun.py`, 직접 고치지 않음) |
+| `arena_games/wanggun_engine.py` | 태조왕건 런처 코드를 통합런처 안에서 실행하는 연결부 |
 | `arena.json` | 카탈로그 (통합런처 최신 버전·게임별 주소) |
 | `tests/` | 설치·연동 테스트 |

@@ -1,14 +1,7 @@
 """게임 모듈 목록 — 상단 게임 바의 순서와 같다."""
 from .base import ComingSoon, GameModule, NotReady
 from .rhakmu import RhakMu
-
-
-class TaejoWanggeon(ComingSoon):
-    id = "wanggeon"
-    name = "태조왕건"
-    subtitle = "WANGGEON"
-    icon = "icon_wanggeon.png"
-    logo = "logo_wanggeon.png"
+from .wanggun import TaejoWanggeon
 
 
 class Cheonmyeong2(ComingSoon):
