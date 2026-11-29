@@ -17,7 +17,7 @@ from . import ARENA_NAME, ARENA_VERSION
 from .net import USER_AGENT
 from .paths import app_data_dir
 
-DEFAULT_REPORT_URL = "http://112.159.73.235:30013/api/reports"
+DEFAULT_REPORT_URL = "https://akansas.synology.me/api/reports"
 LOG_TAIL_BYTES = 60_000
 MAX_SECTION_CHARS = 400_000
 log = logging.getLogger("arena")
