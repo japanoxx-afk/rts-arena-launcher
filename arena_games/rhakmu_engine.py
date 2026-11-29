@@ -40,6 +40,7 @@ RESOLUTIONS = {
 }
 
 _LAUNCHER = None
+SITE_URL = "https://akansas.synology.me"      # 전적 사이트 공개 주소 (arena.json 의 site_url 이 우선)
 
 
 def core():
@@ -87,7 +88,7 @@ class Var:
 class RhakMuEngine(tk.Frame):
     """보이지 않는 위젯. 라크무 런처 App 의 게임 실행 메서드가 여기에 붙는다 (core() 참고)."""
 
-    def __init__(self, master, base_dir, game_dir, status=None):
+    def __init__(self, master, base_dir, game_dir, status=None, site_url=None):
         L = core()
         super().__init__(master)                       # pack 하지 않는다 (화면에 안 보임)
         self.L = L
@@ -123,7 +124,7 @@ class RhakMuEngine(tk.Frame):
 
         # 라크무 런처가 켜져 있는 동안 하던 일: 리플레이 자동 기록, 전적 업로드, 마우스 가두기, 방 알림
         self.arena = L.arena_upload.ArenaUploader(self.base_dir, L.replay_recorder.replay_dir(self.base_dir),
-                                                  self.cfg.get("arena_url") or L.ARENA_URL, L.ARENA_TOKEN)
+                                                  self.site_url(site_url), L.ARENA_TOKEN)
         self.recorder = L.replay_recorder.Recorder(self.base_dir,
                                                    lambda: self.cfg.get("game_dir", L.DEFAULT_GAME_DIR))
         if self.cfg.get("replay_record", True):
@@ -137,6 +138,15 @@ class RhakMuEngine(tk.Frame):
         self.cursor_guard = L.cursor_guard.CursorGuard(enabled=confine)
         self.cursor_guard.start()
         self._start_room_watch()
+
+    def site_url(self, catalog_url=None) -> str:
+        """전적 사이트(리플레이 업로드) 주소. 통합런처는 공개 HTTPS 주소를 쓴다 (토큰이 암호화되어 간다).
+        라크무 런처 기본값(http://<IP>:30013)은 쓰지 않고, 사용자가 설정에 따로 적은 주소만 존중한다.
+        게임 서버 IP(로비 접속·방 알림·홀펀칭)는 게임 프로토콜이라 그대로 IP 를 쓴다."""
+        custom = (self.cfg.get("arena_url") or "").strip()
+        if custom and custom.rstrip("/") != self.L.ARENA_URL.rstrip("/"):
+            return custom.rstrip("/")
+        return (catalog_url or SITE_URL).rstrip("/")
 
     # ── 라크무 코드가 쓰는 창 관련 값: 통합런처 창 기준 ──
     def winfo_id(self):

@@ -13,6 +13,7 @@ from .paths import app_data_dir
 # 네트워크가 안 될 때 사용하는 내장 기본값. 원격 arena.json이 있으면 덮어쓴다.
 DEFAULT_CATALOG = {
     "arena_version": ARENA_VERSION,
+    "site_url": "https://akansas.synology.me",                 # 전적 사이트 (리플레이 업로드)
     "report_url": "https://akansas.synology.me/api/reports",   # 에러리포트 받는 곳 (전적 사이트)
     "games": {
         "rhakmu": {

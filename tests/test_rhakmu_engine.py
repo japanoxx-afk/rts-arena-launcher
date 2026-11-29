@@ -109,6 +109,9 @@ class EngineContractTest(unittest.TestCase):
                     self.assertTrue(callable(getattr(engine, name)), name)
                 self.assertEqual(engine.cfg["game_dir"], str(game))
                 self.assertTrue(engine.cfg.get("last_server_ip"))      # 공식 서버 기본값 적용
+                self.assertEqual(engine.arena.server_url, "https://akansas.synology.me")   # 업로드는 HTTPS
+                engine.cfg["arena_url"] = "http://192.168.0.10:30013"                       # 사용자가 따로 적은 주소는 존중
+                self.assertEqual(engine.site_url(), "http://192.168.0.10:30013")
                 self.assertTrue(rhakmu_engine.core().NOTES)
                 engine.shutdown()
             finally:

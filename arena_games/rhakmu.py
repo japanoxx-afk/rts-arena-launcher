@@ -88,7 +88,8 @@ class RhakMu(GameModule):
             from . import rhakmu_engine
             status = getattr(self._app, "status", None)
             self._engine = rhakmu_engine.RhakMuEngine(self._app, self.base_dir, self.game_dir,
-                                                      status.set if status else None)
+                                                      status.set if status else None,
+                                                      site_url=(self._catalog() or {}).get("site_url"))
             self._tile_mod_on_start()
         elif self.game_dir and str(self.game_dir) != self._engine.cfg.get("game_dir"):
             self._engine.set_game_dir(self.game_dir)
