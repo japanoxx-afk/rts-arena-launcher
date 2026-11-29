@@ -72,6 +72,64 @@ class ReporterTest(unittest.TestCase):
         self.assertIn("실행 중단", reporter.preview_text(r))
         json.dumps(r, ensure_ascii=False)                                   # 직렬화 가능
 
+    REAL = (Path("/mnt/user-data/uploads/85b6510e-20261129_154810_2N2_For_the_Dawn.rkr"),
+            Path("/mnt/user-data/uploads/9fe883ba-20261129_154806_2N2_For_the_Dawn.rkr"))
+
+    def fake_rkr(self, local, seed=71841215, cut=False):
+        import gzip
+        path = Path(self.tmp.name) / f"m{local}.rkr"
+        head = {"format": 3, "date": "2026-11-29T15:48:10", "map": "Data\\Maps\\[2] For the Dawn.rkm",
+                "players": [{"index": 0, "name": "aa", "race": 0}, {"index": 1, "name": "big", "race": 2}],
+                "local": local, "seed": seed, "rules": {"turn_frames": 2}}
+        lines = [json.dumps(head), json.dumps({"t": 0, "f": 0, "start": {"seed": seed}})]
+        lines += [json.dumps({"t": f / 30, "f": f, "chk": [[f, 1, 2, 3, 4]]}) for f in range(0, 900, 30)]
+        with gzip.open(path, "wt", encoding="utf-8") as g:
+            g.write("\n".join(lines) + ("\n{\"t\": 3" if cut else "\n"))
+        return path
+
+    def test_replay_attached_with_match_key(self):
+        import base64
+        m = self.module()
+        a, b = self.fake_rkr(0, cut=True), self.fake_rkr(1)
+        ra = reporter.build(m, "desync", "튕김", None, a)
+        rb = reporter.build(m, "desync", "무승부", None, b)
+        self.assertEqual(ra["kind"], "desync")
+        self.assertTrue(ra["match"]["key"])
+        self.assertEqual(ra["match"]["key"], rb["match"]["key"])            # 두 PC 의 같은 경기 = 같은 키
+        other = reporter.build(m, "desync", "", None, self.fake_rkr(2, seed=5))
+        self.assertNotEqual(other["match"]["key"], ra["match"]["key"])
+        att = ra["attachments"][0]
+        self.assertEqual(base64.b64decode(att["data"]), a.read_bytes())
+        summary = ra["sections"][0]
+        self.assertEqual(summary["name"], "첨부한 경기 요약")
+        self.assertIn("마지막 줄이 잘림", summary["text"])
+        self.assertIn("정상 종료", rb["sections"][0]["text"])
+        self.assertIn("turn_frames", summary["text"])
+        self.assertIn("기록한 사람: aa", summary["text"])
+        preview = reporter.preview_text(ra)
+        self.assertIn("[첨부] m0.rkr", preview)
+        self.assertNotIn(att["data"][:40], preview)                          # 미리보기에 base64 는 안 보임
+        self.assertLess(len(json.dumps(ra)), 4 * 1024 * 1024)
+
+    def test_no_replay_and_too_big(self):
+        m = self.module()
+        r = reporter.build(m, "other", "", None, None)
+        self.assertEqual((r["attachments"], r["match"]), ([], None))
+        big = self.fake_rkr(0)
+        big.write_bytes(os.urandom(reporter.MAX_ATTACH_BYTES + 1))           # 깨진·큰 파일도 리포트는 감
+        r = reporter.build(m, "desync", "", None, big)
+        self.assertEqual(r["attachments"], [])
+        self.assertIn("첨부하지 않음", r["sections"][0]["text"])
+        self.assertIn("요약 실패", r["sections"][0]["text"])
+
+    @unittest.skipUnless(REAL[0].is_file() and REAL[1].is_file(), "실제 리플레이 없음")
+    def test_real_replays_pair(self):
+        m = self.module()
+        ka = reporter.build(m, "desync", "", None, self.REAL[0])
+        kb = reporter.build(m, "desync", "", None, self.REAL[1])
+        self.assertEqual(ka["match"]["key"], kb["match"]["key"])
+        self.assertEqual(len(ka["attachments"]), 1)
+
     def test_send_ok_and_errors(self):
         r = reporter.build(self.module())
         self.assertEqual(reporter.send(r, self.url + "/api/reports", token="tok"), "20261129-110102-a1b2c3")

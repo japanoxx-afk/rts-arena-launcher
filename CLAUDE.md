@@ -40,6 +40,11 @@
   주소는 `arena.json` 의 `report_url`. 로그: `%LOCALAPPDATA%\RTS-Arena\arena.log`.
 - 게임 모듈은 `report_sections()` 로 진단 정보를 넣는다 (라크무 = 라크무 런처 `diag_report.build_report`).
   새 게임도 같은 방식으로 진단 정보를 제공한다. 비밀번호·토큰은 넣지 않는다.
+- 리포트 창: 문제 종류(게임 중 튕김·무승부 / 방 입장 튕김 / 실행 오류 / 기타) + **첨부할 경기 리플레이**(기본 = 최근 경기).
+  리플레이는 base64 로 첨부(1.4 MB 까지)하고 게임 모듈 `replay_summary(path)` 가 (경기 정보 `{"key","label"}`, 요약 글)을 준다.
+  `key` = 같은 경기면 모든 PC 에서 같은 값 (라크무: 맵·시드·참가자, 태조왕건: 맵·참가자·끝난 시각 10분 단위).
+  서버(rtsarena `reports.py`)는 같은 키의 리포트를 묶고, 라크무 .rkr 둘의 검사값(rand·유닛 해시·유닛 수; LCG 는 PC 마다 달라 제외)을
+  비교해 **처음 어긋난 프레임·경기 시간**을 `/admin/reports/<번호>` 에 보여 준다. 새 게임도 `replay_summary` 를 구현한다.
 
 ## 실시간 접속자 (모든 게임 공통 — 새 게임도 똑같이)
 

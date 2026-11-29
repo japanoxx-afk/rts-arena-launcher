@@ -2,8 +2,12 @@
 
 서버: rtsarena 의 POST /api/reports (X-Arena-Token = 리플레이 업로드와 같은 토큰).
 보내는 것: 통합런처·게임 엔진 버전, OS, 사용자 설명, 오류(제목·메시지·traceback),
-게임 모듈의 진단 정보(라크무 진단 리포트 — 비밀번호·토큰은 가려짐), 통합런처 로그 끝부분.
+게임 모듈의 진단 정보(라크무 진단 리포트 — 비밀번호·토큰은 가려짐), 통합런처 로그 끝부분,
+고른 경기 리플레이(첨부 + 요약 + 경기 키). 같은 경기를 한 사람들이 각자 보내면 서버가 경기 키로 묶고
+두 리플레이의 동기화 검사값을 비교해 처음 어긋난 프레임을 보여 준다 (/admin/reports).
 """
+import base64
+import hashlib
 import datetime as dt
 import json
 import logging
@@ -20,6 +24,8 @@ from .paths import app_data_dir
 DEFAULT_REPORT_URL = "https://akansas.synology.me/api/reports"
 LOG_TAIL_BYTES = 60_000
 MAX_SECTION_CHARS = 400_000
+MAX_ATTACH_BYTES = 1_400_000        # 서버 한도: 필드 하나 2,000,000자(base64 ≈ 1.87MB), 요청 4MB
+KINDS = {"desync": "게임 중 튕김·무승부", "join": "방 입장 튕김", "error": "실행 오류", "other": "기타"}
 log = logging.getLogger("arena")
 
 
@@ -59,9 +65,34 @@ def upload_token() -> str:
         return ""
 
 
-def build(module=None, kind="manual", description="", error=None) -> dict:
-    """error = {"title", "message", "traceback"} (없으면 None)."""
-    sections = []
+def replay_evidence(module, path):
+    """(경기 정보, 요약 section, 첨부 | None). 실패해도 리포트는 보낼 수 있게 요약에 사유를 남긴다."""
+    from pathlib import Path
+    path = Path(path)
+    try:
+        match, text = module.replay_summary(path)
+    except Exception as exc:  # noqa: BLE001
+        match, text = {"key": "", "label": path.name}, f"파일: {path.name}\n요약 실패: {exc!r}"
+    att = None
+    try:
+        raw = path.read_bytes()
+        if len(raw) <= MAX_ATTACH_BYTES:
+            att = {"name": path.name, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                   "data": base64.b64encode(raw).decode("ascii")}
+        else:
+            text += f"\n(파일이 커서 첨부하지 않음: {len(raw):,} 바이트 > {MAX_ATTACH_BYTES:,})"
+    except OSError as exc:
+        text += f"\n(파일을 읽지 못함: {exc})"
+    return match, {"name": "첨부한 경기 요약", "text": text}, att
+
+
+def build(module=None, kind="manual", description="", error=None, replay=None) -> dict:
+    """error = {"title", "message", "traceback"} (없으면 None). replay = 첨부할 리플레이 경로 (없으면 None)."""
+    sections, match, attachments = [], None, []
+    if module is not None and replay:
+        match, summary, att = replay_evidence(module, replay)
+        sections.append(summary)
+        attachments = [att] if att else []
     if module is not None:
         try:
             sections.extend(module.report_sections())
@@ -74,7 +105,7 @@ def build(module=None, kind="manual", description="", error=None) -> dict:
         "app": ARENA_NAME,
         "app_version": ARENA_VERSION,
         "created": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-        "kind": kind,                                   # error | manual
+        "kind": kind,                                   # desync | join | error | other | manual
         "game": getattr(module, "id", ""),
         "engine_version": module.module_version() if module is not None else "",
         "os": platform.platform(),
@@ -82,14 +113,20 @@ def build(module=None, kind="manual", description="", error=None) -> dict:
         "frozen": bool(getattr(sys, "frozen", False)),
         "description": description.strip(),
         "error": error or None,
+        "match": match,
         "sections": sections,
+        "attachments": attachments,
     }
 
 
 def preview_text(report: dict) -> str:
     """사용자에게 보여 줄 '보낼 내용'."""
     lines = [f"통합런처 {report['app_version']} · 게임 {report['game'] or '-'} · 엔진 {report['engine_version'] or '-'}",
-             f"OS {report['os']} · 보낸 시각 {report['created']}", ""]
+             f"OS {report['os']} · 보낸 시각 {report['created']} · 종류 {KINDS.get(report['kind'], report['kind'])}", ""]
+    for a in report.get("attachments") or []:
+        lines.append(f"[첨부] {a['name']} ({a['size']:,} 바이트)")
+    if report.get("match"):
+        lines += [f"[경기] {report['match'].get('label', '')}  (경기 키 {report['match'].get('key') or '-'})", ""]
     if report.get("description"):
         lines += ["[사용자 설명]", report["description"], ""]
     err = report.get("error") or {}

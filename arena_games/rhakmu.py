@@ -226,6 +226,49 @@ class RhakMu(GameModule):
             row["date"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
         return row
 
+    def replay_summary(self, path) -> tuple[dict, str]:
+        """.rkr 요약: 경기 키 = 맵·시드·참가자 (같은 경기면 두 PC 가 같음), 규칙·턴 설정, 기록 길이,
+        동기화 검사값(chk) 마지막 몇 개, 기록이 정상으로 끝났는지(마지막 줄 잘림 = 튕김)."""
+        import hashlib
+        p = Path(path)
+        head, checks, last_f, last_t, lines, cut, start = {}, [], 0, 0.0, 0, False, {}
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            head = json.loads(f.readline())
+            try:
+                for line in f:
+                    lines += 1
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        cut = True
+                        break
+                    if isinstance(d.get("f"), int):
+                        last_f, last_t = d["f"], d.get("t", last_t)
+                    checks.extend(c for c in d.get("chk") or [] if isinstance(c, list))
+                    if isinstance(d.get("start"), dict):
+                        start = d["start"]
+            except (EOFError, OSError, gzip.BadGzipFile):
+                cut = True
+        players = [p_ for p_ in head.get("players", []) if isinstance(p_, dict)]
+        names = [str(x.get("name", "?")) for x in players]
+        mapname = Path(str(head.get("map", "")).replace("\\", "/")).stem
+        key = hashlib.sha1(f"rhakmu|{mapname}|{head.get('seed')}|{','.join(sorted(names))}".encode()).hexdigest()[:16]
+        local = head.get("local")
+        me = next((x.get("name") for x in players if x.get("index") == local), local)
+        text = [f"파일: {p.name} ({p.stat().st_size:,} 바이트)",
+                f"경기: {mapname} · {str(head.get('date', '')).replace('T', ' ')} · 기록한 사람: {me} (번호 {local})",
+                "참가자: " + ", ".join(f"{x.get('index')}={x.get('name')}"
+                                      f"({self.RACES[x['race']] if x.get('race') in (0, 1, 2) else '?'})" for x in players),
+                f"시드 {head.get('seed')} · 옵션 {head.get('options')} · frame0 {head.get('frame0')} · 명령 기록 {head.get('commands')}",
+                f"규칙: {json.dumps(head.get('rules', {}), ensure_ascii=False)}",
+                f"시작 상태: {json.dumps(start, ensure_ascii=False)}",
+                f"기록 길이: 프레임 {last_f} · {int(last_t) // 60:02}:{int(last_t) % 60:02} · {lines} 줄 · "
+                + ("마지막 줄이 잘림 (게임이 갑자기 꺼짐)" if cut else "정상 종료"),
+                f"동기화 검사값 {len(checks)}개 [프레임, rand, LCG, 유닛 해시, 유닛 수] — 마지막 5개:"]
+        text += [f"  {c}" for c in checks[-5:]]
+        label = f"라크무 {mapname} · {', '.join(names)} · {str(head.get('date', ''))[:16].replace('T', ' ')}"
+        return {"key": key, "label": label}, "\n".join(text)
+
     def play_replay(self, path):
         if not self.game_dir:
             raise NotReady("먼저 라크무 설치 경로를 지정하세요.")

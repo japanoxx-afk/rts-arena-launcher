@@ -184,6 +184,36 @@ class TaejoWanggeon(GameModule):
         rows.sort(key=lambda r: r["mtime"], reverse=True)
         return rows
 
+    def replay_summary(self, path) -> tuple[dict, str]:
+        """.wgr 요약: 경기 키 = 맵·참가자·끝난 시각(10분 단위; 두 PC 가 같은 경기면 같음), 길이·해상도·참가자."""
+        import hashlib
+        from . import wanggun_engine
+        p = Path(path)
+        item = {}
+        try:
+            item = self.engine().replays().get(str(p)) or next(
+                (v for k, v in self.engine().replays().items() if Path(k) == p), {})
+        except Exception:  # noqa: BLE001
+            pass
+        names = []
+        try:
+            names = [f"{x['name']} ({x['faction']})" for x in wanggun_engine.mod("replay_details").read_participants(p)]
+        except Exception:  # noqa: BLE001
+            pass
+        mapname = ntpath.splitext(ntpath.basename(item.get("map", "")))[0] or p.stem
+        stamp = ""
+        try:
+            t = datetime.fromisoformat(item["finished_at"]).astimezone()
+            stamp = t.strftime("%Y-%m-%d %H:") + f"{t.minute // 10}0"
+        except (KeyError, ValueError):
+            pass
+        key = hashlib.sha1(f"wanggeon|{mapname}|{stamp}|{','.join(sorted(names))}".encode()).hexdigest()[:16] \
+            if stamp and names else ""
+        safe = {k: v for k, v in item.items() if isinstance(v, (str, int, float, bool)) and k != "path"}
+        text = [f"파일: {p.name} ({p.stat().st_size:,} 바이트)", f"경기: {mapname} · 끝난 시각 {item.get('finished_at', '?')}",
+                "참가자: " + (", ".join(names) or "(읽지 못함)"), f"기록 정보: {json.dumps(safe, ensure_ascii=False)[:2000]}"]
+        return {"key": key, "label": f"태조왕건 {mapname} · {', '.join(names)}"}, "\n".join(text)
+
     def play_replay(self, path):
         if not self.game_dir:
             raise NotReady("먼저 태조왕건 설치 경로를 지정하세요.")

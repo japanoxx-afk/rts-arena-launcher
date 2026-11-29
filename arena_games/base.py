@@ -121,6 +121,14 @@ class GameModule:
         """에러리포트에 넣을 진단 정보 [{"name", "text"}]. 비밀번호·토큰은 넣지 않는다."""
         return [{"name": f"{self.name} 설치 정보", "text": f"설치 경로: {self.state.get('game_dir', '(없음)')}"}]
 
+    def replay_summary(self, path) -> tuple[dict, str]:
+        """에러리포트에 첨부할 경기 리플레이의 (경기 정보, 요약 글).
+        경기 정보 = {"key": 같은 경기를 한 사람들의 리포트를 묶는 값(모든 PC 에서 같아야 함), "label": 보기용}.
+        새 게임은 리플레이 머리(맵·참가자·시드 등)로 key 를 만들고, 동기화 분석에 필요한 값을 요약 글에 넣는다."""
+        p = Path(path)
+        st = p.stat()
+        return {"key": "", "label": p.name}, f"파일: {p.name} ({st.st_size:,} 바이트)"
+
     def attach(self, app):
         """통합런처 창이 만들어진 뒤 한 번 호출된다 (백그라운드 기능 시작 등)."""
 

@@ -125,6 +125,13 @@ class ArenaApp(tk.Tk):
         s.layout("Arena.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
             ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
         s.map("Arena.Vertical.TScrollbar", background=[("active", C["line"])])
+        s.configure("Arena.TCombobox", fieldbackground=C["card"], background=C["card_hi"], foreground=C["text"],
+                    arrowcolor=C["muted"], bordercolor=C["line"], lightcolor=C["card"], darkcolor=C["card"])
+        s.map("Arena.TCombobox", fieldbackground=[("readonly", C["card"])], foreground=[("readonly", C["text"])],
+              selectbackground=[("readonly", C["card"])], selectforeground=[("readonly", C["text"])])
+        self.option_add("*TCombobox*Listbox.background", C["card"])
+        self.option_add("*TCombobox*Listbox.foreground", C["text"])
+        self.option_add("*TCombobox*Listbox.selectBackground", C["blue"])
         s.configure("Arena.Treeview", background=C["card"], fieldbackground=C["card"], foreground=C["text"],
                     bordercolor=C["card"], lightcolor=C["card"], darkcolor=C["card"],
                     rowheight=self.px(30), font=font(10))
@@ -930,22 +937,49 @@ class ReplayWindow(tk.Toplevel):
                 self.app.error_dialog(f"{self.m.name} 리플레이", str(exc), traceback.format_exc(), module=self.m)
 
 class ReportDialog:
-    """에러리포트 보내기: 설명 입력 → (보낼 내용 보기) → 보내기 → 번호 안내."""
+    """에러리포트 보내기: 문제 종류·첨부할 경기 고르기 + 설명 → (보낼 내용 보기) → 보내기 → 번호 안내.
+    게임 중 튕김·무승부는 최근 경기 리플레이를 첨부해 두 PC 기록을 서버가 비교할 수 있게 한다."""
+    KIND_ORDER = ("desync", "join", "error", "other")
 
     def __init__(self, app, module, error=None):
         from arena_ui import Dialog
         self.app, self.m = app, module
         self.error = {k: v for k, v in (error or {}).items() if k in ("title", "message", "traceback")} or None
-        d = self.d = Dialog(app, "에러리포트 보내기", width=560)
+        d = self.d = Dialog(app, "에러리포트 보내기", width=600)
         d.heading("에러리포트 보내기",
                   f"{module.name} 문제 분석을 위해 아래 정보를 전적 사이트 서버로 보냅니다.\n"
-                  "통합런처·게임 버전, PC 사양, 게임 파일 상태, 설정(비밀번호·토큰은 가림), 최근 오류와 로그.")
+                  "통합런처·게임 버전, PC 사양, 게임 파일 상태, 설정(비밀번호·토큰은 가림), 최근 오류와 로그, 고른 경기 리플레이.")
         if self.error:
             tk.Label(d.body, text=f"함께 보낼 오류: {self.error.get('title', '')}", bg=C["panel"], fg=C["gold"],
-                     font=font(9, "bold"), anchor="w", wraplength=500, justify="left").pack(fill="x", pady=(10, 0))
-        tk.Label(d.body, text="어떤 상황이었는지 적어 주세요 (선택)", bg=C["panel"], fg=C["muted"],
-                 font=font(9), anchor="w").pack(fill="x", pady=(12, 4))
-        self.text = tk.Text(d.body, height=6, bg=C["card"], fg=C["text"], insertbackground=C["text"],
+                     font=font(9, "bold"), anchor="w", wraplength=540, justify="left").pack(fill="x", pady=(10, 0))
+
+        tk.Label(d.body, text="어떤 문제인가요?", bg=C["panel"], fg=C["muted"], font=font(9),
+                 anchor="w").pack(fill="x", pady=(12, 4))
+        row = tk.Frame(d.body, bg=C["panel"])
+        row.pack(fill="x")
+        self.kind = "error" if self.error else "desync"
+        self.kind_btns = {}
+        for k in self.KIND_ORDER:
+            b = FlatButton(row, reporter.KINDS[k], lambda k=k: self.set_kind(k), size=9, padx=10, pady=5)
+            b.pack(side="left", padx=(0, 6))
+            self.kind_btns[k] = b
+
+        tk.Label(d.body, text="첨부할 경기 리플레이", bg=C["panel"], fg=C["muted"], font=font(9),
+                 anchor="w").pack(fill="x", pady=(12, 4))
+        self.replays = self._recent_replays()
+        names = ["첨부 안 함"] + [f"{r['date']}  {r['map']}  {r['players']}"[:90] for r in self.replays]
+        self.replay_var = tk.StringVar(value=names[1] if len(names) > 1 else names[0])
+        self.replay_names = names
+        box = ttk.Combobox(d.body, textvariable=self.replay_var, values=names, state="readonly",
+                           font=font(9), style="Arena.TCombobox")
+        box.pack(fill="x")
+        self.hint = tk.Label(d.body, text="", bg=C["panel"], fg=C["dim"], font=font(8), anchor="w",
+                             wraplength=540, justify="left")
+        self.hint.pack(fill="x", pady=(4, 0))
+
+        tk.Label(d.body, text="어떤 상황이었는지 적어 주세요 (몇 분쯤, 무엇을 하던 중, 상대 화면은 어땠는지)",
+                 bg=C["panel"], fg=C["muted"], font=font(9), anchor="w").pack(fill="x", pady=(12, 4))
+        self.text = tk.Text(d.body, height=5, bg=C["card"], fg=C["text"], insertbackground=C["text"],
                             relief="flat", font=font(10), wrap="word", highlightthickness=1,
                             highlightbackground=C["line"], highlightcolor=C["blue"])
         self.text.pack(fill="x")
@@ -954,13 +988,41 @@ class ReportDialog:
                         font=font(9, "underline"), anchor="w")
         link.pack(fill="x", pady=(8, 0))
         link.bind("<ButtonRelease-1>", lambda e: self.preview())
+        self.set_kind(self.kind)
         d.add_button("취소", d.cancel)
         d.add_button("보내기", self.send, "primary")
         d.run()
 
+    def _recent_replays(self):
+        try:
+            return self.m.list_replays()[:10]
+        except Exception:  # noqa: BLE001 — 리플레이가 없는 게임·설치 전
+            return []
+
+    HINTS = {"desync": "같은 경기를 한 상대도 에러리포트를 보내면, 서버가 두 리플레이를 비교해 "
+                       "처음 어긋난 순간(프레임·경기 시간)을 찾습니다. 가장 최근 경기가 기본으로 골라져 있습니다.",
+             "join": "방장과 들어간 사람 모두 보내 주시면 연결(홀펀칭·포트) 기록을 함께 볼 수 있습니다.",
+             "error": "오류 내용과 로그가 함께 갑니다.", "other": ""}
+
+    def set_kind(self, kind):
+        self.kind = kind
+        for k, b in self.kind_btns.items():
+            on = k == kind
+            b._bg = C["blue"] if on else C["card"]
+            b._fg = "#ffffff" if on else C["text"]
+            b.config(bg=b._bg, fg=b._fg)
+        self.hint.config(text=self.HINTS.get(kind, "") if self.replays or kind != "desync"
+                         else "이 게임의 리플레이가 없습니다 (리플레이 자동 기록이 켜져 있어야 첨부할 수 있습니다).")
+
+    def _replay(self):
+        try:
+            i = self.replay_names.index(self.replay_var.get())
+        except ValueError:
+            return None
+        return self.replays[i - 1]["path"] if i > 0 else None
+
     def _build(self):
-        return reporter.build(self.m, "error" if self.error else "manual",
-                              self.text.get("1.0", "end"), self.error)
+        return reporter.build(self.m, self.kind, self.text.get("1.0", "end"), self.error, self._replay())
 
     def preview(self):
         self.d.config(cursor="watch")
@@ -982,8 +1044,7 @@ class ReportDialog:
 
     def send(self):
         description = self.text.get("1.0", "end")
-        kind = "error" if self.error else "manual"
-        module, error = self.m, self.error
+        module, error, kind, replay = self.m, self.error, self.kind, self._replay()
         url = self.app.catalog.get("report_url") or reporter.DEFAULT_REPORT_URL
         self.d.done(True)
 
@@ -994,11 +1055,13 @@ class ReportDialog:
             except tk.TclError:
                 pass
             self.app.last_error = None
+            more = ("\n\n같은 경기를 한 상대에게도 에러리포트(같은 경기 리플레이 첨부)를 보내 달라고 하면 "
+                    "두 PC 기록을 자동으로 비교합니다.") if kind in ("desync", "join") and replay else ""
             alert(self.app, "에러리포트를 보냈습니다",
-                  f"리포트 번호: {rid}\n(클립보드에 복사했습니다)\n\n디스코드에 이 번호와 함께 상황을 알려 주시면 빠르게 확인할 수 있습니다.",
-                  "ok")
-        self.app.run_task("에러리포트 만드는 중… (진단 정보 수집)",
-                          lambda p, c: reporter.send(reporter.build(module, kind, description, error), url),
+                  f"리포트 번호: {rid}\n(클립보드에 복사했습니다)\n\n디스코드에 이 번호와 함께 상황을 알려 주시면 "
+                  f"빠르게 확인할 수 있습니다.{more}", "ok")
+        self.app.run_task("에러리포트 만드는 중… (진단 정보·리플레이 수집)",
+                          lambda p, c: reporter.send(reporter.build(module, kind, description, error, replay), url),
                           done, show_progress=False)
 
 
