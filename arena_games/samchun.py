@@ -81,8 +81,15 @@ class Cheonmyeong2(GameModule):
              "set": lambda v: self._set("windowed", v)},
             {"type": "check", "label": "16:9 화면 가득 채우기 (가로 늘림)", "value": s.get("stretch", True),
              "set": lambda v: self._set("stretch", v)},
+            {"type": "check", "label": "Voodoo 전체화면 깜빡임 줄이기 (시험)", "value": s.get("voodoo_seq", False),
+             "set": lambda v: self._set("voodoo_seq", v)},
             {"type": "action", "label": "기존 그래픽 DLL / 설정 복원", "run": self.restore_graphics},
         ]
+
+    def _engine_env(self) -> dict:
+        """리플레이 엔진(원본 hardware_video.py)에 넘기는 설정. Voodoo 전체화면에서 채팅·메뉴를 열 때 심하게
+        깜빡이는 문제용 시험 설정: dgVoodoo 표시 방식을 flip_seq → seq 로 (원본 1.3.63 부터 지원)."""
+        return {"SAMCHUN_VOODOO_PRESENTATION": "seq"} if self.state.get("voodoo_seq") else {}
 
     def radio_groups(self) -> list:
         """해상도 위 라디오 버튼: 게임 비디오 모드. Direct3D·Voodoo 는 처음 고를 때 dgVoodoo 를 받는다."""
@@ -187,7 +194,7 @@ class Cheonmyeong2(GameModule):
             if E.running(self.game_exe):
                 raise NotReady("게임을 종료한 뒤 실행하세요.")
             self.install_window(resolution)
-            proc, self._last_work = E.start(self.game_exe, None, server)
+            proc, self._last_work = E.start(self.game_exe, None, server, env=self._engine_env())
         except E.SamchunError as exc:
             raise NotReady(str(exc)) from None
         return ProcessHandle(proc, self._poke_upload), True
@@ -247,7 +254,7 @@ class Cheonmyeong2(GameModule):
             if E.running(self.game_exe):
                 raise NotReady("게임을 종료한 뒤 재생하세요.")
             self.install_window()
-            proc, self._last_work = E.start(self.game_exe, path)
+            proc, self._last_work = E.start(self.game_exe, path, env=self._engine_env())
         except E.SamchunError as exc:
             raise NotReady(str(exc)) from None
         return ProcessHandle(proc)
@@ -316,7 +323,8 @@ class Cheonmyeong2(GameModule):
         info = self.engine_info()
         out = [f"엔진: 삼국지 천명2 런처 v{self.module_version()} ({info.get('source', '')})",
                f"설치 경로: {self.state.get('game_dir', '(없음)')}", f"서버: {self.server_ip()}",
-               "설정: " + json.dumps({k: self.state.get(k) for k in ("resolution", "windowed", "stretch", "video")},
+               "설정: " + json.dumps({k: self.state.get(k) for k in ("resolution", "windowed", "stretch", "video",
+                                                                     "voodoo_seq")},
                                    ensure_ascii=False),
                self.uploader().describe(),
                f"dgVoodoo {E.DGVOODOO_VERSION}: {'받음' if E.dgvoodoo_ready() else '없음'}"]
@@ -342,7 +350,8 @@ class Cheonmyeong2(GameModule):
         sessions = E.samchun_dir() / "replay" / "sessions"
         recent = sorted(sessions.iterdir(), key=lambda p: p.stat().st_mtime)[-3:] if sessions.is_dir() else []
         for s in recent:
-            for name in ("error.log", "video-mode.json", "loading.json", "record-summary.json"):
+            for name in ("game-exit.json", "crash-native.json", "error.log", "video-mode.json", "loading.json",
+                         "record-summary.json"):
                 f = s / name
                 if f.is_file():
                     out.append(f"[세션 {s.name[:8]} {name}]\n" + f.read_text(encoding="utf-8", errors="replace")[-3000:])

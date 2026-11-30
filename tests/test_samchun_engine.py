@@ -171,6 +171,31 @@ class GamePatchTests(unittest.TestCase):
         self.assertEqual(b[9], 0x90)
 
 
+    def test_same_hooks_as_original_csharp(self):
+        """GamePatches.cs 의 Hook(...) 목록과 이식한 build_game_patch 의 _hook(...) 목록이 같아야 한다 (순서 포함)."""
+        import inspect
+        import re
+        cs = (E.CORE / "src" / "GamePatches.cs").read_text(encoding="utf-8-sig")
+        original = [(int(a, 16), int(t, 16), bytes(int(x, 0) for x in body.split(",")))
+                    for a, t, body in re.findall(r"Hook\(bytes,(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+),new byte\[\]\{([^}]*)\}\)", cs)]
+        py = inspect.getsource(E.build_game_patch)
+        ported = [(int(a, 16), int(t, 16), bytes(int(x, 0) for x in body.split(",")))
+                  for a, t, body in re.findall(r"_hook\(b, (0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+), bytes\(\[([^\]]*)\]\)\)", py)]
+        self.assertGreaterEqual(len(original), 13)
+        self.assertEqual(ported, original)
+        self.assertIn((0x118206, 0xB82D00, bytes([0xE8, 0xE5, 0x15, 0x01, 0])), ported)   # Shift+숫자 부대 추가
+
+    @unittest.skipUnless(os.environ.get("SAMCHUN_GAME_EXE") and
+                         __import__("importlib").util.find_spec("pefile"), "원본 3kd2.exe 필요")
+    def test_patched_game_is_a_replay_baseline(self):
+        """패치한 실행 파일의 해시가 리플레이 엔진 허용 목록(MODERN_BASELINES)에 있어야 게임이 뜬다."""
+        sys.path.insert(0, str(E.TOOLS))
+        from build_replay_probe import MODERN_BASELINES
+        with tempfile.TemporaryDirectory() as t:
+            out = E.build_game_patch(os.environ["SAMCHUN_GAME_EXE"], Path(t) / "base.exe")
+            self.assertIn(hashlib.sha256(out.read_bytes()).hexdigest(), MODERN_BASELINES)
+
+
 class DisplayTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -308,6 +333,12 @@ class ModuleTests(unittest.TestCase):
     def test_options_and_version(self):
         labels = [o["label"] for o in self.m.options()]
         self.assertIn("창모드", labels)
+        self.assertEqual(self.m._engine_env(), {})                                # 기본값은 원본과 같은 표시 방식
+        next(o for o in self.m.options() if "Voodoo" in o["label"])["set"](True)
+        self.assertEqual(self.m._engine_env(), {"SAMCHUN_VOODOO_PRESENTATION": "seq"})
+        import inspect
+        self.assertIn("SAMCHUN_VOODOO_PRESENTATION", (E.TOOLS / "hardware_video.py").read_text(encoding="utf-8"))
+        self.assertIn("extra_env", inspect.signature(E._engine).parameters)
         (radio,) = self.m.radio_groups()
         self.assertEqual([n for _, n in radio["choices"]], ["자동 감지", "Direct3D", "Voodoo", "Software"])
         self.assertIsNone(radio["task"](0))

@@ -6,6 +6,7 @@ import sys
 import ctypes as c
 
 VERSION = '2.87.6'
+PRESENTATION_MODELS = ('discard', 'seq', 'flip_discard', 'flip_seq')
 HASHES = {
     'DDraw.dll': 'f68cd82bfb585c9b6676c6282b0fac713c9567eae624bc991c5bcfe5881c7bef',
     'D3DImm.dll': '85aa1d15d6880dbe927458f6a045a631264ba128528010b7296ec5c3a640e0ac',
@@ -53,6 +54,14 @@ def prepare(directory, mode=1):
         fitted = window_fit(ini_int('width'), ini_int('height'))
         if fitted:
             glide_resolution = '%dx%d' % fitted
+    # Voodoo fullscreen flickers heavily while the chat line or the menu is open
+    # (reported on 1.3.62; windowed is fine). There the game stops redrawing whole
+    # frames, and a flip swap chain rotates through its buffers. The legacy
+    # sequential model keeps one preserved back buffer; it is opt-in until
+    # confirmed on real hardware: SAMCHUN_VOODOO_PRESENTATION=seq.
+    presentation = os.environ.get('SAMCHUN_VOODOO_PRESENTATION', '').strip().lower()
+    if presentation not in PRESENTATION_MODELS:
+        presentation = 'flip_seq'
     config = '''Version = 0x287
 [General]
 OutputAPI = d3d11_fl11_0
@@ -78,7 +87,7 @@ VRAM = 256
 Resolution = unforced
 dgVoodooWatermark = false
 ''' % (str(fullscreen).lower(), 'stretched_ar' if voodoo else 'stretched',
-       'flip_seq' if voodoo else 'discard', 'fake' if voodoo else '',
+       presentation if voodoo else 'discard', 'fake' if voodoo else '',
        glide_resolution)
     (target / 'dgVoodoo.conf').write_text(config, encoding='ascii')
     (target / 'README.txt').write_text(

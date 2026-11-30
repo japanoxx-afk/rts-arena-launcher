@@ -19,7 +19,9 @@ from replay_stable_ids import generate as generate_ids, EXPECTED as ALLOCATOR_EX
 MODERN_SUPPORTED='4dcb50a0bf1abb21f6289ee18680461a4ea0f7296543f5d648728469a1802f0e'
 # Only local selection/input/camera code differs; simulation and wire format
 # remain identical, so existing replays retain their simulation version.
-MODERN_BASELINES=(MODERN_SUPPORTED,'67897963686ad8682f27ed1509e654ad31b9c74fc0a6ab4860f27c99cb90b919')
+# f7328e13 = 1.3.63 (Shift+number adds the selection to a control group).
+MODERN_BASELINES=(MODERN_SUPPORTED,'67897963686ad8682f27ed1509e654ad31b9c74fc0a6ab4860f27c99cb90b919',
+                  'f7328e136790c0f7c6f5d769497cccb0b333b2d56f191a9195e2e88e56eb3122')
 
 def build(source, output, profile, stable_ids=False, original=None, ring=False):
     backup_original=original

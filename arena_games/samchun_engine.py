@@ -162,6 +162,7 @@ def build_game_patch(original, output) -> Path:
     _hook(b, 0x118731, 0xB80600, bytes([0xE8, 0x4A, 0x7C, 0xFE, 0xFF]))
     _hook(b, 0x1664D0, 0xB80700, bytes([0x56, 0x8B, 0xF1, 0x8B, 0x06]))
     b[0x1664D0] = 0xE9
+    _hook(b, 0x118206, 0xB82D00, bytes([0xE8, 0xE5, 0x15, 0x01, 0]))   # Shift+숫자: 선택한 유닛을 그 부대에 추가
     apply_selection(b, (ASSETS / "selection.bin").read_bytes())
     tmp = output.with_name(output.name + ".tmp")
     tmp.write_bytes(bytes(b))
@@ -525,9 +526,10 @@ def self_command() -> list[str]:
     return [sys.executable, str(Path(__file__).resolve().parent.parent / "arena.py")]
 
 
-def _engine(args: list, cwd=None, wait=None):
+def _engine(args: list, cwd=None, wait=None, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k.upper() != "RENDER3D"}   # 게임이 option.ini 를 따르게
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env.update(extra_env or {})
     cmd = [*self_command(), "--samchun-replay", *[str(a) for a in args]]
     flags = 0x08000000 if os.name == "nt" else 0                         # CREATE_NO_WINDOW
     p = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, env=env, creationflags=flags)
@@ -564,7 +566,7 @@ def bundle_replay(game, file):
                            "영구 저장해 주세요.\n" + _work_error(work))
 
 
-def start(game, file=None, server_ip=None):
+def start(game, file=None, server_ip=None, env=None):
     """[ReplayEngine.StartPrepared] file=None 이면 게임 실행(경기 자동 기록), 있으면 그 리플레이 재생. (Popen, 작업 폴더)"""
     selected = Path(game).resolve()
     d = selected.parent
@@ -578,7 +580,7 @@ def start(game, file=None, server_ip=None):
         ["--game", original, "--baseline", baseline, "--work", work]
     if file is None and server_ip:
         args += ["--network-helper", self_command()[0], "--server-ip", server_ip]
-    return _engine(args, cwd=d), work
+    return _engine(args, cwd=d, extra_env=env), work
 
 
 def run_replay_engine(argv: list[str]) -> int:

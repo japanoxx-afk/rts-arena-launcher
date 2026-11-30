@@ -41,6 +41,7 @@ static class GamePatches {
  Hook(bytes,0xf58bc,0xb80550,new byte[]{0xe8,0xdf,0x9c,0x05,0});
  Hook(bytes,0x118731,0xb80600,new byte[]{0xe8,0x4a,0x7c,0xfe,0xff});
  Hook(bytes,0x1664d0,0xb80700,new byte[]{0x56,0x8b,0xf1,0x8b,0x06});bytes[0x1664d0]=0xe9;
+ Hook(bytes,0x118206,0xb82d00,new byte[]{0xe8,0xe5,0x15,0x01,0});   // Shift+number: add the selection to that group
  using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("selection.bin")) {
  if(stream==null)throw new InvalidDataException("64 selection resource missing");
  using(var reader=new BinaryReader(stream)) {

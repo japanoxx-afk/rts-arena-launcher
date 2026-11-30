@@ -57,6 +57,12 @@
   SHA-256(압축 파일 + DLL 3개, 리플레이 엔진 hardware_video.py 와 같은 값)을 확인하고 `%LOCALAPPDATA%\SamchunLauncher\dgvoodoo\` 에 둔다.
   엔진 프로세스가 시작할 때 엔진이 찾는 곳(_MEIPASS\hardware-video)에 복사한다 (`samchun_engine.ensure_dgvoodoo / provide_dgvoodoo`).
 - 비디오 모드는 왼쪽 패널 해상도 위 라디오 버튼 (`GameModule.radio_groups()` — 다른 게임도 같은 방식으로 쓸 수 있다).
+- 게임 패치 hook 목록은 원본 `GamePatches.cs` 와 같아야 한다 (`test_same_hooks_as_original_csharp`). 패치가 바뀌면 리플레이 엔진
+  허용 해시(samchun `tools/build_replay_probe.py` MODERN_BASELINES)에도 새 해시가 있어야 게임이 뜬다
+  (`SAMCHUN_GAME_EXE=<원본 3kd2.exe>` 를 주면 `test_patched_game_is_a_replay_baseline` 이 확인).
+- Shift+숫자 = 선택한 유닛을 그 부대에 추가 (samchun 1.3.63, .rally+2d00). 로비 유저 목록·채팅 중복은 서버(compat_server 1.3.63) 쪽 수정.
+- 톱니 `Voodoo 전체화면 깜빡임 줄이기 (시험)` → 리플레이 엔진에 `SAMCHUN_VOODOO_PRESENTATION=seq` (기본 꺼짐, 효과 미확인).
+- 게임이 튕기면 세션 폴더(`%LOCALAPPDATA%\SamchunLauncher\replay\sessions\<id>`)의 `game-exit.json`·`crash-native.json` 이 에러리포트에 들어간다.
 - 자동 반영: `sync-samchun.yml`(매시 37분, Launcher.cs AssemblyVersion 비교). 변수 `SAMCHUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 - 설치본: NAS `Samchun2_setup.zip` (arena.json games.cheonmyeong2.setup_url = sharing/0LEC3l6Km).
 
