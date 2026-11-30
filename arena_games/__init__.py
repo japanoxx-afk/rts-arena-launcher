@@ -1,9 +1,10 @@
 """게임 모듈 목록 — 상단 게임 바의 순서와 같다."""
 from .base import ComingSoon, GameModule, NotReady
+from .iop import ImpactOfPower
 from .rhakmu import RhakMu
 from .samchun import Cheonmyeong2
 from .wanggun import TaejoWanggeon
 
-MODULES = [RhakMu, TaejoWanggeon, Cheonmyeong2]
+MODULES = [RhakMu, TaejoWanggeon, Cheonmyeong2, ImpactOfPower]
 
 __all__ = ["MODULES", "GameModule", "NotReady", "ComingSoon"]

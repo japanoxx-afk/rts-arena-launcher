@@ -1,0 +1,153 @@
+"""임팩트 오브 파워 엔진 — 임팩트 오브 파워 런처(iop_core, 원본 Python 그대로)를 통합런처 안에서 실행한다.
+
+원본 런처는 Tk 창 하나(Launcher = 탭 여러 개)다. 그 클래스의 메서드를 그대로 가져와 **보이지 않는 창**(Toplevel)에
+붙여 만든다. 통합런처 화면의 [게임 실행]은 이 창의 `launch_private_game`(원본 [게임 시작]과 같은 함수)을 부르고,
+톱니 메뉴 [IOP 도구]는 이 창을 보여 준다 → 밸런스 편집·프리서버 ON/OFF·멀티 맵 뷰어·맵 에디터·생산 단축키가 원본 그대로.
+
+통합런처에서 다르게 한 것 (원본 파일은 고치지 않고 여기서 덮어씀):
+- 런처 자체 업데이트(check_update/do_update): 통합런처 exe 를 바꾸면 안 되므로 막는다 (통합런처 업데이트로 반영).
+- 게임 폴더 지정: 통합런처 설정(톱니 메뉴)이 기준.
+- 작업 폴더(서버 데이터·진단 로그): exe 옆이 아니라 통합런처 모듈 폴더.
+- 창 닫기 = 숨기기 (서버·타이머는 계속 돈다). 통합런처를 닫을 때 정리한다.
+- 관리자 작업(hosts 등록·방화벽): 원본은 `런처exe --set-hosts …` 를 관리자 권한으로 다시 띄운다 →
+  통합런처 exe 가 같은 인수를 받아 iop_admin.run_admin_action 을 실행한다 (arena.py main).
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+CORE = Path(__file__).resolve().parent / "iop_core"
+ADMIN_FLAGS = ("--set-hosts", "--set-hosts-auto", "--radmin-firewall")
+REPLACED = ("__init__", "_startup_check", "check_update", "do_update", "choose_game_dir")
+_window_class = None
+
+
+def upstream() -> dict:
+    try:
+        return json.loads((CORE / "UPSTREAM.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def core():
+    """iop_launcher 모듈 (원본). 처음 부를 때 iop_core 를 import 경로에 올린다."""
+    if str(CORE) not in sys.path:
+        sys.path.insert(0, str(CORE))
+    import iop_launcher  # noqa: E402
+    return iop_launcher
+
+
+def run_admin_action(argv: list[str]) -> int:
+    """`통합런처exe --set-hosts <IP>` 등 — 원본 런처 main 의 관리자 작업 분기."""
+    core()
+    from iop_admin import run_admin_action as run
+    return int(run(argv) or 0)
+
+
+def window_class():
+    """원본 Launcher 의 메서드를 가진 Toplevel 클래스 (tk.Tk 대신 통합런처 창의 자식)."""
+    global _window_class
+    if _window_class is not None:
+        return _window_class
+    import tkinter as tk
+    from tkinter import messagebox
+    L = core()
+    methods = {k: v for k, v in vars(L.Launcher).items() if k not in REPLACED and not k.startswith("__")}
+
+    class IopWindow(L.MapViewerTab, L.HotkeyTab, L.ServerTab, tk.Toplevel):
+        def __init__(self, master, base_dir, game_dir=None):
+            tk.Toplevel.__init__(self, master)
+            self.withdraw()
+            self._home = Path(base_dir)
+            self._home.mkdir(parents=True, exist_ok=True)
+            L.EXE_DIR = str(self._home)                       # 옛 설정 찾기·'exe 옆 게임' 판단을 모듈 폴더 기준으로
+            self.title("임팩트 오브 파워 도구 — 밸런스 · 서버 · 맵 · 단축키")
+            self.geometry(f"{min(1440, self.winfo_screenwidth() - 80)}x{min(900, self.winfo_screenheight() - 100)}")
+            self.cfg = L.load_cfg()
+            self.all_rows, self.rows_meta = [], {}
+            self.sort_col, self.sort_desc = None, False
+            self.game_dir = str(game_dir) if game_dir and L.is_game_dir(str(game_dir)) else ""
+            self._sync_iob()
+            self._build()
+            self._refresh_gamedir_label()
+            self.protocol("WM_DELETE_WINDOW", self.withdraw)     # 닫기 = 숨기기
+            if self.game_dir:
+                self.after(300, self._check_local_sync)          # 원본 시작 때 하던 화염병 수정·A 서버 파일 비교
+
+        @staticmethod
+        def _launcher_home():
+            return IopWindow._home_dir
+
+        def check_update(self):
+            messagebox.showinfo("업데이트", "임팩트 오브 파워 런처 기능은 통합런처에 들어 있습니다.\n"
+                                "새 버전은 '통합런처 업데이트'로 받습니다.", parent=self)
+
+        do_update = check_update
+
+        def choose_game_dir(self):
+            messagebox.showinfo("게임 폴더", "게임 폴더는 통합런처의 톱니(⚙) 메뉴 → '설치 경로 변경'에서 바꿉니다.",
+                                parent=self)
+
+        # ── 통합런처가 부르는 것 ──
+        def set_game_dir(self, path):
+            path = str(path) if path else ""
+            if path == self.game_dir or (path and not L.is_game_dir(path)):
+                return
+            self.game_dir = path
+            self.cfg["game_dir"] = path
+            L.save_cfg(self.cfg)
+            self._sync_iob()
+            self._refresh_gamedir_label()
+            if self.all_rows:
+                self.load_balance()
+            if hasattr(self, "map_tree"):
+                self._refresh_maps()
+
+        def play(self, mode, aspect, resolution):
+            """통합런처 [게임 실행] = 원본 [게임 시작] (화염병 수정·단축키·고지대 시야·서버 주소·파일 비교 → 실행)."""
+            self.mode_var.set(mode)
+            self.aspect_var.set(aspect)
+            self._aspect_changed(keep_current=True)
+            self.resolution_var.set(resolution)
+            self.launch_private_game()
+
+        def game_state(self):
+            """None = 준비 중이거나 게임 실행 중, 숫자 = 끝남(또는 시작하지 못함)."""
+            if self._launch_pending:
+                return None
+            proc = self._game_process
+            return 0 if proc is None else proc.poll()
+
+        def show(self):
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+
+        def shutdown(self):
+            try:
+                self._save_network()
+            except Exception:  # noqa: BLE001
+                pass
+            if self._game_timer:
+                self._game_timer.stop()
+            self.server.stop()
+            editor = getattr(self, "_web_editor", None)
+            if editor is not None and hasattr(editor, "stop"):
+                try:
+                    editor.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    for name, fn in methods.items():
+        if name not in vars(IopWindow):
+            setattr(IopWindow, name, fn)
+    _window_class = IopWindow
+    return IopWindow
+
+
+def create(master, base_dir, game_dir=None):
+    cls = window_class()
+    cls._home_dir = Path(base_dir)
+    return cls(master, base_dir, game_dir)

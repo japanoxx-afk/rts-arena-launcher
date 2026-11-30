@@ -5,3 +5,4 @@
 # 옮겨 온 태조왕건 런처 소스는 바이트 그대로 (UPSTREAM.json 해시와 같아야 함)
 arena_games/wanggun_core/** -text
 arena_games/samchun_core/** -text
+arena_games/iop_core/** -text

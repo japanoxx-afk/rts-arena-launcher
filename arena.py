@@ -1207,6 +1207,22 @@ def self_test(out_path):
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["samchun_error"] = repr(exc)
+    try:   # 임팩트 오브 파워 엔진: 원본 런처 코드·웹 맵 에디터·cnc-ddraw 가 exe 안에 있는지
+        from pathlib import Path
+        from arena_games import iop_engine
+        IL = iop_engine.core()
+        import iop_assets
+        import iop_map_web
+        result["iop_engine"] = iop_engine.upstream().get("launcher_version")
+        result["iop_launcher_version"] = IL.VERSION
+        result["iop_graphics"] = all(iop_assets._bundled(n) is not None for n in ("ddraw.dll", "ddraw.ini"))
+        result["iop_editor"] = any(p.name == "IOPMapEditor.html" for p in
+                                   (Path(getattr(sys, "_MEIPASS", iop_engine.CORE)) / "map_editor_web").iterdir())
+        result["ok"] = bool(result["ok"] and result["iop_engine"] == IL.VERSION and result["iop_graphics"]
+                            and result["iop_editor"] and iop_map_web is not None)
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["iop_error"] = repr(exc)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     return 0 if result["ok"] else 1
@@ -1221,6 +1237,10 @@ def main():
         # 삼국지천명2 리플레이 엔진이 부르는 서버 주소 패치 (원래 삼국지천명2 런처 exe 의 같은 명령)
         from arena_games import samchun_engine
         sys.exit(samchun_engine.run_network_helper(sys.argv[2], sys.argv[3]))
+    if len(sys.argv) == 3 and sys.argv[1] in ("--set-hosts", "--set-hosts-auto", "--radmin-firewall"):
+        # 임팩트 오브 파워 관리자 작업 (원본 런처가 자기 exe 를 관리자 권한으로 다시 띄우는 명령)
+        from arena_games import iop_engine
+        sys.exit(iop_engine.run_admin_action(sys.argv[1:]))
     if "--replay-worker" in sys.argv:
         # 태조왕건 경기 기록·재생 감시 프로세스 (태조왕건 코드가 sys.executable = 통합런처 exe 로 띄운다)
         from arena_games import wanggun_engine

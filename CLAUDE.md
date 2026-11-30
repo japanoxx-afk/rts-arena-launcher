@@ -60,6 +60,22 @@
 - 자동 반영: `sync-samchun.yml`(매시 37분, Launcher.cs AssemblyVersion 비교). 변수 `SAMCHUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 - 설치본: NAS `Samchun2_setup.zip` (arena.json games.cheonmyeong2.setup_url = sharing/0LEC3l6Km).
 
+## 임팩트 오브 파워 구조
+
+임팩트 오브 파워 런처(japanoxx-afk/iop)는 Python(Tk) 창 하나(탭 여러 개)다 → 원본 코드를 그대로 실행한다.
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/iop_core/` | iop 복사본 (`tools/sync_iop.py`, **직접 고치지 않음**): iop_launcher 가 쓰는 모든 .py(iop_server 포함), 웹 맵 에디터 HTML, cnc-ddraw. 게임 exe 는 넣지 않음(원본처럼 GitHub 에서 받아 해시 확인) |
+| `arena_games/iop_engine.py` | 원본 `Launcher` 의 메서드를 **숨긴 Toplevel** 에 붙여 만든다. 바꾼 것만: 자체 업데이트 막기, 게임 폴더는 통합런처 기준, 작업 폴더 = 모듈 폴더, 닫기 = 숨기기 |
+| `arena_games/iop.py` | 게임 실행 = 원본 `launch_private_game`, 맵 에디터 = 원본 웹 맵 에디터, 톱니 [IOP 도구] = 원본 창 보이기(밸런스·프리서버 ON/OFF·맵 뷰어·맵 에디터·생산 단축키), 화면 모드 라디오·해상도(4:3/16:9) |
+| `tests/test_iop_engine.py` | 복사본 무수정, import 전부 복사, 관리자 인수·해상도가 원본과 같음, 숨긴 창 생성 |
+
+- 관리자 작업: 원본이 `sys.executable --set-hosts|--set-hosts-auto|--radmin-firewall <값>` 을 띄운다 → 통합런처 exe 가 받는다 (`arena.py` main).
+- 멀티: 원본 그대로 (A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP 입력). arena.json `games.iop.server_ip` 를 정하면 기본 접속 주소가 된다 (NAS 서버는 아직 없음).
+- 리플레이 없음 (게임에 기능 없음). 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
+- 자동 반영: `sync-iop.yml`(매시 7분, update-manifest.json 버전). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
+
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
 - 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2).

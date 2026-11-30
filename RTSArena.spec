@@ -88,6 +88,26 @@ controls = os.path.join('arena_games', 'samchun_bin', 'samchun-replay-controls.e
 if not os.path.isfile(controls):
     raise SystemExit('samchun-replay-controls.exe 없음: 먼저 python tools/build_samchun_controls.py')
 datas.append((controls, '.'))
+
+# 임팩트 오브 파워: iop_core(원본 Python 런처)를 .py 그대로 넣고 iop_engine 이 그 폴더를 sys.path 에 넣어 실행한다.
+# 원본이 sys._MEIPASS 에서 찾는 웹 맵 에디터(map_editor_web)·cnc-ddraw(game-assets)는 exe 최상위에도 둔다.
+IC = os.path.join('arena_games', 'iop_core')
+ic_local = {os.path.splitext(f)[0] for f in os.listdir(IC) if f.endswith('.py')} | {'iop_server'}
+for folder, _, files in os.walk(IC):
+    if '__pycache__' in folder:
+        continue
+    for f in files:
+        full = os.path.join(folder, f)
+        datas.append((full, folder))
+        rel = os.path.relpath(folder, IC)
+        if rel.split(os.sep)[0] in ('map_editor_web', 'game-assets'):
+            datas.append((full, rel))
+        if f.endswith('.py'):
+            for n in ast.walk(ast.parse(open(full, encoding='utf-8-sig').read())):
+                mods = ([a.name for a in n.names] if isinstance(n, ast.Import) else
+                        [n.module] if isinstance(n, ast.ImportFrom) and n.module and n.level == 0 else [])
+                hidden += [m for m in mods if m.split('.')[0] not in ic_local]
+hidden += ['asyncio', 'sqlite3', 'csv', 'tkinter.filedialog', 'tkinter.messagebox']
 hidden = sorted(set(hidden))
 
 a = Analysis(['arena.py'], pathex=[CORE], binaries=[],
