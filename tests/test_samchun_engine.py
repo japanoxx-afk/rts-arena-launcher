@@ -239,7 +239,7 @@ class ModuleTests(unittest.TestCase):
         b = make_screplay(self.rep / "2026-11-25_20-25-08_auto.screplay", names=("bbbb", "aaaa"))
         rows = self.m.list_replays()
         self.assertEqual(len(rows), 2)
-        r = next(x for x in rows if x["path"] == a)
+        r = next(x for x in rows if x["path"].name == a.name)
         self.assertEqual((r["date"], r["map"]), ("2026-11-25 20:25", "Duel"))
         self.assertIn("aaaa,  bbbb", r["players"])
         self.assertIn("[자동 저장]", r["players"])
