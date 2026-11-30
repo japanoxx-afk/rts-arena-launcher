@@ -38,6 +38,24 @@
   개발 PC 의 소스 폴더(`Documents\ChatGPT\wanggun`)에서 `python tools/sync_wanggun.py <폴더>` 또는 소스를 wanggun main 에 올리면
   `sync-wanggun.yml`(매시 47분)이 자동으로 옮겨 온다. 소스가 없으면 이슈로 알린다. 저장소 변수 `WANGGUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 
+## 삼국지천명2 구조
+
+삼국지천명2 런처(japanoxx-afk/samchun)는 **C# 화면 + Python 리플레이 엔진**이다.
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/samchun_core/` | samchun 복사본 (`tools/sync_samchun.py`, **직접 고치지 않음**). tools/ = 리플레이 엔진 Python(import 를 모두 따라감), src/ = C# 원본, assets/ = 게임 패치 데이터·cnc-ddraw. `UPSTREAM.json` = 원본 커밋·버전·해시·`ported`(이식 기준 C# 해시) |
+| `arena_games/samchun_engine.py` | **C# 이식**: 게임 패치(GamePatches·rally.bin·selection.bin), 서버 주소(CompatPatch — 리플레이 엔진이 `통합런처exe --patch-replay-network` 로 부름), 화면 설정(cnc-ddraw·ddraw.ini·option.ini), 에디터(EditorLaunch·EditorUpgrade), 리플레이 엔진 실행(`통합런처exe --samchun-replay <인수>` = 원래 samchun-replay-engine.exe) |
+| `arena_games/samchun.py` | 화면 ↔ 엔진: 게임 실행(경기 자동 기록), 리플레이 목록·재생·영구 저장, 에디터, 톱니 메뉴 설정(창모드·가득 채우기·비디오 모드·그래픽 복원), 업로드(.screplay → rtsarena /api/samchun/replays) |
+| `tests/test_samchun_engine.py` | 복사본 무수정, **이식 계약**(원본 C# 이 바뀌면 실패), Windows 에서 원본 CompatPatch.cs 컴파일 결과와 바이트 비교, 리플레이 엔진 실행 |
+
+- 원본 C# 런처·게임 패치가 바뀌면: samchun_engine.py 를 맞추고 `python tools/sync_samchun.py --mark-ported`.
+  게임 패치 결과는 리플레이 엔진이 다시 검사한다(MODERN_BASELINES 해시) — 이식이 틀리면 게임이 안 뜬다.
+- 관전 도구 samchun-replay-controls.exe 는 빌드 때 원본 C# 을 컴파일(`tools/build_samchun_controls.py`) → exe 안 _MEIPASS.
+- **dgVoodoo(Direct3D·Voodoo 모드)는 넣지 않는다**: 여러 프로그램용 런처에 넣는 배포를 허용하지 않는 라이선스. 비디오 모드는 자동·Software 만.
+- 자동 반영: `sync-samchun.yml`(매시 37분, Launcher.cs AssemblyVersion 비교). 변수 `SAMCHUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
+- 설치본 NAS 주소(arena.json games.cheonmyeong2.setup_url)는 아직 없음 → '이미 설치되어 있어요'로 폴더 지정.
+
 ## 에러리포트
 
 - `arena_core/reporter.py`: 리포트 만들기·보내기. 서버 = rtsarena `POST /api/reports` (X-Arena-Token = 업로드 토큰),
@@ -79,6 +97,8 @@
 마우스 가두기, 방 알림, 설치(NAS ZIP) — 모두 통합런처가 직접 실행. 라크무 런처 exe 는 쓰지 않음.
 태조왕건: 게임 시작(수정 게임 준비·경기 자동 기록), 리플레이 목록·재생, 맵 에디터(MapEditor.exe 호환 적용), 설치(NAS ZIP)
 — 통합런처가 직접 실행. 태조왕건 런처 exe 는 쓰지 않음 (빌드 때 데이터 파일만 꺼냄).
+삼국지천명2: 게임 실행(패치·서버 주소·경기 자동 기록), 리플레이 목록·재생·영구 저장, 에디터, 화면 설정, 리플레이 업로드
+— 통합런처가 직접 실행 (C# 은 Python 이식, 리플레이 엔진은 원본 Python). 삼국지천명2 런처 exe 는 쓰지 않음.
 
 ## 자동 반영 (라크무 런처 → 통합런처)
 

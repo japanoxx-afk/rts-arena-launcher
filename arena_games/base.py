@@ -129,6 +129,10 @@ class GameModule:
         st = p.stat()
         return {"key": "", "label": p.name}, f"파일: {p.name} ({st.st_size:,} 바이트)"
 
+    def options(self) -> list:
+        """톱니 메뉴에 넣을 게임별 설정. [{"type": "check"|"choice"|"action", "label", "value", "choices", "set"|"run"}]"""
+        return []
+
     def attach(self, app):
         """통합런처 창이 만들어진 뒤 한 번 호출된다 (백그라운드 기능 시작 등)."""
 

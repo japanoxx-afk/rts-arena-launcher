@@ -33,13 +33,16 @@ jobs:
           python-version: "3.12"
 
       - name: Install build tools
-        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile
+        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil
 
       - name: Build rkp2p (hole punching TG_Net.dll)
         run: python arena_games/rhakmu_core/rkp2p/build.py
 
       - name: Build wgp2p (TaejoWanggeon hole punching WG_Net.dll)
         run: python arena_games/wanggun_p2p/build.py
+
+      - name: Samchun replay observer tool (compiled from the vendored C# source)
+        run: python tools/build_samchun_controls.py
 
       - name: TaejoWanggeon game patch data (from the TaejoWanggeon launcher release, sha256-checked)
         run: python tools/fetch_wanggun_data.py
@@ -88,6 +91,20 @@ jobs:
           $st = Get-Content (Join-Path $s "status.json") -Raw | ConvertFrom-Json
           $st | ConvertTo-Json
           if ($st.state -ne 'failed') { throw "replay worker did not run" }
+
+      - name: Samchun replay engine runs inside the exe (--samchun-replay / --patch-replay-network)
+        shell: pwsh
+        run: |
+          # 삼국지천명2 리플레이 엔진(원본 Python)이 exe 안에서 돈다: 손상된 리플레이 검사 → 실패 코드 + error.log
+          $w = Join-Path $env:RUNNER_TEMP "sc-work"
+          $f = Join-Path $env:RUNNER_TEMP "broken.screplay"
+          Set-Content -Path $f -Value "not a replay"
+          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--samchun-replay', 'validate', '--file', $f, '--work', $w -PassThru -Wait
+          if ($p.ExitCode -eq 0) { throw "broken replay was accepted" }
+          if (-not (Test-Path (Join-Path $w "error.log"))) { throw "replay engine did not run (no error.log)" }
+          Get-Content (Join-Path $w "error.log") -Tail 3
+          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--patch-replay-network', $f, '1.2.3.4' -PassThru -Wait
+          if ($p.ExitCode -ne 1) { throw "network helper should reject a non-game file" }
 
       - name: Smoke-start exe
         shell: pwsh

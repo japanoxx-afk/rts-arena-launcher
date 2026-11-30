@@ -8,6 +8,8 @@
 # .py 그대로 같은 경로에 넣는다 (wanggun_engine 이 그 폴더에서 불러온다). 그 모듈들이 쓰는 표준 라이브러리·
 # Pillow·pefile 은 아래에서 소스를 읽어 hiddenimports 로 넣는다. 게임 수정 데이터 runtime-patches.zip 은
 # 태조왕건 코드가 찾는 위치(sys._MEIPASS)에 둔다 — 빌드 전에 tools/fetch_wanggun_data.py 로 준비.
+#
+# 삼국지천명2 엔진: samchun_core/tools(리플레이 엔진 원본 Python)·assets 를 그대로 넣는다 (아래).
 import ast
 import os
 from PyInstaller.utils.hooks import collect_data_files
@@ -66,6 +68,26 @@ patches = os.path.join(WG, 'runtime-patches.zip')
 if not os.path.isfile(patches):
     raise SystemExit('runtime-patches.zip 없음: 먼저 python tools/fetch_wanggun_data.py')
 datas.append((patches, '.'))
+
+# 삼국지천명2: 리플레이 엔진(원본 Python)은 .py 그대로 넣고 samchun_engine 이 그 폴더를 sys.path 에 넣어 실행한다.
+# 엔진이 _MEIPASS 에서 찾는 관전 도구 exe 는 빌드 때 tools/build_samchun_controls.py 로 원본 C# 을 컴파일한다.
+SC = os.path.join('arena_games', 'samchun_core')
+sc_local = {os.path.splitext(f)[0] for f in os.listdir(os.path.join(SC, 'tools')) if f.endswith('.py')}
+for folder, _, files in os.walk(SC):
+    if '__pycache__' in folder or os.sep + 'src' in folder:
+        continue
+    for f in files:
+        datas.append((os.path.join(folder, f), folder))
+        if f.endswith('.py'):
+            for n in ast.walk(ast.parse(open(os.path.join(folder, f), encoding='utf-8-sig').read())):
+                mods = ([a.name for a in n.names] if isinstance(n, ast.Import) else
+                        [n.module] if isinstance(n, ast.ImportFrom) and n.module and n.level == 0 else [])
+                hidden += [m for m in mods if m.split('.')[0] not in sc_local]
+hidden += ['psutil', 'pefile', 'concurrent.futures']
+controls = os.path.join('arena_games', 'samchun_bin', 'samchun-replay-controls.exe')
+if not os.path.isfile(controls):
+    raise SystemExit('samchun-replay-controls.exe 없음: 먼저 python tools/build_samchun_controls.py')
+datas.append((controls, '.'))
 hidden = sorted(set(hidden))
 
 a = Analysis(['arena.py'], pathex=[CORE], binaries=[],

@@ -360,7 +360,7 @@ class ArenaApp(tk.Tk):
         g = FlatButton(row, text="⚙", variant="primary", size=14, padx=14, pady=11,
                        command=lambda: self._gear_menu(g, m))
         g.pack(side="left", padx=(2, 0), fill="both")
-        Tooltip(g, "설치 경로 설정")
+        Tooltip(g, "설치 경로·게임 설정")
 
     def _render_right(self, right, m):
         actions = tk.Frame(right, bg=C["bg"])
@@ -425,9 +425,49 @@ class ArenaApp(tk.Tk):
         menu.add_command(label="설치 경로 변경…", command=self.on_change_path)
         if m.is_installed:
             menu.add_command(label="설치 폴더 열기", command=lambda: open_folder(m.game_dir))
+            self._module_options(menu, m)
             menu.add_separator()
             menu.add_command(label="게임 다시 설치…", command=lambda: self.on_install(reinstall=True))
         menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+
+    def _module_options(self, menu, m):
+        """게임별 설정 (m.options(): 확인란·선택·동작) — 개별 런처 화면에 있던 설정을 톱니 메뉴에 둔다."""
+        items = m.options()
+        if not items:
+            return
+        menu.add_separator()
+        self._option_vars = []
+        for it in items:
+            if it["type"] == "check":
+                var = tk.BooleanVar(value=bool(it["value"]))
+                self._option_vars.append(var)
+                menu.add_checkbutton(label=it["label"], variable=var,
+                                     command=lambda v=var, f=it["set"]: f(v.get()))
+            elif it["type"] == "choice":
+                sub = tk.Menu(menu, tearoff=0, bg=C["card"], fg=C["text"], activebackground=C["blue"],
+                              activeforeground="#fff", font=font(10), bd=0)
+                var = tk.IntVar(value=it["value"])
+                self._option_vars.append(var)
+                for value, label in it["choices"]:
+                    sub.add_radiobutton(label=label, value=value, variable=var,
+                                        command=lambda v=var, f=it["set"]: f(v.get()))
+                menu.add_cascade(label=it["label"], menu=sub)
+            elif it["type"] == "action":
+                menu.add_command(label=it["label"] + "…",
+                                 command=lambda f=it["run"], t=it["label"]: self._run_option(t, f))
+
+    def _run_option(self, title, fn):
+        try:
+            msg = fn()
+        except NotReady as exc:
+            alert(self, title, str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            self.error_dialog(title, str(exc), traceback.format_exc(), module=self.current)
+            return
+        if msg:
+            self.status.set(msg)
+            alert(self, title, msg, "ok")
 
     # ── 백그라운드 작업 ───────────────────────────────────
     def run_task(self, label, fn, done=None, show_progress=True):
@@ -877,6 +917,8 @@ class ReplayWindow(tk.Toplevel):
                  bg=C["panel"], fg=C["dim"], font=font(9)).pack(side="left")
         self.play_btn = FlatButton(foot, text="▶  재생", variant="primary", command=self.play, padx=22)
         self.play_btn.pack(side="right")
+        if hasattr(module, "keep_replay"):      # 자동 저장을 최신 몇 개만 남기는 게임 (삼국지천명2)
+            FlatButton(foot, text="영구 저장", command=self.keep, size=10).pack(side="right", padx=8)
         self.rows = {}
         self.fill(rows)
 
@@ -908,6 +950,19 @@ class ReplayWindow(tk.Toplevel):
             d.mkdir(parents=True, exist_ok=True)
             open_folder(d)
             return
+
+    def keep(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        try:
+            kept = self.m.keep_replay(self.rows[sel[0]]["path"])
+            self.refresh()
+            self.app.status.set(f"영구 저장했습니다 (자동 정리 대상에서 제외): {kept.name}")
+        except NotReady as exc:
+            alert(self, "리플레이", str(exc))
+        except Exception as exc:  # noqa: BLE001
+            self.app.error_dialog(f"{self.m.name} 리플레이", str(exc), traceback.format_exc(), module=self.m)
 
     def play(self):
         sel = self.tree.selection()
@@ -1102,12 +1157,37 @@ def self_test(out_path):
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["wanggun_error"] = repr(exc)
+    try:   # 삼국지천명2 엔진: 리플레이 엔진 원본 코드·관전 도구·게임 패치 데이터가 exe 안에 있는지
+        from arena_games import samchun_engine as S
+        if str(S.TOOLS) not in sys.path:
+            sys.path.insert(0, str(S.TOOLS))
+        import replay_engine  # noqa: F401
+        import build_replay_probe
+        result["samchun_engine"] = S.launcher_version()
+        result["samchun_controls"] = os.path.isfile(os.path.join(getattr(sys, "_MEIPASS", ""),
+                                                                 "samchun-replay-controls.exe"))
+        result["samchun_assets"] = all((S.ASSETS / n).is_file() for n in
+                                       ("rally.bin", "selection.bin", "editor-upgrade.bin", "cnc-ddraw.dll"))
+        result["samchun_baselines"] = len(build_replay_probe.MODERN_BASELINES)
+        result["ok"] = bool(result["ok"] and result["samchun_engine"] and result["samchun_controls"]
+                            and result["samchun_assets"])
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["samchun_error"] = repr(exc)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     return 0 if result["ok"] else 1
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--samchun-replay":
+        # 삼국지천명2 리플레이 엔진 (원래 samchun-replay-engine.exe) — 통합런처가 기록·재생·검사 때 이 exe 로 띄운다
+        from arena_games import samchun_engine
+        sys.exit(samchun_engine.run_replay_engine(sys.argv[2:]))
+    if len(sys.argv) == 4 and sys.argv[1] == "--patch-replay-network":
+        # 삼국지천명2 리플레이 엔진이 부르는 서버 주소 패치 (원래 삼국지천명2 런처 exe 의 같은 명령)
+        from arena_games import samchun_engine
+        sys.exit(samchun_engine.run_network_helper(sys.argv[2], sys.argv[3]))
     if "--replay-worker" in sys.argv:
         # 태조왕건 경기 기록·재생 감시 프로세스 (태조왕건 코드가 sys.executable = 통합런처 exe 로 띄운다)
         from arena_games import wanggun_engine

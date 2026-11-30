@@ -15,6 +15,9 @@
       "setup_url": "https://akansas.synology.me:5001/sharing/0dlak4HGr",
       "server_ip": "112.159.73.235",
       "p2p_port": 9000
+    },
+    "cheonmyeong2": {
+      "server_ip": "112.159.73.235"
     }
   }
 }

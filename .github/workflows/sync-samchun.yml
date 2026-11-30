@@ -1,0 +1,115 @@
+# 삼국지천명2 런처(samchun) 자동 반영.
+#
+# 한 시간마다 samchun 의 src/Launcher.cs AssemblyVersion(= 삼국지천명2 런처 버전)을 본다. 통합런처에 들어 있는
+# 엔진(arena_games/samchun_core/UPSTREAM.json)보다 새로우면:
+#   1) tools/sync_samchun.py 로 리플레이 엔진(Python)·C# 원본·데이터를 다시 옮겨 온다
+#   2) Windows 에서 테스트. 런처·게임 패치 C# 이 바뀌었으면 '이식 계약' 테스트가 실패한다
+#      → 자동 배포하지 않고 이슈로 알린다 (arena_games/samchun_engine.py 를 맞춘 뒤 sync_samchun.py --mark-ported).
+#   3) 통과하면 ARENA_VERSION 을 올린 커밋: 저장소 변수 SAMCHUN_AUTO_RELEASE 가 'true' 면 main·Release 까지,
+#      아니면(기본) sync/samchun-v<버전> 브랜치 + 이슈.
+name: Sync Samchun launcher
+
+on:
+  schedule:
+    - cron: "37 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "버전이 같아도 다시 옮겨 오기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: sync-samchun
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compare versions
+        id: cmp
+        shell: python
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          import json, os, re, time, urllib.request
+          url = "https://raw.githubusercontent.com/japanoxx-afk/samchun/main/src/Launcher.cs?t=%d" % time.time()
+          text = urllib.request.urlopen(url, timeout=30).read().decode("utf-8-sig")
+          up = re.search(r'AssemblyVersion\("(\d+\.\d+\.\d+)', text).group(1)
+          mine = json.load(open("arena_games/samchun_core/UPSTREAM.json", encoding="utf-8"))["launcher_version"]
+          key = lambda v: tuple(int(x) for x in v.split("."))
+          go = key(up) > key(mine) or os.environ.get("FORCE") == "true"
+          print(f"samchun launcher v{up} / RTS-Arena engine v{mine} -> sync: {go}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"upstream={up}\nmine={mine}\ngo={str(go).lower()}\n")
+
+      - name: Fetch samchun
+        if: steps.cmp.outputs.go == 'true'
+        run: git clone --depth 1 https://github.com/japanoxx-afk/samchun.git upstream
+
+      - name: Sync source
+        if: steps.cmp.outputs.go == 'true'
+        run: python tools/sync_samchun.py upstream
+
+      - name: Tests (replay engine + C# port contract)
+        if: steps.cmp.outputs.go == 'true'
+        run: |
+          python -m pip install --upgrade pip sv-ttk ziglang psutil pefile
+          python arena_games/wanggun_p2p/build.py
+          python tools/build_samchun_controls.py
+          python -m unittest discover -s tests -v
+
+      - name: Commit, then release or ask for review
+        if: steps.cmp.outputs.go == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTO: ${{ vars.SAMCHUN_AUTO_RELEASE }}
+        run: |
+          Remove-Item -Recurse -Force upstream
+          $engine = (Get-Content arena_games/samchun_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
+          $new = python tools/release_meta.py bump
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A arena_games/samchun_core arena_core/__init__.py
+          git commit -m "삼국지천명2 런처 v$engine 반영 → RTS-Arena v$new"
+          if ($env:AUTO -eq 'true') {
+            git push origin HEAD:main
+            gh workflow run release.yml --ref main
+            "auto release: RTS-Arena v$new"
+          } else {
+            $branch = "sync/samchun-v$engine"
+            git push --force origin "HEAD:refs/heads/$branch"
+            $title = "삼국지천명2 런처 v$engine 반영 준비됨 (RTS-Arena v$new)"
+            $open = gh issue list --state open --search "$title in:title" --json number --jq 'length'
+            if ($open -eq '0') {
+              gh issue create --title $title --body "samchun 의 삼국지천명2 런처 v$engine 소스를 옮겨 왔고 Windows 테스트(이식 계약 포함)를 통과했습니다.`n`n- 변경 보기 / 병합: ${{ github.server_url }}/${{ github.repository }}/compare/main...$branch`n- main 에 병합하면 release.yml 이 RTS-Arena v$new 를 배포합니다.`n- 완전 자동 배포를 원하면 저장소 Settings → Variables 에 SAMCHUN_AUTO_RELEASE = true 를 추가하세요."
+            }
+            "review requested: $branch"
+          }
+
+      - name: Report failure
+        if: failure()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $title = "삼국지천명2 런처 v${{ steps.cmp.outputs.upstream }} 자동 반영 실패"
+          $open = gh issue list --state open --search "$title in:title" --json number --jq 'length'
+          if ($open -eq '0') {
+            gh issue create --title $title --body "Sync Samchun launcher 워크플로가 실패했습니다: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`n`n삼국지천명2 런처의 C#(게임 패치·화면 설정 등)이 바뀌었으면 arena_games/samchun_engine.py 이식을 맞춘 뒤 python tools/sync_samchun.py --mark-ported 를 실행하세요."
+          }
