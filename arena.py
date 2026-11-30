@@ -20,7 +20,7 @@ from tkinter import ttk
 
 from arena_core import ARENA_NAME, ARENA_VERSION, DISCORD_URL, YOUTUBE_URL
 from arena_core import portmap, presence, reporter, updater
-from arena_core.installer import extract, find_dir_with, plan
+from arena_core.installer import extract, find_dir_with, game_target
 from arena_core.net import Cancelled, download
 from arena_core.paths import app_data_dir, asset, default_install_root
 from arena_core.settings import Settings
@@ -606,7 +606,8 @@ class ArenaApp(tk.Tk):
             return None
 
         root = ask_folder(self, "설치 위치",
-                          f"{m.name} 설치본을 압축 해제할 폴더입니다. 필요하면 다른 폴더로 바꿀 수 있습니다.",
+                          f"게임들을 설치할 폴더입니다. {m.name}는 이 폴더 아래 '{m.fallback_folder}' 폴더에 설치되고 "
+                          "설치 경로가 자동으로 지정됩니다.",
                           initial=str(default_install_root()), button="설치 시작", must=check_root)
         if not root:
             return
@@ -616,10 +617,10 @@ class ArenaApp(tk.Tk):
             zip_path = app_data_dir() / "downloads" / f"{m.id}_setup.zip"
             progress(0, 0, f"{m.name} 설치본 받는 중…")
             download(url, zip_path, progress, cancelled, expect_zip=True)
-            target, top, _ = plan(zip_path, Path(root), m.fallback_folder)
-            progress(0, 0, "압축 해제 중…")
-            extract(zip_path, target, lambda d, t: progress(d, t, None), cancelled)
-            search_from = target / top if top else target
+            target, top = game_target(zip_path, Path(root), m.fallback_folder)   # rtsarena\<게임 폴더>
+            progress(0, 0, f"압축 해제 중… ({target})")
+            extract(zip_path, target, lambda d, t: progress(d, t, None), cancelled, strip=top)
+            search_from = target
             game_dir = find_dir_with(search_from, m.required_files)
             if not game_dir:
                 raise RuntimeError("압축은 풀었지만 게임 실행 파일(" + ", ".join(m.required_files) +

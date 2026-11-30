@@ -22,10 +22,11 @@ def _member_name(info: zipfile.ZipInfo) -> str:
 
 
 def plan(zip_path: Path, install_root: Path, fallback_folder: str):
-    """압축을 풀 실제 폴더를 정한다.
+    """(예전 방식) 압축을 풀 실제 폴더를 정한다.
 
     ZIP 안이 폴더 하나로 감싸져 있으면 install_root 바로 아래에 풀고,
     파일이 루트에 흩어져 있으면 install_root/fallback_folder 아래에 푼다.
+    게임 설치는 game_target() 을 쓴다 (늘 install_root/<게임 폴더>).
     """
     with zipfile.ZipFile(zip_path) as zf:
         names = [_member_name(i) for i in zf.infolist()]
@@ -37,7 +38,14 @@ def plan(zip_path: Path, install_root: Path, fallback_folder: str):
     return target, top, total
 
 
-def extract(zip_path: Path, target: Path, progress=None, cancel=None):
+def game_target(zip_path: Path, install_root: Path, folder: str):
+    """게임 설치 폴더 = install_root/<게임 폴더> (예: Downloads\\rtsarena\\Samchun2).
+    ZIP 이 폴더 하나로 감싸져 있으면 그 폴더를 벗겨 바로 게임 폴더에 푼다. (대상 폴더, 벗길 최상위 이름 | None)"""
+    _target, top, _total = plan(zip_path, install_root, folder)
+    return Path(install_root) / folder, top
+
+
+def extract(zip_path: Path, target: Path, progress=None, cancel=None, strip: str | None = None):
     target = Path(target)
     target.mkdir(parents=True, exist_ok=True)
     root = target.resolve()
@@ -53,6 +61,13 @@ def extract(zip_path: Path, target: Path, progress=None, cancel=None):
             if cancel and cancel():
                 raise Cancelled()
             name = _member_name(info)
+            if strip:                                   # ZIP 을 감싼 최상위 폴더 벗기기
+                parts = PurePosixPath(name).parts
+                if not parts or parts[0] != strip:
+                    continue
+                if len(parts) == 1:
+                    continue
+                name = "/".join(parts[1:]) + ("/" if name.endswith("/") else "")
             dest = (root / name).resolve()
             if root != dest and root not in dest.parents:
                 raise InstallError(f"안전하지 않은 경로가 포함된 압축 파일입니다: {name}")

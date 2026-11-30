@@ -5,12 +5,13 @@
 import sys
 import tempfile
 import unittest
+import os
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arena_core.installer import InstallError, extract, find_dir_with, plan  # noqa: E402
+from arena_core.installer import InstallError, extract, find_dir_with, game_target, plan  # noqa: E402
 from arena_core.net import download, is_synology_share  # noqa: E402
 from arena_core.updater import version_key  # noqa: E402
 
@@ -62,6 +63,49 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((target, top), (self.root / "Downloads" / "RhakMu", None))
         extract(src, target)
         self.assertIsNotNone(find_dir_with(target, REQ))
+
+    def test_game_folder_under_rtsarena(self):
+        """설치 = Downloads\\rtsarena\\<게임 폴더>. ZIP 을 감싼 폴더는 벗기고, 흩어진 ZIP 은 그대로."""
+        root = self.root / "Downloads" / "rtsarena"
+        wrapped = self.root / "w.zip"
+        with zipfile.ZipFile(wrapped, "w") as z:
+            z.writestr(cp949_info("Samchun2/3kd2.exe"), b"MZ")
+            z.writestr(cp949_info("Samchun2/MAP/맵.map"), b"m")
+            z.writestr("Samchun2/SAVE/", b"")
+        target, top = game_target(wrapped, root, "Samchun2")
+        self.assertEqual((target, top), (root / "Samchun2", "Samchun2"))
+        extract(wrapped, target, strip=top)
+        self.assertTrue((root / "Samchun2" / "3kd2.exe").is_file())
+        self.assertTrue((root / "Samchun2" / "MAP" / "맵.map").is_file())
+        self.assertTrue((root / "Samchun2" / "SAVE").is_dir())
+        self.assertFalse((root / "Samchun2" / "Samchun2").exists())
+        self.assertEqual(find_dir_with(target, ["3kd2.exe"]), target)
+        other = self.root / "o.zip"                                          # 다른 이름으로 감싼 ZIP 도 게임 폴더로
+        with zipfile.ZipFile(other, "w") as z:
+            z.writestr("WangGun_Win_221105/WangGun.exe", b"MZ")
+        target, top = game_target(other, root, "WangGun")
+        extract(other, target, strip=top)
+        self.assertTrue((root / "WangGun" / "WangGun.exe").is_file())
+        flat = self.root / "f.zip"
+        with zipfile.ZipFile(flat, "w") as z:
+            z.writestr("Rhakmu.exe", b"MZ")
+            z.writestr("DATA/a", b"1")
+        target, top = game_target(flat, root, "RhakMu")
+        self.assertIsNone(top)
+        extract(flat, target, strip=top)
+        self.assertTrue((root / "RhakMu" / "DATA" / "a").is_file())
+
+    def test_default_root(self):
+        from arena_core.paths import default_install_root
+        old = os.environ.get("USERPROFILE")
+        os.environ["USERPROFILE"] = str(self.root)
+        try:
+            self.assertEqual(default_install_root(), self.root / "Downloads" / "rtsarena")
+        finally:
+            if old is None:
+                os.environ.pop("USERPROFILE")
+            else:
+                os.environ["USERPROFILE"] = old
 
     def test_zip_slip_blocked(self):
         src = self.root / "evil.zip"

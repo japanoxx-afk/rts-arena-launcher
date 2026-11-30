@@ -54,7 +54,13 @@
 - 관전 도구 samchun-replay-controls.exe 는 빌드 때 원본 C# 을 컴파일(`tools/build_samchun_controls.py`) → exe 안 _MEIPASS.
 - **dgVoodoo(Direct3D·Voodoo 모드)는 넣지 않는다**: 여러 프로그램용 런처에 넣는 배포를 허용하지 않는 라이선스. 비디오 모드는 자동·Software 만.
 - 자동 반영: `sync-samchun.yml`(매시 37분, Launcher.cs AssemblyVersion 비교). 변수 `SAMCHUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
-- 설치본 NAS 주소(arena.json games.cheonmyeong2.setup_url)는 아직 없음 → '이미 설치되어 있어요'로 폴더 지정.
+- 설치본: NAS `Samchun2_setup.zip` (arena.json games.cheonmyeong2.setup_url = sharing/0LEC3l6Km).
+
+## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
+
+- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2).
+  NAS ZIP 을 그 폴더에 풀고(ZIP 이 폴더 하나로 감싸져 있으면 벗김 — `installer.game_target` + `extract(strip=)`)
+  설치 경로를 자동으로 지정한다. 설치 창에서 rtsarena 대신 다른 상위 폴더를 고를 수 있다.
 
 ## 에러리포트
 

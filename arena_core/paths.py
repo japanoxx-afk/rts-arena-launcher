@@ -22,10 +22,10 @@ def modules_dir(game_id: str) -> Path:
 
 
 def default_install_root() -> Path:
-    """요구사항: 기본 압축 해제 위치는 C:\\Users\\<사용자>\\Downloads."""
+    """게임 설치 기본 위치: C:\\Users\\<사용자>\\Downloads\\rtsarena (그 아래 게임마다 폴더 하나, 2026-12-01 사용자 지시)."""
     profile = os.environ.get("USERPROFILE")
     base = Path(profile) if profile else Path.home()
-    return base / "Downloads"
+    return base / "Downloads" / "rtsarena"
 
 
 def resource_dir() -> Path:

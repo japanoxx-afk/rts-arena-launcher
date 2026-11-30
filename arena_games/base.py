@@ -23,7 +23,7 @@ class GameModule:
     hero = None                       # 왼쪽 패널 대표 그림 (assets/<hero>_100.png 등). 없으면 logo
     available = True                  # False면 상단 바에 '준비 중'으로만 표시
     required_files: list = []         # 설치 폴더 판별용
-    fallback_folder = "Game"          # ZIP이 폴더로 감싸져 있지 않을 때 만들 폴더명
+    fallback_folder = "Game"          # 설치 폴더 이름: Downloads\rtsarena\<이 이름> (설치본을 여기에 풀고 경로를 지정)
     known_install_dirs: list = []     # '이미 설치됨' 선택 시 미리 채워 줄 경로
     play_actions = [("play", "게임 시작")]
     # 프리서버 접속자 표시 키 = 전적 사이트 /api/online 의 servers 키 (rtsarena <KEY>_ONLINE_URL). 없으면 표시 안 함
@@ -83,7 +83,8 @@ class GameModule:
         return valid
 
     def guess_existing_dir(self) -> str:
-        for d in [self.state.get("game_dir"), *self.known_install_dirs]:
+        from arena_core.paths import default_install_root
+        for d in [self.state.get("game_dir"), default_install_root() / self.fallback_folder, *self.known_install_dirs]:
             if d and self.validate(d):
                 return str(self.validate(d))
         return ""
