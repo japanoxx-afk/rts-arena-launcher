@@ -42,6 +42,7 @@ class Cheonmyeong2(GameModule):
     subtitle = "CHEONMYEONG II"
     icon = "icon_cheonmyeong2.png"
     logo = "logo_cheonmyeong2.png"
+    hero = "hero_cheonmyeong2"
     server_key = "samchun"                 # 프리서버 접속자 + 리플레이 업로드 키 (rtsarena)
     required_files = ["3kd2.exe"]
     fallback_folder = "Samchun2"
@@ -80,11 +81,28 @@ class Cheonmyeong2(GameModule):
              "set": lambda v: self._set("windowed", v)},
             {"type": "check", "label": "16:9 화면 가득 채우기 (가로 늘림)", "value": s.get("stretch", True),
              "set": lambda v: self._set("stretch", v)},
-            {"type": "choice", "label": "게임 비디오 모드", "value": s.get("video", 0),
-             "choices": [(i, E.VIDEO_NAMES[i]) for i in E.VIDEO_OFFERED],
-             "set": lambda v: self._set("video", v)},
             {"type": "action", "label": "기존 그래픽 DLL / 설정 복원", "run": self.restore_graphics},
         ]
+
+    def radio_groups(self) -> list:
+        """해상도 위 라디오 버튼: 게임 비디오 모드. Direct3D·Voodoo 는 처음 고를 때 dgVoodoo 를 받는다."""
+        from . import samchun_engine as E
+
+        def task(value):
+            if value in E.VIDEO_HARDWARE and not E.dgvoodoo_ready():
+                return lambda progress, cancelled: self._fetch_dgvoodoo(progress, cancelled)
+            return None
+        return [{"label": "게임 비디오 모드", "value": self.state.get("video", 0),
+                 "choices": [(i, E.VIDEO_NAMES[i]) for i in E.VIDEO_OFFERED],
+                 "set": lambda v: self._set("video", v), "task": task,
+                 "task_label": "Direct3D·Voodoo 구성 요소 받는 중…"}]
+
+    def _fetch_dgvoodoo(self, progress=None, cancelled=None):
+        from . import samchun_engine as E
+        try:
+            E.ensure_dgvoodoo(progress, cancelled)
+        except E.SamchunError as exc:
+            raise NotReady(str(exc)) from None
 
     def _set(self, key, value):
         self.state[key] = value
@@ -109,6 +127,8 @@ class Cheonmyeong2(GameModule):
     def install_window(self, resolution=None):
         from . import samchun_engine as E
         video = self.state.get("video", 0)
+        if video in E.VIDEO_HARDWARE:
+            E.ensure_dgvoodoo()                       # 이미 받았으면 바로 통과
         E.install_window(self.game_exe, self._resolution_index(resolution or self.state.get("resolution")),
                          bool(self.state.get("stretch", True)), bool(self.state.get("windowed", True)),
                          video if video in E.VIDEO_OFFERED else 0)
@@ -132,7 +152,7 @@ class Cheonmyeong2(GameModule):
             return f"업데이트 내역을 불러오지 못했습니다: {exc}"
         lines = text.splitlines()[2:]                     # 제목 줄 빼기
         head = (f"v{self.module_version()} — 삼국지 천명2 런처 기능 (통합런처 내장)\n"
-                "Direct3D·Voodoo 비디오 모드는 통합런처에서 지원하지 않습니다 (자동 감지·Software).\n")
+                "Direct3D·Voodoo 비디오 모드는 처음 고를 때 dgVoodoo(공식 배포 파일)를 받아 사용합니다.\n")
         return head + "\n" + "\n".join(re.sub(r"^(v\d+\.\d+\.\d+) \|", r"\1 —", ln) for ln in lines)
 
     def check_module_update(self, progress=None) -> str:
@@ -298,7 +318,8 @@ class Cheonmyeong2(GameModule):
                f"설치 경로: {self.state.get('game_dir', '(없음)')}", f"서버: {self.server_ip()}",
                "설정: " + json.dumps({k: self.state.get(k) for k in ("resolution", "windowed", "stretch", "video")},
                                    ensure_ascii=False),
-               self.uploader().describe()]
+               self.uploader().describe(),
+               f"dgVoodoo {E.DGVOODOO_VERSION}: {'받음' if E.dgvoodoo_ready() else '없음'}"]
         exe = self.game_exe
         if exe and exe.is_file():
             h = E.file_hash(exe)

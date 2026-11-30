@@ -52,7 +52,11 @@
 - 원본 C# 런처·게임 패치가 바뀌면: samchun_engine.py 를 맞추고 `python tools/sync_samchun.py --mark-ported`.
   게임 패치 결과는 리플레이 엔진이 다시 검사한다(MODERN_BASELINES 해시) — 이식이 틀리면 게임이 안 뜬다.
 - 관전 도구 samchun-replay-controls.exe 는 빌드 때 원본 C# 을 컴파일(`tools/build_samchun_controls.py`) → exe 안 _MEIPASS.
-- **dgVoodoo(Direct3D·Voodoo 모드)는 넣지 않는다**: 여러 프로그램용 런처에 넣는 배포를 허용하지 않는 라이선스. 비디오 모드는 자동·Software 만.
+- **dgVoodoo(Direct3D·Voodoo 모드)는 exe 에 넣지 않는다** (여러 프로그램용 런처에 넣는 배포를 허용하지 않는 라이선스).
+  사용자가 Direct3D·Voodoo 를 고르면 그 PC 에서 공식 배포 압축 파일(GitHub dege-diosg/dgVoodoo2 2.87.6)을 받아
+  SHA-256(압축 파일 + DLL 3개, 리플레이 엔진 hardware_video.py 와 같은 값)을 확인하고 `%LOCALAPPDATA%\SamchunLauncher\dgvoodoo\` 에 둔다.
+  엔진 프로세스가 시작할 때 엔진이 찾는 곳(_MEIPASS\hardware-video)에 복사한다 (`samchun_engine.ensure_dgvoodoo / provide_dgvoodoo`).
+- 비디오 모드는 왼쪽 패널 해상도 위 라디오 버튼 (`GameModule.radio_groups()` — 다른 게임도 같은 방식으로 쓸 수 있다).
 - 자동 반영: `sync-samchun.yml`(매시 37분, Launcher.cs AssemblyVersion 비교). 변수 `SAMCHUN_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 - 설치본: NAS `Samchun2_setup.zip` (arena.json games.cheonmyeong2.setup_url = sharing/0LEC3l6Km).
 

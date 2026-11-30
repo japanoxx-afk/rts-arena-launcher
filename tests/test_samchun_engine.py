@@ -70,9 +70,22 @@ class CopyTests(unittest.TestCase):
 
     def test_no_dgvoodoo_bundled(self):
         """dgVoodoo 는 여러 프로그램용 런처에 넣어 배포할 수 없다 (라이선스) — 통합런처는 넣지 않는다."""
-        self.assertFalse(any(p.suffix.lower() == ".dll" for p in (E.ASSETS / "dgvoodoo").iterdir()))
-        self.assertEqual(E.VIDEO_OFFERED, (0, 3))
-        self.assertEqual([E.VIDEO_VALUES[i] for i in E.VIDEO_OFFERED], [0, 2])   # 자동, Software
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "arena_games/samchun_core/assets/dgvoodoo"],
+                                 capture_output=True, text=True).stdout.split()
+        self.assertEqual(tracked, ["arena_games/samchun_core/assets/dgvoodoo/README.txt"])
+        spec = (ROOT / "RTSArena.spec").read_text(encoding="utf-8")
+        self.assertNotIn("hardware-video", spec)
+
+    def test_dgvoodoo_pins_match_replay_engine(self):
+        """받아 쓰는 dgVoodoo 버전·DLL 해시 = 리플레이 엔진(hardware_video.py)이 검사하는 값."""
+        import ast
+        tree = ast.parse((E.TOOLS / "hardware_video.py").read_text(encoding="utf-8"))
+        vals = {t.id: ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                for t in n.targets if isinstance(t, ast.Name) and t.id in ("VERSION", "HASHES")}
+        self.assertEqual(vals["VERSION"], E.DGVOODOO_VERSION)
+        self.assertEqual(vals["HASHES"], {n: h for n, (_, h) in E.DGVOODOO_FILES.items()})
+        self.assertIn("/2.87.6/", E.DGVOODOO_URL)
+        self.assertEqual([E.VIDEO_VALUES[i] for i in E.VIDEO_OFFERED], [0, 1, 3, 2])   # option.ini 값
 
 
 class CompatPatchTests(unittest.TestCase):
@@ -199,6 +212,49 @@ class DisplayTests(unittest.TestCase):
         self.assertTrue(t.rstrip().endswith("[c]\nk=v"))
 
 
+class DgVoodooTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ["LOCALAPPDATA"] = str(self.tmp / "local")
+        self._saved = (E.DGVOODOO_FILES, E.DGVOODOO_ZIP_SHA256, E.DGVOODOO_SIZE)
+        files = {"DDraw.dll": b"dd", "D3DImm.dll": b"d3", "Glide2x.dll": b"gl"}
+        self.zip = self.tmp / "dg.zip"
+        with zipfile.ZipFile(self.zip, "w") as z:
+            for n, data in files.items():
+                z.writestr(E.DGVOODOO_FILES[n][0], data)
+            z.writestr("MS/x64/DDraw.dll", b"other")
+        E.DGVOODOO_FILES = {n: (E.DGVOODOO_FILES[n][0], hashlib.sha256(d).hexdigest()) for n, d in files.items()}
+        E.DGVOODOO_ZIP_SHA256 = hashlib.sha256(self.zip.read_bytes()).hexdigest()
+        E.DGVOODOO_SIZE = self.zip.stat().st_size
+
+    def tearDown(self):
+        E.DGVOODOO_FILES, E.DGVOODOO_ZIP_SHA256, E.DGVOODOO_SIZE = self._saved
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_download_verify_extract_and_provide(self):
+        self.assertFalse(E.dgvoodoo_ready())
+        self.assertFalse(E.provide_dgvoodoo(self.tmp / "hv"))
+        d = E.ensure_dgvoodoo(url=self.zip.as_uri())
+        self.assertTrue(E.dgvoodoo_ready())
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["D3DImm.dll", "DDraw.dll", "Glide2x.dll"])
+        self.assertEqual((d / "DDraw.dll").read_bytes(), b"dd")                  # x86 것만
+        self.assertTrue(E.provide_dgvoodoo(self.tmp / "hv"))
+        self.assertEqual((self.tmp / "hv" / "Glide2x.dll").read_bytes(), b"gl")
+        E.ensure_dgvoodoo(url="file:///nonexistent")                             # 이미 있으면 받지 않음
+
+    def test_wrong_archive_rejected(self):
+        E.DGVOODOO_ZIP_SHA256 = "0" * 64
+        with self.assertRaises(E.SamchunError):
+            E.ensure_dgvoodoo(url=self.zip.as_uri())
+        self.assertFalse(E.dgvoodoo_ready())
+
+    def test_tampered_dll_rejected(self):
+        E.DGVOODOO_FILES = dict(E.DGVOODOO_FILES, **{"DDraw.dll": (E.DGVOODOO_FILES["DDraw.dll"][0], "1" * 64)})
+        with self.assertRaises(E.SamchunError):
+            E.ensure_dgvoodoo(url=self.zip.as_uri())
+        self.assertFalse(E.dgvoodoo_ready())
+
+
 class EditorTests(unittest.TestCase):
     def test_unknown_editor_runs_unmodified(self):
         with tempfile.TemporaryDirectory() as t:
@@ -252,6 +308,12 @@ class ModuleTests(unittest.TestCase):
     def test_options_and_version(self):
         labels = [o["label"] for o in self.m.options()]
         self.assertIn("창모드", labels)
+        (radio,) = self.m.radio_groups()
+        self.assertEqual([n for _, n in radio["choices"]], ["자동 감지", "Direct3D", "Voodoo", "Software"])
+        self.assertIsNone(radio["task"](0))
+        self.assertIsNone(radio["task"](3))
+        self.assertTrue(callable(radio["task"](1)))                               # dgVoodoo 가 아직 없음 → 받기
+        self.assertEqual(self.m.hero, "hero_cheonmyeong2")
         self.assertEqual(self.m.module_version(), UP["launcher_version"])
         self.assertTrue(self.m.notes().startswith(f"v{UP['launcher_version']}"))
         self.assertEqual(self.m.server_key, "samchun")

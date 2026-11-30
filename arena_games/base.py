@@ -134,6 +134,11 @@ class GameModule:
         """톱니 메뉴에 넣을 게임별 설정. [{"type": "check"|"choice"|"action", "label", "value", "choices", "set"|"run"}]"""
         return []
 
+    def radio_groups(self) -> list:
+        """해상도 위에 라디오 버튼으로 보일 설정. [{"label", "value", "choices": [(값, 이름)], "set",
+        "task": 값 → 받기 작업(progress, cancelled) | None, "task_label"}]"""
+        return []
+
     def attach(self, app):
         """통합런처 창이 만들어진 뒤 한 번 호출된다 (백그라운드 기능 시작 등)."""
 

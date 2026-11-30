@@ -36,10 +36,23 @@ GAME_NAMES = ("3kd2-modern", "3kd2-record", "3kd2-playback", "3kd2-replay")
 # [Launcher.Resolutions] 출력 해상도 (게임 시야는 원본과 같고 화면만 확대)
 RESOLUTIONS = [("1280x720", "1280×720 (16:9)"), ("1600x900", "1600×900 (16:9)"), ("1920x1080", "1920×1080 (16:9)"),
                ("2560x1440", "2560×1440 (16:9)"), ("3840x2160", "3840×2160 (16:9)"), ("1280x960", "1280×960 (4:3)")]
-# [VideoMode] 이름 순서 = 화면 번호, option.ini 값 = VALUES. Direct3D·Voodoo 는 dgVoodoo 가 필요해 통합런처에서는 뺀다.
-VIDEO_NAMES = ["Auto Detect (자동 감지)", "Direct3D", "Voodoo", "Software"]
+# [VideoMode] 이름 순서 = 화면 번호, option.ini 값 = VALUES.
+VIDEO_NAMES = ["자동 감지", "Direct3D", "Voodoo", "Software"]
 VIDEO_VALUES = [0, 1, 3, 2]
-VIDEO_OFFERED = (0, 3)
+VIDEO_OFFERED = (0, 1, 2, 3)
+VIDEO_HARDWARE = (1, 2)            # Direct3D·Voodoo = dgVoodoo 필요
+# dgVoodoo: 여러 프로그램용 런처에 넣어 배포할 수 없어(라이선스) 통합런처 exe 에는 없다. 사용자가 Direct3D·Voodoo 를
+# 고르면 그 PC 에서 공식 배포처의 원본 압축 파일을 받아(SHA-256 확인) 필요한 DLL 3개만 꺼내 쓴다.
+# 버전·DLL 해시는 리플레이 엔진(samchun_core/tools/hardware_video.py)과 같아야 한다 (테스트가 확인).
+DGVOODOO_VERSION = "2.87.6"
+DGVOODOO_URL = "https://github.com/dege-diosg/dgVoodoo2/releases/download/2.87.6/dgVoodoo2_87_6.zip"
+DGVOODOO_ZIP_SHA256 = "9afa493396feec7108f42a2d97661eef96bbaac5addf0dfb5cfbc3001cd76a0a"
+DGVOODOO_SIZE = 9244362
+DGVOODOO_FILES = {    # 이름: (압축 파일 안 경로, SHA-256)
+    "DDraw.dll": ("MS/x86/DDraw.dll", "f68cd82bfb585c9b6676c6282b0fac713c9567eae624bc991c5bcfe5881c7bef"),
+    "D3DImm.dll": ("MS/x86/D3DImm.dll", "85aa1d15d6880dbe927458f6a045a631264ba128528010b7296ec5c3a640e0ac"),
+    "Glide2x.dll": ("3Dfx/x86/Glide2x.dll", "e629a3a1c82d7fa72fb3c264805c2bc1eb193430ed9483e91ab1db902307c637"),
+}
 
 
 class SamchunError(Exception):
@@ -418,6 +431,70 @@ def restore_graphics(game):
         (d / "ddraw.ini").unlink(missing_ok=True)
 
 
+# ── dgVoodoo (Direct3D·Voodoo 비디오 모드) ───────────────
+def dgvoodoo_dir() -> Path:
+    return samchun_dir() / "dgvoodoo" / DGVOODOO_VERSION
+
+
+def dgvoodoo_ready(folder=None) -> bool:
+    d = Path(folder) if folder else dgvoodoo_dir()
+    try:
+        return all(hashlib.sha256((d / n).read_bytes()).hexdigest() == h for n, (_, h) in DGVOODOO_FILES.items())
+    except OSError:
+        return False
+
+
+def ensure_dgvoodoo(progress=None, cancel=None, url=None) -> Path:
+    """dgVoodoo DLL 이 없으면 공식 압축 파일을 받아 꺼낸다. 압축 파일·DLL 모두 SHA-256 이 맞아야 쓴다."""
+    import zipfile
+    d = dgvoodoo_dir()
+    if dgvoodoo_ready(d):
+        return d
+    from arena_core.net import DownloadError, download
+    d.mkdir(parents=True, exist_ok=True)
+    archive = d / "dgVoodoo.zip"
+    if progress:
+        progress(0, 0, f"Direct3D·Voodoo 구성 요소(dgVoodoo {DGVOODOO_VERSION}) 받는 중…")
+    try:
+        download(url or DGVOODOO_URL, archive, progress, cancel, expected_size=DGVOODOO_SIZE,
+                 sha256=DGVOODOO_ZIP_SHA256, expect_zip=True)
+    except DownloadError as exc:
+        raise SamchunError(f"Direct3D·Voodoo 구성 요소(dgVoodoo)를 받지 못했습니다: {exc}\n"
+                           "인터넷 연결을 확인하거나 비디오 모드를 '자동 감지'·'Software' 로 바꿔 주세요.") from None
+    try:
+        with zipfile.ZipFile(archive) as z:
+            for name, (member, digest) in DGVOODOO_FILES.items():
+                data = z.read(member)
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise SamchunError(f"dgVoodoo 파일 검증 실패: {name}")
+                tmp = d / (name + ".tmp")
+                tmp.write_bytes(data)
+                os.replace(tmp, d / name)
+    except (KeyError, zipfile.BadZipFile) as exc:
+        raise SamchunError(f"dgVoodoo 압축 파일이 올바르지 않습니다: {exc}") from None
+    finally:
+        archive.unlink(missing_ok=True)
+    return d
+
+
+def hardware_video_source() -> Path:
+    """리플레이 엔진(hardware_video.prepare)이 dgVoodoo DLL 을 찾는 곳."""
+    if hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / "hardware-video"
+    return ASSETS / "dgvoodoo"
+
+
+def provide_dgvoodoo(target=None) -> bool:
+    """받아 둔 dgVoodoo DLL 을 리플레이 엔진이 찾는 곳에 놓는다 (엔진 프로세스가 시작할 때)."""
+    if not dgvoodoo_ready():
+        return False
+    target = Path(target) if target else hardware_video_source()
+    target.mkdir(parents=True, exist_ok=True)
+    for name in DGVOODOO_FILES:
+        shutil.copyfile(dgvoodoo_dir() / name, target / name)
+    return True
+
+
 # ── 리플레이 엔진 [ReplayEngine · ReplayWindow.ResolveOriginal] ─
 def resolve_original(configured) -> Path:
     selected = Path(configured).resolve()
@@ -508,6 +585,10 @@ def run_replay_engine(argv: list[str]) -> int:
     """통합런처 exe `--samchun-replay <인수>` = 원래 samchun-replay-engine.exe. 원본 코드를 그대로 실행한다."""
     if str(TOOLS) not in sys.path:
         sys.path.insert(0, str(TOOLS))
+    try:
+        provide_dgvoodoo()                    # Direct3D·Voodoo 모드용 (받아 둔 경우에만)
+    except OSError:
+        pass
     sys.argv = ["samchun-replay-engine", *argv]
     import replay_engine  # noqa: E402 — samchun_core/tools (원본 그대로)
     return int(replay_engine.main() or 0)

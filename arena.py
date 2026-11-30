@@ -324,6 +324,24 @@ class ArenaApp(tk.Tk):
             self.play_buttons = [self.main_btn]
             return
 
+        self._radio_vars = []
+        for group in m.radio_groups():          # 게임별 라디오 설정 (삼국지천명2 비디오 모드)
+            tk.Label(box, text=group["label"], bg=C["panel"], fg=C["muted"], font=font(9, "bold"),
+                     anchor="w").pack(fill="x")
+            grid = tk.Frame(box, bg=C["panel"])
+            grid.pack(fill="x", pady=(2, 12))
+            var = tk.IntVar(value=group["value"])
+            self._radio_vars.append(var)
+            for i, (value, label) in enumerate(group["choices"]):
+                rb = tk.Radiobutton(grid, text=label, value=value, variable=var, bg=C["panel"], fg=C["text"],
+                                    selectcolor=C["card"], activebackground=C["panel"], activeforeground=C["text"],
+                                    font=font(10), anchor="w", bd=0, highlightthickness=0, cursor="hand2",
+                                    state="disabled" if self.busy or running else "normal",
+                                    command=lambda g=group, v=var: self._set_radio(g, v))
+                rb.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 18), pady=1)
+            grid.columnconfigure(0, weight=1)
+            grid.columnconfigure(1, weight=1)
+
         # 해상도 선택
         if m.resolutions:
             tk.Label(box, text="해상도", bg=C["panel"], fg=C["muted"], font=font(9, "bold"),
@@ -405,6 +423,20 @@ class ArenaApp(tk.Tk):
             is_ver = (stripped.startswith("v") and stripped[1:2].isdigit()) or "— v" in stripped
             text.insert("end", line + "\n", "ver" if is_ver else ("gap" if not stripped else ()))
         text.config(state="disabled")
+
+    def _set_radio(self, group, var):
+        """라디오 선택: 받아야 할 것이 있으면(예: dgVoodoo) 받은 뒤에 저장한다. 실패하면 원래 값으로."""
+        value = var.get()
+        work = group["task"](value) if group.get("task") else None
+        if work is None:
+            group["set"](value)
+            return
+        var.set(group["value"])                  # 받기가 끝나야 바뀐다
+
+        def done(_result):
+            group["set"](value)
+            self.render()
+        self.run_task(group.get("task_label", "준비 중…"), work, done)
 
     def _res_menu(self, m):
         menu = tk.Menu(self, tearoff=0, bg=C["card"], fg=C["text"], activebackground=C["blue"],
