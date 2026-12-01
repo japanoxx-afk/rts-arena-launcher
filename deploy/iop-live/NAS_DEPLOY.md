@@ -32,12 +32,12 @@
 2. Stacks → **+ Add stack** → Name: `iop` → Web editor → `compose.yaml` 내용 전체 붙여 넣기 → **Deploy the stack**.
 3. Containers → `iop-server` 가 running, 1분 뒤 **healthy**. Logs 에 아래가 보이면 정상:
    ```
-   IOP NAS server 1.0: lobby TCP [6300, 6302, 6305], file list TCP 6306, relay TCP 6307, hole punching UDP 6307, status http 6308
+   IOP NAS server 1.1: lobby TCP [6300, 6302, 6305], file list TCP 6306, relay TCP 6307, hole punching UDP 6307, status http 6308
    ```
 
 ## 3. 확인
 
-- 같은 망: 브라우저 `http://<VM 내부 IP>:6308/healthz` → `{"ok": true, "version": "1.0", "online": 0, "rooms": 0}`
+- 같은 망: 브라우저 `http://<VM 내부 IP>:6308/healthz` → `{"ok": true, "version": "1.1", "online": 0, "rooms": 0}`
 - 통합런처는 `arena.json` 의 `games.iop.server_ip` 가 이 서버 주소로 정해지면 임팩트 오브 파워를 이 서버로 접속시키고
   홀펀칭 프록시(게임 폴더 `wsock32.dll`)를 넣는다. 정해지기 전에는 예전처럼(IOP 도구에서 직접 서버 ON) 동작한다.
 - 접속자 수 표시: rtsarena 스택에 `IOP_ONLINE_URL=http://host.docker.internal:6308/healthz` 추가.
@@ -49,3 +49,8 @@
   방장이 등록돼 있으면 서버를 거쳐 접속하고, 아니면 예전처럼 방장에게 직접 접속한다.
 - 게임 데이터(UDP 4802): 같은 방 사람끼리 UDP 6307 로 서로의 실제 주소를 알려 직접 뚫고, 안 되면 서버가 전달한다.
 - 로그: `data/server.log` — `RELAY host ready`, `RELAY <참가자> <-> host`, `P2P PUNCH`, `P2P RELAY`.
+
+## 문제 해결
+
+- `sqlite3.OperationalError: database is locked` 로 계속 재시작: 서버 1.0 의 문제 (NAS 공유 폴더의 파일 잠금). 1.1 은 파일 잠금 없이 연다.
+  `app/iop_nas_server.py` 를 1.1 로 바꾸고 컨테이너를 재시작한다. `data/accounts.sqlite3-journal` 파일이 남아 있으면 지운다.

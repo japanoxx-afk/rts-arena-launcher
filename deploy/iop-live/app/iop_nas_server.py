@@ -18,14 +18,16 @@ import itertools
 import json
 import logging
 import logging.handlers
+import os
 import socket
+import sqlite3
 import struct
 import time
 from pathlib import Path
 
 from iop_server.main import Accounts, Lobby
 
-VERSION = "1.0"
+VERSION = "1.1"
 LOG = logging.getLogger("iop")
 LOBBY_PORTS = (6300, 6302, 6305)
 P2P_MAGIC = b"RKP2"
@@ -37,6 +39,28 @@ MAX_PAYLOAD = 1100
 RELAY_MAGIC = "IOPR1"
 RELAY_WAIT = 8.0
 RELAY_LIMIT_PER_IP = 16
+
+
+class NasAccounts(Accounts):
+    """원본 계정 저장소를 NAS 공유 폴더에서 쓰기.
+
+    NAS/VM 공유 폴더는 SQLite 파일 잠금이 풀리지 않아 "database is locked" 로 서버가 시작도 못 한다
+    (삼국지천명2 서버 1.3.60 과 같은 문제). 이 프로세스만 파일을 쓰므로 파일 잠금 없이 연다 (nolock=1).
+    IOP_SQLITE_LOCKING=1 이면 원본처럼 잠금을 쓴다 (로컬 디스크).
+    """
+
+    def __init__(self, path):
+        if os.environ.get("IOP_SQLITE_LOCKING") == "1":
+            super().__init__(path)
+            return
+        path = Path(path).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.touch()                           # nolock 으로 열 때는 파일이 먼저 있어야 한다
+        self.db = sqlite3.connect(f"{path.as_uri()}?nolock=1", uri=True)
+        self.db.execute("PRAGMA journal_mode=MEMORY")   # 공유 폴더에 -journal 파일을 만들고 지우지 않는다
+        self.db.execute("CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY, name BLOB UNIQUE, salt BLOB, digest BLOB)")
+        self.db.commit()
 
 
 class ArenaLobby(Lobby):
@@ -296,7 +320,7 @@ async def serve(host, data_dir, lobby_ports=LOBBY_PORTS, p2p_port=6307, relay_po
                 sync_port=6306):
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
-    accounts = Accounts(data_dir / "accounts.sqlite3")
+    accounts = NasAccounts(data_dir / "accounts.sqlite3")
     lobby = ArenaLobby(accounts)
     relay = RoomRelay(lobby)
     loop = asyncio.get_running_loop()

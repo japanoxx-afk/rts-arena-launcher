@@ -288,6 +288,28 @@ class NasServerTest(unittest.TestCase):
         (self.srv.tmp / "manifest.json").write_text(json.dumps(local), encoding="utf-8")
         self.assertEqual(iop_sync.fetch_manifest("127.0.0.1", self.srv.ports["sync"]), local)
 
+    def test_accounts_open_without_file_locking(self):
+        """NAS 공유 폴더: 다른 연결이 잠금을 쥔 채여도("database is locked") 열리고, 원본 로그인 규칙은 그대로."""
+        import sqlite3
+        path = self.srv.tmp / "locked.sqlite3"
+        holder = sqlite3.connect(path)
+        holder.execute("CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY, name BLOB UNIQUE, salt BLOB, digest BLOB)")
+        holder.commit()
+        holder.execute("BEGIN EXCLUSIVE")                             # 풀리지 않는 잠금 흉내
+        try:
+            accounts = nas.NasAccounts(path)
+            self.assertEqual(accounts.authenticate(b"seo", b"pw", register=True)[0], 10)
+            self.assertEqual(accounts.authenticate(b"seo", b"pw")[0], 10)
+            self.assertEqual(accounts.authenticate(b"seo", b"bad")[0], 2)
+            self.assertEqual(accounts.authenticate(b"seo", b"pw", register=True)[0], 4)
+            accounts.db.close()
+        finally:
+            holder.rollback()
+            holder.close()
+        again = nas.NasAccounts(path)                                 # 다시 시작해도 계정이 남아 있다
+        self.assertEqual(again.authenticate(b"seo", b"pw")[0], 10)
+        again.db.close()
+
     def test_status_json(self):
         self.srv.room("127.0.0.2", "127.0.0.3")
         with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.ports['http']}/healthz", timeout=5) as r:
