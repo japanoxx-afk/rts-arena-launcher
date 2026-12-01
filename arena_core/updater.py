@@ -32,6 +32,7 @@ DEFAULT_CATALOG = {
         },
         "iop": {
             "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc",   # IOP_Win.zip
+            "server_ip": "112.159.73.235",                         # NAS iop 서버 (로비·홀펀칭 중개·방 중계, deploy/iop-live)
         },
     },
 }

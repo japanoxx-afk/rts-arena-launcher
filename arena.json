@@ -21,7 +21,8 @@
       "server_ip": "112.159.73.235"
     },
     "iop": {
-      "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc"
+      "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc",
+      "server_ip": "112.159.73.235"
     }
   }
 }
