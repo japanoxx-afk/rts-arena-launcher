@@ -114,8 +114,70 @@ class WindowTests(unittest.TestCase):
         self.assertEqual([c[1] for c in m.radio_groups()[0]["choices"]], ["창 모드", "전체 화면"])
         self.assertEqual(m.fallback_folder, "IOP")
         with self.assertRaises(Exception):
-            m.list_replays()
+            m.list_replays()                                             # 설치 경로가 없음
         json.dumps(m.report_sections(), ensure_ascii=False)
+
+    def test_replays_list_keep_and_play_use_original_code(self):
+        """원본 v0.041~ 리플레이: 목록·보관은 iop_replay, 재생은 원본 ReplayTab.play_replay 를 그대로 부른다."""
+        from arena_core.settings import Settings
+        from arena_games.iop import ImpactOfPower
+        L = iop_engine.core()
+        import iop_replay as R
+        self.assertTrue(issubclass(iop_engine.window_class(), L.ReplayTab))
+        m = ImpactOfPower(Settings(), lambda: {"games": {}})
+        m.state["game_dir"] = str(self.game)
+        auto = self.game / R.REPLAY_DIR / R.AUTO_DIR
+        auto.mkdir(parents=True)
+        players = [{"slot": 0, "name": "seo", "team": 0, "type": 4}, {"slot": 1, "name": "kim", "team": 1, "type": 4}]
+        meta = {"format": 1, "recorded_at": "2026-11-26T21:30:05", "mode": 2, "mode_name": "멀티플레이",
+                "map_name": "snowopen", "map_sha256": "ab" * 32, "players": players, "start_tick": 10,
+                "end_tick": 9010, "duration_seconds": 600.0, "complete": True, "environment": {}}
+        first = auto / "2026-11-26 snowopen seo vs kim.ioprep"
+        first.write_bytes(R.pack(meta, b"raw"))
+        (self.game / R.REPLAY_DIR / R.LAST_REPLAY).write_bytes(R.pack(meta, b"raw"))
+        (auto / "broken.ioprep").write_bytes(b"not a replay")
+        rows = m.list_replays()
+        self.assertEqual(len(rows), 3)
+        good = next(r for r in rows if r["path"] == first)
+        self.assertEqual((good["map"], good["date"], good["ok"]), ("snowopen", "2026-11-26 21:30", True))
+        self.assertIn("seo", good["players"])
+        self.assertIn("자동 저장", good["players"])
+        self.assertIn("멀티플레이", good["players"])
+        self.assertFalse(next(r for r in rows if r["path"].name == "broken.ioprep")["ok"])
+        self.assertIn("마지막 경기", next(r for r in rows if r["path"].name == R.LAST_REPLAY)["players"])
+        self.assertEqual(m.replay_dirs(), [self.game / "Replays"])
+        kept = m.keep_replay(first)                                      # 자동 저장 → Replays 폴더에 보관
+        self.assertEqual(kept.parent, self.game / R.REPLAY_DIR)
+        self.assertEqual(R.read_meta(kept), meta)
+        self.assertEqual(m.keep_replay(kept), kept)                      # 이미 보관된 것은 그대로
+        info, text = m.replay_summary(first)
+        self.assertEqual(len(info["key"]), 16)
+        self.assertEqual(info["key"], m.replay_summary(kept)[0]["key"])  # 같은 경기 = 같은 키
+        self.assertIn("snowopen", info["label"])
+        self.assertIn("seo", text)
+        # 재생: 원본 play_replay 에 넘긴다 (화면 모드도)
+        m._app = self.root
+        w = m.window()
+        try:
+            called = []
+            w.play_replay = lambda path: called.append(path)
+            handle = m.play_replay(first)
+            self.assertEqual(called, [first])
+            self.assertIsNone(handle.poll())                             # 원본이 뒤에서 준비하는 동안
+            self.assertEqual(w.mode_var.get(), "window")
+
+            class Proc:
+                code = None
+                def poll(self): return self.code
+            w._replay_process = proc = Proc()
+            self.assertIsNone(handle.poll())
+            self.assertTrue(w.busy())
+            with self.assertRaises(Exception):
+                m.launch("play", "1024x768")                             # 재생 중에는 게임을 또 띄우지 않는다
+            proc.code = 0
+            self.assertEqual(handle.poll(), 0)
+        finally:
+            w.shutdown()
 
 
 if __name__ == "__main__":

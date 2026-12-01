@@ -12,7 +12,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from iop_server_tab import ServerTab
 
-VERSION = "0.040"
+VERSION = "0.042"
 MANUAL_DOWNLOAD_URL = "https://github.com/japanoxx-afk/iop/tree/main/release"
 
 # ---- IPX 네트워크(Radmin) 진단/적용용 PowerShell 스크립트 ----
@@ -145,13 +145,16 @@ HEADERS = {"name_kr": "유닛", "race": "종족", "kind": "분류", "HP": "체�
 
 from iop_hotkey_tab import HotkeyTab
 from iop_map_tab import MapViewerTab
+from iop_replay_tab import ReplayTab
 
-class Launcher(MapViewerTab, HotkeyTab, ServerTab, tk.Tk):
+class Launcher(ReplayTab, MapViewerTab, HotkeyTab, ServerTab, tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("임팩트 오브 파워 - 런처")
         self.geometry(f"{min(1440,self.winfo_screenwidth()-80)}x{min(900,self.winfo_screenheight()-100)}")
         self.cfg = load_cfg()
+        self._migrate_hotkeys()
+        self.launcher_version = VERSION
         self.all_rows = []
         self.rows_meta = {}
         self.sort_col = None
@@ -162,6 +165,29 @@ class Launcher(MapViewerTab, HotkeyTab, ServerTab, tk.Tk):
         self._refresh_gamedir_label()
         # 창이 뜬 직후 게임 폴더 미지정이면 경고 + 지정 안내
         self.after(300, self._startup_check)
+
+    # Launcher-recommended production keys, applied once per recommendation (user changes win later).
+    HOTKEY_RECOMMENDATIONS = (("hotkeys_v042_preverian", "0a400011:13400011", "E"),)  # 프리베리안 P -> E
+
+    def _migrate_hotkeys(self):
+        profile = dict(self.cfg.get("production_hotkeys", {}))
+        changed = False
+        for flag, ident, key in self.HOTKEY_RECOMMENDATIONS:
+            if self.cfg.get(flag):
+                continue
+            self.cfg[flag] = True
+            changed = True
+            if ident not in profile:
+                trial = {**profile, ident: key}
+                try:
+                    import iop_hotkeys
+                    iop_hotkeys.validate(trial)
+                except ValueError:
+                    continue
+                profile = trial
+        if changed:
+            self.cfg["production_hotkeys"] = profile
+            save_cfg(self.cfg)
 
     def _startup_check(self):
         from iop_update import consume_result
@@ -188,6 +214,12 @@ class Launcher(MapViewerTab, HotkeyTab, ServerTab, tk.Tk):
             if result and result.get("ok"):
                 self._install_update_graphics()
             self._check_local_sync()
+            # Recordings left by a crash or by closing the launcher before the game.
+            self.finalize_recordings()
+            self.refresh_replays()
+            replay_args = [a for a in sys.argv[1:] if a.lower().endswith(".ioprep")]
+            if replay_args:
+                self.after(500, lambda: self.open_replay_argument(replay_args[0]))
 
     def _install_update_graphics(self):
         game_dir = self.game_dir
@@ -249,11 +281,14 @@ class Launcher(MapViewerTab, HotkeyTab, ServerTab, tk.Tk):
         tk.Button(gf, text="게임 폴더 지정", command=self.choose_game_dir).pack(side="right")
 
         nb = ttk.Notebook(self); nb.pack(fill="both", expand=True, padx=6, pady=6)
+        self.notebook = nb
         self.tab_run = tk.Frame(nb); nb.add(self.tab_run, text="  게임 실행  ")
+        self.tab_replays = tk.Frame(nb); nb.add(self.tab_replays, text="  리플레이  ")
         self.tab_bal = tk.Frame(nb); nb.add(self.tab_bal, text="  밸런스 편집  ")
         self.tab_server = tk.Frame(nb); nb.add(self.tab_server, text="  프리서버 ON/OFF  ")
         self.tab_maps = tk.Frame(nb); nb.add(self.tab_maps, text="  멀티 맵 뷰어  ")
         self._build_run(self.tab_run)
+        self._build_replays(self.tab_replays)
         self._build_balance(self.tab_bal)
         self._build_server(self.tab_server)
         self._build_map_viewer(self.tab_maps)
@@ -299,6 +334,7 @@ class Launcher(MapViewerTab, HotkeyTab, ServerTab, tk.Tk):
             self.load_balance()
         if hasattr(self, "map_tree"):
             self._refresh_maps()
+        self.refresh_replays()
 
     # ---------------- 실행 탭 ----------------
     def _build_run(self, p):

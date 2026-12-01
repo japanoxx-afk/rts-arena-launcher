@@ -74,12 +74,17 @@
 |---|---|
 | `arena_games/iop_core/` | iop 복사본 (`tools/sync_iop.py`, **직접 고치지 않음**): iop_launcher 가 쓰는 모든 .py(iop_server 포함), 웹 맵 에디터 HTML, cnc-ddraw. 게임 exe 는 넣지 않음(원본처럼 GitHub 에서 받아 해시 확인) |
 | `arena_games/iop_engine.py` | 원본 `Launcher` 의 메서드를 **숨긴 Toplevel** 에 붙여 만든다. 바꾼 것만: 자체 업데이트 막기, 게임 폴더는 통합런처 기준, 작업 폴더 = 모듈 폴더, 닫기 = 숨기기 |
-| `arena_games/iop.py` | 게임 실행 = 원본 `launch_private_game`, 맵 에디터 = 원본 웹 맵 에디터, 톱니 [IOP 도구] = 원본 창 보이기(밸런스·프리서버 ON/OFF·맵 뷰어·맵 에디터·생산 단축키), 화면 모드 라디오·해상도(4:3/16:9) |
+| `arena_games/iop.py` | 게임 실행 = 원본 `launch_private_game`, 맵 에디터 = 원본 웹 맵 에디터, 톱니 [IOP 도구] = 원본 창 보이기(밸런스·프리서버 ON/OFF·리플레이·맵 뷰어·맵 에디터·생산 단축키), 리플레이 목록·재생·보관, 화면 모드 라디오·해상도(4:3/16:9) |
 | `tests/test_iop_engine.py` | 복사본 무수정, import 전부 복사, 관리자 인수·해상도가 원본과 같음, 숨긴 창 생성 |
 
 - 관리자 작업: 원본이 `sys.executable --set-hosts|--set-hosts-auto|--radmin-firewall <값>` 을 띄운다 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 멀티: 원본 그대로 (A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP 입력). arena.json `games.iop.server_ip`(= NAS iop 서버 112.159.73.235, v1.0.13~)가 기본 접속 주소다.
-- 리플레이 없음 (게임에 기능 없음). 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
+- **리플레이 (원본 v0.041~, 지금 복사본 = v0.042 `replay-v0.041` 브랜치 — main 에는 아직 v0.040)**: 게임이 경기를 직접 녹화한다
+  (`iop_replay_patch` 가 iop.exe 에 넣는 .iopr 섹션; 집결지 채집 규칙도 들어 있어 모두 같은 버전이어야 함).
+  `Replays\LastReplay.ioprep`, `Replays\Auto\*.ioprep`. 통합런처 리플레이 창: 목록(`iop_replay.list_replays`)·재생(원본
+  `ReplayTab.play_replay` — 재생 조절 창 포함)·영구 저장(`keep_replay`). 이름 바꾸기·가져오기·내보내기는 [IOP 도구] 리플레이 탭.
+  sync-iop.yml 은 main 의 update-manifest 버전만 본다 → 브랜치가 main 에 병합되기 전에는 `python tools/sync_iop.py <폴더>` 로 직접 옮긴다.
+- 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,
   `--check` 를 테스트가 부름; 빌드 `python arena_games/iop_p2p/build.py`). UDP 4802 는 rkp2p 그대로 홀펀칭·중계, TCP 4801 은 방장이

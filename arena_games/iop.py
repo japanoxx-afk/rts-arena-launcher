@@ -5,12 +5,14 @@
   생산 단축키, 고지대 시야, 화면 안정성 패치, (서버를 지정했으면) hosts·서버 주소·A·B 파일 비교 → 실행 + 경과 시간 표시.
 - 맵 에디터: 원본 웹 맵 에디터 (통합런처가 127.0.0.1 서버를 띄우고 브라우저로 연다).
 - 밸런스 편집·프리서버 ON/OFF·멀티 맵 뷰어·맵 에디터(창)·생산 단축키: 톱니 메뉴 [IOP 도구] = 원본 런처의 탭 그대로.
-- 리플레이: 게임이 지원하지 않는다 (원본 런처도 없음).
+- 리플레이 (원본 v0.041~): 게임이 경기를 직접 녹화한다 (Replays\\LastReplay.ioprep, Replays\\Auto\\*.ioprep).
+  목록·재생(원본 `play_replay` = 재생 조절 창 포함)·보관. 이름 바꾸기·가져오기·내보내기는 [IOP 도구] 의 리플레이 탭.
 
 임팩트 오브 파워 런처 exe 는 받지도, 실행하지도 않는다.
 """
 import json
 import re
+import time
 from pathlib import Path
 
 from arena_core.paths import modules_dir
@@ -23,12 +25,21 @@ RES_169 = ("1280x720", "1600x900", "1920x1080", "2560x1440")
 
 
 class GameHandle:
-    def __init__(self, window):
+    def __init__(self, window, replay=False):
         self.window = window
+        self.replay = replay
+        self.started = time.monotonic()
 
     def poll(self):
         try:
-            return self.window.game_state()
+            if not self.replay:
+                return self.window.game_state()
+            state = self.window.replay_state()
+            # 재생 준비(파일 확인·패치)는 원본 코드가 뒤에서 한다: 처음 잠깐은 프로세스가 아직 없다
+            if state is not None and getattr(self.window, "_replay_process", None) is None \
+                    and time.monotonic() - self.started < 20 and not getattr(self, "failed", False):
+                return None
+            return state
         except Exception:  # noqa: BLE001
             return 0
 
@@ -92,7 +103,7 @@ class ImpactOfPower(GameModule):
                  "set": lambda v: self._set("mode", "full" if v else "window")}]
 
     def options(self) -> list:
-        return [{"type": "action", "label": "IOP 도구 (밸런스·서버·맵 뷰어·단축키)", "run": self.open_tools},
+        return [{"type": "action", "label": "IOP 도구 (밸런스·서버·리플레이·맵 뷰어·단축키)", "run": self.open_tools},
                 {"type": "action", "label": "세이브 폴더 열기", "run": self.open_saves}]
 
     def _set(self, key, value):
@@ -151,7 +162,7 @@ class ImpactOfPower(GameModule):
         if not self.game_dir:
             raise NotReady("먼저 임팩트 오브 파워 설치 경로를 지정하세요.")
         w = self.window()
-        if w.game_state() is None:
+        if w.game_state() is None or (hasattr(w, "busy") and w.busy()):
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         res = resolution if resolution in RES_43 + RES_169 else self.default_resolution
         self._net_status = self.prepare_network()
@@ -174,8 +185,97 @@ class ImpactOfPower(GameModule):
             pass
         return out
 
-    def list_replays(self) -> list:
-        raise NotReady("임팩트 오브 파워는 리플레이를 지원하지 않습니다 (게임에 리플레이 기능이 없습니다).")
+    # ── 리플레이 (원본 v0.041~ : 게임이 직접 녹화, iop_replay) ─────────────
+    def _replays(self):
+        from . import iop_engine
+        iop_engine.core()
+        try:
+            import iop_replay
+        except ImportError:
+            raise NotReady("이 엔진 버전은 리플레이를 지원하지 않습니다.") from None
+        return iop_replay
+
+    def replay_dirs(self) -> list[Path]:
+        return [self.game_dir / "Replays"] if self.game_dir else []
+
+    def list_replays(self) -> list[dict]:
+        if not self.game_dir:
+            raise NotReady("먼저 임팩트 오브 파워 설치 경로를 지정하세요.")
+        R = self._replays()
+        try:                                             # 게임만 먼저 끈 경우 등: 남은 녹화를 리플레이 파일로
+            R.finalize_pending(self.game_dir, self.module_version(),
+                               int(self._iop_cfg().get("replay_auto_keep", 50)),
+                               bool(self._iop_cfg().get("replay_auto_save", True)))
+        except Exception:  # noqa: BLE001 — 게임 실행 중이면 다음에
+            pass
+        rows = []
+        for path, meta, error in R.list_replays(self.game_dir):
+            st = path.stat()
+            row = {"path": path, "mtime": st.st_mtime, "map": path.stem, "players": "", "ok": meta is not None,
+                   "date": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))}
+            if meta:
+                row["map"] = str(meta.get("map_name") or path.stem)
+                when = str(meta.get("recorded_at") or "")
+                if re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", when):
+                    row["date"] = when[:16].replace("T", " ")
+                kind = "마지막 경기" if path.name == R.LAST_REPLAY else \
+                    "자동 저장" if path.parent.name == R.AUTO_DIR else "보관"
+                extra = [meta.get("mode_name") or "", R.format_duration(float(meta.get("duration_seconds") or 0)), kind]
+                if not meta.get("complete", True):
+                    extra.append("중단")
+                row["players"] = f"{R.describe_players(meta.get('players') or [])}   [{' · '.join(x for x in extra if x)}]"
+            else:
+                row["players"] = f"[읽을 수 없음: {error}]"
+            rows.append(row)
+        return rows
+
+    def _iop_cfg(self) -> dict:
+        w = self._window
+        return dict(getattr(w, "cfg", {}) or {}) if w is not None else {}
+
+    def play_replay(self, path):
+        """원본 [재생]: 파일 확인 → 재생용 실행 파일 준비 → 게임 + 재생 조절 창. 경고·오류 창은 원본 그대로."""
+        if not self.game_dir:
+            raise NotReady("먼저 임팩트 오브 파워 설치 경로를 지정하세요.")
+        self._replays()
+        w = self.window()
+        if w.busy():
+            raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
+        w._replay_process = None
+        w.mode_var.set("full" if self.state.get("mode") == "full" else "window")
+        w.play_replay(Path(path))
+        return GameHandle(w, replay=True)
+
+    def keep_replay(self, path) -> Path:
+        """[ReplayWindow '영구 저장'] 자동 저장·마지막 경기를 Replays 폴더에 이름 붙여 복사 (자동 정리에서 빠진다)."""
+        import shutil
+        R = self._replays()
+        path = Path(path)
+        try:
+            meta = R.read_meta(path)
+        except (OSError, ValueError) as exc:
+            raise NotReady(f"리플레이를 읽지 못했습니다: {exc}") from None
+        if path.parent.name != R.AUTO_DIR and path.name != R.LAST_REPLAY:
+            return path                                  # 이미 보관된 파일
+        target = R._unique(R.replay_dir(self.game_dir) / (R._safe(R.default_name(meta), 120) + R.EXTENSION))
+        shutil.copy2(path, target)
+        return target
+
+    def replay_summary(self, path) -> tuple[dict, str]:
+        """.ioprep 요약: 경기 키 = 지도·참가자·시작 틱·명령 수 대신 모든 PC 에서 같은 값(지도 해시·참가자·길이)."""
+        import hashlib
+        R = self._replays()
+        p = Path(path)
+        meta = R.read_meta(p)
+        names = sorted(str(x.get("name", "")) for x in meta.get("players") or [] if isinstance(x, dict) and x.get("name"))
+        ticks = int(meta.get("end_tick") or 0) - int(meta.get("start_tick") or 0)
+        key = hashlib.sha1(f"iop|{meta.get('map_sha256') or meta.get('map_name')}|{','.join(names)}|{ticks // 200}"
+                           .encode()).hexdigest()[:16] if len(names) >= 2 and meta.get("mode") == 2 else ""
+        safe = {k: v for k, v in meta.items() if k not in ("environment", "players") and "sha" not in k}
+        text = [f"파일: {p.name} ({p.stat().st_size:,} 바이트)", "참가자: " + R.describe_players(meta.get("players") or []),
+                f"정보: {json.dumps(safe, ensure_ascii=False)[:1500]}",
+                f"환경: {json.dumps(meta.get('environment') or {}, ensure_ascii=False)[:1500]}"]
+        return {"key": key, "label": f"임팩트 오브 파워 {meta.get('map_name', '')} · {', '.join(names)}"}, "\n".join(text)
 
     def open_map_editor(self, progress=None):
         """원본 [웹 맵 에디터 열기]: 통합런처가 127.0.0.1 서버를 띄우고 브라우저로 연다."""

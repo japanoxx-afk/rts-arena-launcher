@@ -56,7 +56,9 @@ def window_class():
     L = core()
     methods = {k: v for k, v in vars(L.Launcher).items() if k not in REPLACED and not k.startswith("__")}
 
-    class IopWindow(L.MapViewerTab, L.HotkeyTab, L.ServerTab, tk.Toplevel):
+    tabs = tuple(t for t in (getattr(L, "ReplayTab", None), L.MapViewerTab, L.HotkeyTab, L.ServerTab) if t)
+
+    class IopWindow(*tabs, tk.Toplevel):
         def __init__(self, master, base_dir, game_dir=None):
             tk.Toplevel.__init__(self, master)
             self.withdraw()
@@ -66,6 +68,9 @@ def window_class():
             self.title("임팩트 오브 파워 도구 — 밸런스 · 서버 · 맵 · 단축키")
             self.geometry(f"{min(1440, self.winfo_screenwidth() - 80)}x{min(900, self.winfo_screenheight() - 100)}")
             self.cfg = L.load_cfg()
+            if hasattr(self, "_migrate_hotkeys"):                # v0.042: 권장 단축키 한 번 적용
+                self._migrate_hotkeys()
+            self.launcher_version = L.VERSION
             self.all_rows, self.rows_meta = [], {}
             self.sort_col, self.sort_desc = None, False
             self.game_dir = str(game_dir) if game_dir and L.is_game_dir(str(game_dir)) else ""
@@ -75,6 +80,8 @@ def window_class():
             self.protocol("WM_DELETE_WINDOW", self.withdraw)     # 닫기 = 숨기기
             if self.game_dir:
                 self.after(300, self._check_local_sync)          # 원본 시작 때 하던 화염병 수정·A 서버 파일 비교
+                if hasattr(self, "finalize_recordings"):         # 지난번에 마무리 못 한 경기 기록 → 리플레이 파일
+                    self.after(600, self.finalize_recordings)
 
         @staticmethod
         def _launcher_home():
@@ -119,6 +126,14 @@ def window_class():
                 return None
             proc = self._game_process
             return 0 if proc is None else proc.poll()
+
+        def replay_state(self):
+            """리플레이 재생: None = 재생 중, 숫자 = 끝남(또는 시작하지 못함)."""
+            proc = getattr(self, "_replay_process", None)
+            return 0 if proc is None else proc.poll()
+
+        def busy(self):
+            return self.game_state() is None or self.replay_state() is None
 
         def show(self):
             self.deiconify()
