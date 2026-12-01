@@ -138,16 +138,16 @@ class WindowTests(unittest.TestCase):
         (auto / "broken.ioprep").write_bytes(b"not a replay")
         rows = m.list_replays()
         self.assertEqual(len(rows), 3)
-        good = next(r for r in rows if r["path"] == first)
+        good = next(r for r in rows if r["path"].name == first.name)   # (Windows 임시 폴더는 짧은 이름일 수 있다)
         self.assertEqual((good["map"], good["date"], good["ok"]), ("snowopen", "2026-11-26 21:30", True))
         self.assertIn("seo", good["players"])
         self.assertIn("자동 저장", good["players"])
         self.assertIn("멀티플레이", good["players"])
         self.assertFalse(next(r for r in rows if r["path"].name == "broken.ioprep")["ok"])
         self.assertIn("마지막 경기", next(r for r in rows if r["path"].name == R.LAST_REPLAY)["players"])
-        self.assertEqual(m.replay_dirs(), [self.game / "Replays"])
+        self.assertEqual([d.name for d in m.replay_dirs()], ["Replays"])
         kept = m.keep_replay(first)                                      # 자동 저장 → Replays 폴더에 보관
-        self.assertEqual(kept.parent, self.game / R.REPLAY_DIR)
+        self.assertEqual(kept.parent.name, R.REPLAY_DIR)
         self.assertEqual(R.read_meta(kept), meta)
         self.assertEqual(m.keep_replay(kept), kept)                      # 이미 보관된 것은 그대로
         info, text = m.replay_summary(first)
@@ -162,7 +162,7 @@ class WindowTests(unittest.TestCase):
             called = []
             w.play_replay = lambda path: called.append(path)
             handle = m.play_replay(first)
-            self.assertEqual(called, [first])
+            self.assertEqual([p.name for p in called], [first.name])
             self.assertIsNone(handle.poll())                             # 원본이 뒤에서 준비하는 동안
             self.assertEqual(w.mode_var.get(), "window")
 
