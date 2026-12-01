@@ -103,7 +103,9 @@ class ImpactOfPower(GameModule):
                  "set": lambda v: self._set("mode", "full" if v else "window")}]
 
     def options(self) -> list:
-        return [{"type": "action", "label": "IOP 도구 (밸런스·서버·리플레이·맵 뷰어·단축키)", "run": self.open_tools},
+        return [{"type": "check", "label": "개인 서버 사용 (IOP 도구에서 정한 주소)",
+                 "value": bool(self.state.get("private_server")), "set": lambda v: self._set("private_server", bool(v))},
+                {"type": "action", "label": "IOP 도구 (밸런스·서버·리플레이·맵 뷰어·단축키)", "run": self.open_tools},
                 {"type": "action", "label": "세이브 폴더 열기", "run": self.open_saves}]
 
     def _set(self, key, value):
@@ -166,17 +168,48 @@ class ImpactOfPower(GameModule):
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         res = resolution if resolution in RES_43 + RES_169 else self.default_resolution
         self._net_status = self.prepare_network()
+        self._check_server(w)
         w._game_process = None                         # 지난 실행의 종료 상태를 지운다
         w.play("full" if self.state.get("mode") == "full" else "window",
                "4:3" if res in RES_43 else "16:9", res)
         return GameHandle(w), True
+
+    def _check_server(self, w):
+        """공용 서버(NAS)로 접속하는 설정이면 로비 포트를 먼저 확인한다. 원본 런처는 서버에 못 붙으면 말없이
+        '로컬 실행'으로 넘어가 게임이 옛 주소로 접속을 시도한다 → 사용자는 이유를 알 수 없다."""
+        import socket
+        from . import iop_engine
+        from . import iop_holepunch as hp
+        ip = str(self.catalog.get("server_ip") or "").strip()
+        if not hp.internet(ip):
+            return
+        iop_engine.NAS_SERVERS.add(ip)
+        if self.state.get("private_server"):
+            return                                       # 톱니 '개인 서버 사용': IOP 도구에서 정한 주소(Radmin 등) 그대로
+        if w.mapping_ip.get().strip() != ip:             # 예전 런처에서 쓰던 주소(A PC 의 Radmin IP 등)가 남아 있으면
+            self._net_status.append(f"접속 주소 {w.mapping_ip.get().strip() or '(없음)'} → {ip}")
+            w.mapping_ip.set(ip)                         # 공용 서버로 바꾼다 (원본 설정 파일에도 저장됨)
+        try:
+            with socket.create_connection((ip, 6305), timeout=4):
+                pass
+            self._net_status.append("서버 연결 확인")
+            return
+        except OSError as exc:
+            self._net_status.append(f"서버 {ip}:6305 연결 실패: {exc}")
+        from tkinter import messagebox
+        if not messagebox.askyesno(
+                "임팩트 오브 파워 서버", f"대전 서버({ip})에 연결할 수 없습니다.\n"
+                "서버가 꺼져 있거나 점검 중일 수 있습니다. 인터넷 대전(Big Brain)은 접속되지 않습니다.\n\n"
+                "혼자 하기(컴퓨터 대전)로 실행할까요?", parent=self._app):
+            raise NotReady("서버에 연결할 수 없어 실행하지 않았습니다. 잠시 뒤 다시 시도하세요.")
 
     def prepare_network(self) -> list:
         """게임 시작 전: CD 키 파일(없을 때만)과 홀펀칭 프록시(공용 서버가 정해졌을 때만). 실패해도 게임은 실행한다."""
         from . import iop_holepunch as hp
         game = self.game_dir
         out = [hp.ensure_key(game),
-               hp.prepare(game, self.catalog.get("server_ip") or "", int(self.catalog.get("p2p_port", hp.UDP_PORT)),
+               hp.prepare(game, "" if self.state.get("private_server") else self.catalog.get("server_ip") or "",
+                          int(self.catalog.get("p2p_port", hp.UDP_PORT)),
                           int(self.catalog.get("relay_port", hp.RELAY_PORT)))]
         try:
             from arena_core import reporter

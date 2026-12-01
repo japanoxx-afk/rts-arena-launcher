@@ -78,7 +78,10 @@
 | `tests/test_iop_engine.py` | 복사본 무수정, import 전부 복사, 관리자 인수·해상도가 원본과 같음, 숨긴 창 생성 |
 
 - 관리자 작업: 원본이 `sys.executable --set-hosts|--set-hosts-auto|--radmin-firewall <값>` 을 띄운다 → 통합런처 exe 가 받는다 (`arena.py` main).
-- 멀티: 원본 그대로 (A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP 입력). arena.json `games.iop.server_ip`(= NAS iop 서버 112.159.73.235, v1.0.13~)가 기본 접속 주소다.
+- 멀티: arena.json `games.iop.server_ip`(= NAS iop 서버 112.159.73.235)가 접속 주소다. 게임 시작 때 예전 런처 설정에 남은 주소(Radmin 등)를
+  공용 서버로 바꾸고 로비 포트(6305)를 확인한다 — 못 붙으면 알리고 혼자 하기로 실행할지 묻는다 (원본은 말없이 '로컬 실행'으로 넘어가
+  게임이 옛 주소 211.239.125.103 으로 접속을 시도한다). 파일 목록 포트(6306)는 막혀 있어도 된다 (`iop_engine.NAS_SERVERS`).
+  원본 방식(A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP)은 톱니 `개인 서버 사용` 을 켜면 그대로 (홀펀칭 프록시도 뺀다).
 - **리플레이 (원본 v0.041~, 지금 복사본 = v0.042 `replay-v0.041` 브랜치 — main 에는 아직 v0.040)**: 게임이 경기를 직접 녹화한다
   (`iop_replay_patch` 가 iop.exe 에 넣는 .iopr 섹션; 집결지 채집 규칙도 들어 있어 모두 같은 버전이어야 함).
   `Replays\LastReplay.ioprep`, `Replays\Auto\*.ioprep`. 통합런처 리플레이 창: 목록(`iop_replay.list_replays`)·재생(원본

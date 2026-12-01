@@ -110,6 +110,55 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(ImpactOfPower.p2p_ports, hp.P2P_PORTS)
 
 
+class ServerChoiceTest(unittest.TestCase):
+    """공용 서버가 정해져 있으면 예전 런처의 접속 주소(Radmin 등)를 공용 서버로 바꾸고, 못 붙으면 알려 준다."""
+
+    class Var:
+        def __init__(self, value): self.value = value
+        def get(self): return self.value
+        def set(self, value): self.value = value
+
+    def module(self, **state):
+        from arena_core.settings import Settings
+        from arena_games.iop import ImpactOfPower
+        m = ImpactOfPower(Settings(), lambda: {"games": {"iop": {"server_ip": "112.159.73.235"}}})
+        m.state.update(state)
+        m._net_status = []
+        return m
+
+    def check(self, m, old, reachable, answer=True):
+        from unittest import mock
+        w = mock.Mock(mapping_ip=self.Var(old))
+        connect = mock.MagicMock() if reachable else mock.Mock(side_effect=OSError("timed out"))
+        with mock.patch("socket.create_connection", connect), \
+                mock.patch("tkinter.messagebox.askyesno", return_value=answer) as ask:
+            m._check_server(w)
+        return w.mapping_ip.get(), ask.called, connect.call_args
+
+    def test_stale_address_is_replaced_by_the_public_server(self):
+        m = self.module()
+        address, asked, call = self.check(m, "26.157.67.215", True)
+        self.assertEqual(address, "112.159.73.235")
+        self.assertFalse(asked)
+        self.assertEqual(call.args[0], ("112.159.73.235", 6305))
+        self.assertIn("서버 연결 확인", m._net_status)
+
+    def test_unreachable_server_is_reported(self):
+        from arena_games.base import NotReady
+        m = self.module()
+        self.assertEqual(self.check(m, "", False, answer=True)[1], True)          # 혼자 하기로 계속
+        with self.assertRaises(NotReady):
+            self.check(m, "", False, answer=False)
+        self.assertTrue(any("연결 실패" in line for line in m._net_status))
+
+    def test_private_server_option_keeps_the_address(self):
+        m = self.module(private_server=True)
+        address, asked, call = self.check(m, "26.157.67.215", False)
+        self.assertEqual((address, asked, call), ("26.157.67.215", False, None))
+        labels = [o["label"] for o in m.options()]
+        self.assertTrue(any("개인 서버" in x for x in labels))
+
+
 class CdKeyTest(unittest.TestCase):
     KEY = "0123456789abcdef"                                      # 시험용 (실제 키 아님)
 
@@ -285,6 +334,18 @@ class NasServerTest(unittest.TestCase):
         self.assertEqual(iop_sync.compare(local, remote), 2)
         with self.assertRaises(ValueError):                             # 보통 서버(A PC)와는 예전처럼 비교한다
             iop_sync.compare(local, {"protocol": 1, "files": {"data/gweapon.res": "zz"}})
+        # 공용 서버는 파일 목록 포트가 막혀 있어도 된다 (다른 서버는 예전처럼 오류)
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        with self.assertRaises(OSError):
+            iop_sync.fetch_manifest("127.0.0.1", port)
+        iop_engine.NAS_SERVERS.add("127.0.0.1")
+        try:
+            self.assertEqual(iop_sync.fetch_manifest("127.0.0.1", port), remote)
+        finally:
+            iop_engine.NAS_SERVERS.discard("127.0.0.1")
         (self.srv.tmp / "manifest.json").write_text(json.dumps(local), encoding="utf-8")
         self.assertEqual(iop_sync.fetch_manifest("127.0.0.1", self.srv.ports["sync"]), local)
 

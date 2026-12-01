@@ -163,6 +163,9 @@ def window_class():
     return IopWindow
 
 
+NAS_SERVERS = set()        # arena.json games.iop.server_ip (iop.py 가 채운다): 방장 PC 가 아닌 공용 서버
+
+
 def _lenient_compare():
     """공용 NAS 서버에는 '방장 PC 의 게임 폴더'가 없다. 서버가 '비교 안 함'(arena_nas, 파일 목록 없음)이라고 답하면
     원본의 A·B 파일 비교를 건너뛴다 (다른 서버 — 원본 런처의 서버 ON — 는 예전처럼 비교한다)."""
@@ -178,6 +181,17 @@ def _lenient_compare():
         return original(local, remote)
     compare._arena = True
     iop_sync.compare = compare
+    fetch = iop_sync.fetch_manifest
+
+    def fetch_manifest(ip, port=iop_sync.SYNC_PORT):
+        """공용 서버(NAS_SERVERS)는 파일 목록 포트(6306)가 막혀 있어도 로비만 열려 있으면 접속한다."""
+        try:
+            return fetch(ip, port)
+        except (OSError, ValueError):
+            if str(ip) not in NAS_SERVERS:
+                raise
+            return {"protocol": 1, "files": {}, "arena_nas": True}
+    iop_sync.fetch_manifest = fetch_manifest
 
 
 def create(master, base_dir, game_dir=None):
