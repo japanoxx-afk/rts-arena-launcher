@@ -80,6 +80,17 @@
 - 관리자 작업: 원본이 `sys.executable --set-hosts|--set-hosts-auto|--radmin-firewall <값>` 을 띄운다 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 멀티: 원본 그대로 (A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP 입력). arena.json `games.iop.server_ip` 를 정하면 기본 접속 주소가 된다 (NAS 서버는 아직 없음).
 - 리플레이 없음 (게임에 기능 없음). 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
+- **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
+  `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,
+  `--check` 를 테스트가 부름; 빌드 `python arena_games/iop_p2p/build.py`). UDP 4802 는 rkp2p 그대로 홀펀칭·중계, TCP 4801 은 방장이
+  서버 방 중계에 등록돼 있으면 서버를 거쳐 접속 (게임에는 서로의 공인 주소로 보이게 getpeername·getsockname·accept 를 맞춤).
+  이미 있던 wsock32.dll(IPXWrapper)은 `wsock32_ipx.dll` 로 두고 그쪽으로 넘긴다. `arena_games/iop_holepunch.py` 가 게임 시작 때
+  `games.iop.server_ip` 가 공인 주소일 때만 넣고 아니면 원래대로 되돌린다. `p2p_ports = TCP 4801 · UDP 4802`.
+- 서버: `deploy/iop-live/` (`iop_nas_server.py` = 원본 `iop_server` 로비 + RKP2 중개 UDP 6307 + 방 중계 TCP 6307 + 파일 목록 TCP 6306 +
+  `/healthz` 6308). NAS 에는 방장 게임 폴더가 없어 파일 목록 대신 '비교 안 함'(arena_nas)을 주고, `iop_engine._lenient_compare` 가 알아본다.
+  시험: `tests/test_iopp2p.py` (서버는 모든 OS, Windows 에서는 시험 게임 둘이 실제 서버 코드를 거쳐 방 접속·UDP).
+- **CD 키**: 인터넷 대전 첫 접속 때 묻는 키는 `BIGBRAIN.DAT`(32바이트: 1 + "IMPACTOFPOWER\0" + 키 16글자 + \0)에 저장된다.
+  게임 시작 때 파일이 없으면 만든다 (`iop_holepunch.ensure_key`). 키는 저장소에 넣지 않는다 — Secret `IOP_CD_KEY` → 빌드 때 `arena_games/iop_secret.py`.
 - 설치본: NAS `IOP_Win.zip` (arena.json games.iop.setup_url = sharing/WASQj8cDc).
 - 자동 반영: `sync-iop.yml`(매시 7분, update-manifest.json 버전). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 

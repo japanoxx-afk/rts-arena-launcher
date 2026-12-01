@@ -1218,8 +1218,11 @@ def self_test(out_path):
         result["iop_graphics"] = all(iop_assets._bundled(n) is not None for n in ("ddraw.dll", "ddraw.ini"))
         result["iop_editor"] = any(p.name == "IOPMapEditor.html" for p in
                                    (Path(getattr(sys, "_MEIPASS", iop_engine.CORE)) / "map_editor_web").iterdir())
+        from arena_games import iop_holepunch
+        result["iop_p2p"] = iop_holepunch.is_proxy(iop_holepunch.proxy_path().read_bytes())
+        result["iop_cd_key"] = bool(iop_holepunch.cd_key())          # 키 자체는 적지 않는다
         result["ok"] = bool(result["ok"] and result["iop_engine"] == IL.VERSION and result["iop_graphics"]
-                            and result["iop_editor"] and iop_map_web is not None)
+                            and result["iop_editor"] and iop_map_web is not None and result["iop_p2p"])
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["iop_error"] = repr(exc)

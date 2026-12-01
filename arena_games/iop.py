@@ -43,6 +43,7 @@ class ImpactOfPower(GameModule):
     server_key = "iop"
     required_files = ["iop.exe"]
     fallback_folder = "IOP"
+    p2p_ports = [("TCP", 4801), ("UDP", 4802)]     # 방(방장 TCP 4801)·게임(UDP 4802): 방화벽 허용 + UPnP (arena_core/portmap)
     play_actions = [("play", "게임 실행")]
     # 원본 런처의 '화면 비율·해상도' (4:3 / 16:9 는 해상도에서 정해진다)
     resolutions = [*[(r, f"{r.replace('x', '×')} (4:3)") for r in RES_43],
@@ -153,10 +154,25 @@ class ImpactOfPower(GameModule):
         if w.game_state() is None:
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         res = resolution if resolution in RES_43 + RES_169 else self.default_resolution
+        self._net_status = self.prepare_network()
         w._game_process = None                         # 지난 실행의 종료 상태를 지운다
         w.play("full" if self.state.get("mode") == "full" else "window",
                "4:3" if res in RES_43 else "16:9", res)
         return GameHandle(w), True
+
+    def prepare_network(self) -> list:
+        """게임 시작 전: CD 키 파일(없을 때만)과 홀펀칭 프록시(공용 서버가 정해졌을 때만). 실패해도 게임은 실행한다."""
+        from . import iop_holepunch as hp
+        game = self.game_dir
+        out = [hp.ensure_key(game),
+               hp.prepare(game, self.catalog.get("server_ip") or "", int(self.catalog.get("p2p_port", hp.UDP_PORT)),
+                          int(self.catalog.get("relay_port", hp.RELAY_PORT)))]
+        try:
+            from arena_core import reporter
+            reporter.log.info("임팩트 오브 파워: %s", " / ".join(out))
+        except Exception:  # noqa: BLE001
+            pass
+        return out
 
     def list_replays(self) -> list:
         raise NotReady("임팩트 오브 파워는 리플레이를 지원하지 않습니다 (게임에 리플레이 기능이 없습니다).")
@@ -213,6 +229,12 @@ class ImpactOfPower(GameModule):
                 out.append(f"iop.exe 기준 버전: {'예' if iop_assets.iop_is_canonical(game / 'iop.exe') else '아니오'}")
                 for name in ("ddraw.dll", "ddraw.ini", "_inmm.dll", "data/Gweapon.res"):
                     out.append(f"{name}: {'있음' if (game / name).is_file() else '없음'}")
+                from . import iop_holepunch as hp
+                out.append(f"서버: {self.catalog.get('server_ip') or '(정해지지 않음)'}; 홀펀칭 DLL: {hp.state(game)}; "
+                           f"CD 키 파일: {'있음' if hp.has_key(game) else '없음'}; 지난 실행: {getattr(self, '_net_status', '')}")
+                tail = hp.log_tail(game)
+                if tail:
+                    out.append("iopp2p.log: " + tail.replace("\n", " | "))
         except Exception as exc:  # noqa: BLE001
             out.append(f"진단 수집 오류: {exc!r}")
         logs = self.base_dir / "diagnostics"

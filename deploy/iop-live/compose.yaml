@@ -1,0 +1,55 @@
+# 임팩트 오브 파워 서버 (로비 + 홀펀칭 중개 + 방 접속 중계) — Portainer 스택 설정
+#
+# 라크무·삼국지천명2 서버와 같은 방식: 이미지 빌드 없음.
+#   공개 이미지 python:3.12-slim 이 NAS 볼륨의 app/iop_nas_server.py 를 그대로 실행한다 (표준 라이브러리만 사용).
+#   코드:   game-servers/iop-live/app/iop_nas_server.py  +  app/iop_server/ (원본 런처의 로비 서버, 그대로)
+#   데이터: game-servers/iop-live/data/   (accounts.sqlite3 = 계정, server.log)
+#
+# 포트:
+#   TCP 6300 · 6302 · 6305  로비 (게임이 번호를 고정해서 쓴다 — 바꿀 수 없다)
+#   TCP 6306                게임 파일 목록 (원본 런처가 게임 시작 전에 확인)
+#   UDP 6307                홀펀칭 중개 (게임 UDP 4802 끼리 직접 뚫어 주고, 안 되면 대신 전달)
+#   TCP 6307                방 접속 중계 (참가자 → 방장 TCP 4801 을 서버가 이어 줌)
+#   TCP 6308                상태 JSON /healthz (RTS ARENA 접속자 수용. 공유기에 열 필요 없음)
+#
+# network_mode: host — 서버가 접속자의 실제 공인 IP 를 봐야 한다 (같은 방 확인·홀펀칭 주소).
+# 포트 매핑(ports:)으로 하면 모두가 도커 게이트웨이 IP 하나로 보여 중개가 되지 않는다.
+
+name: iop
+
+services:
+  iop-server:
+    image: python:3.12-slim
+    container_name: iop-server
+    restart: unless-stopped
+    network_mode: host
+    working_dir: /mnt/game-servers/iop-live/app
+    command: ["python", "-u", "iop_nas_server.py", "--host", "0.0.0.0",
+              "--p2p-port", "6307", "--relay-port", "6307", "--http-port", "6308",
+              "--data", "/mnt/game-servers/iop-live/data"]
+    environment:
+      TZ: Asia/Seoul
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - game_servers_data:/mnt/game-servers
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:6308/healthz', timeout=5).status == 200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  game_servers_data:
+    external: true

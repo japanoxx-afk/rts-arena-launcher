@@ -1,0 +1,383 @@
+"""임팩트 오브 파워 홀펀칭 (iopp2p = 게임 폴더 wsock32.dll 프록시) · NAS 서버 · CD 키 파일.
+
+- 소스가 rkp2p 엔진 + glue.c 에서 만든 그대로인지 (tools/make_iopp2p.py --check)
+- 설치: 공인 서버일 때만 프록시를 넣고 원래 wsock32.dll(IPXWrapper 등)은 wsock32_ipx.dll 로, 아니면 되돌림
+- CD 키 파일(BIGBRAIN.DAT) 형식, 이미 있으면 건드리지 않음
+- NAS 서버(deploy/iop-live): 홀펀칭 중개(RKP2)·방 접속 중계(TCP)·접속자 수 — 같은 방일 때만
+- Windows + 빌드된 시험 파일이 있으면: 두 시험 '게임'(iop_p2p/test/harness.exe)이 실제 NAS 서버 코드를 거쳐
+  방 접속(TCP 4801, 서버 중계)과 게임 데이터(UDP 4802, 홀펀칭)를 주고받는지
+"""
+import asyncio
+import json
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "deploy" / "iop-live" / "app"))
+sys.path.insert(0, str(ROOT / "arena_games" / "iop_core"))          # iop_server (원본 로비)
+
+import make_iopp2p  # noqa: E402
+import iop_nas_server as nas  # noqa: E402
+from arena_games import iop_holepunch as hp  # noqa: E402
+from iop_server.main import Client, Room  # noqa: E402
+
+TEST_BIN = ROOT / "arena_games" / "iop_p2p" / "test"
+FILES = ("harness.exe", "wsock32.dll")
+HAVE_BIN = sys.platform == "win32" and all((TEST_BIN / f).is_file() for f in FILES)
+MAGIC = b"RKP2"
+
+
+class GeneratedSourceTest(unittest.TestCase):
+    def test_matches_generator(self):
+        argv, sys.argv = sys.argv, ["make_iopp2p.py", "--check"]
+        try:
+            self.assertEqual(make_iopp2p.main(), 0, "python tools/make_iopp2p.py 로 iop_p2p 를 다시 만드세요")
+        finally:
+            sys.argv = argv
+
+    def test_ports_and_exports(self):
+        src = (ROOT / "arena_games" / "iop_p2p" / "iopp2p.c").read_text(encoding="utf-8")
+        self.assertIn("#define GAME_PORT 4802", src)
+        self.assertIn("#define ROOM_PORT 4801", src)
+        self.assertNotIn("TGNet", src)
+        self.assertNotIn("11223", src)
+        d = (ROOT / "arena_games" / "iop_p2p" / "wsock32.def").read_text(encoding="utf-8")
+        for line in ("accept = t_accept @1", "sendto = t_sendto @20", "socket = t_socket @23",
+                     "WSAStartup = t_WSAStartup @115", "__WSAFDIsSet = t___WSAFDIsSet @151"):
+            self.assertIn(line, d)
+        # 게임(iop.exe)이 WSOCK32 에서 불러 쓰는 24개가 모두 있어야 한다
+        game = ("sendto ioctlsocket setsockopt getsockopt WSAGetLastError bind listen accept recvfrom inet_ntoa recv "
+                "select __WSAFDIsSet socket connect send closesocket WSAStartup WSACleanup getsockname getpeername "
+                "htons inet_addr shutdown").split()
+        names = {n for _, n in make_iopp2p.EXPORTS}
+        self.assertFalse(set(game) - names)
+        self.assertEqual(len({o for o, _ in make_iopp2p.EXPORTS}), len(make_iopp2p.EXPORTS))
+
+
+class InstallTest(unittest.TestCase):
+    PROXY = b"MZ proxy " + hp.MARK + b"\0" * 32
+    IPX = b"MZ ipxwrapper wsock32" + b"\0" * 32
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_install_chains_existing_dll_and_uninstall_restores(self):
+        (self.dir / hp.DLL).write_bytes(self.IPX)
+        msg = hp.install(self.dir, "112.159.73.235", proxy=self.PROXY)
+        self.assertIn("켜짐", msg)
+        self.assertEqual((self.dir / hp.DLL).read_bytes(), self.PROXY)
+        self.assertEqual((self.dir / hp.NEXT).read_bytes(), self.IPX)
+        self.assertEqual((self.dir / hp.INI).read_text(),
+                         "[iopp2p]\nenabled=1\nserver=112.159.73.235:6307\nrelay_port=6307\nlog=1\n")
+        self.assertEqual(hp.state(self.dir), "proxy")
+        hp.install(self.dir, "112.159.73.235", proxy=self.PROXY)                 # 다시 해도 같다
+        self.assertEqual((self.dir / hp.NEXT).read_bytes(), self.IPX)
+        self.assertIn("원래대로", hp.uninstall(self.dir))
+        self.assertEqual((self.dir / hp.DLL).read_bytes(), self.IPX)
+        self.assertFalse((self.dir / hp.NEXT).exists())
+
+    def test_install_without_existing_dll(self):
+        hp.install(self.dir, "112.159.73.235", proxy=self.PROXY)
+        self.assertFalse((self.dir / hp.NEXT).exists())
+        hp.uninstall(self.dir)
+        self.assertFalse((self.dir / hp.DLL).exists())
+
+    def test_only_internet_servers(self):
+        (self.dir / hp.DLL).write_bytes(self.IPX)
+        for ip in ("", "26.157.67.215", "192.168.0.10", "127.0.0.1", "nope"):
+            self.assertFalse(hp.internet(ip), ip)
+            self.assertIn("꺼짐", hp.prepare(self.dir, ip))
+            self.assertEqual((self.dir / hp.DLL).read_bytes(), self.IPX)             # 건드리지 않음
+        self.assertTrue(hp.internet("112.159.73.235"))
+
+    def test_module_declares_ports(self):
+        from arena_games.iop import ImpactOfPower
+        self.assertEqual(ImpactOfPower.p2p_ports, hp.P2P_PORTS)
+
+
+class CdKeyTest(unittest.TestCase):
+    KEY = "0123456789abcdef"                                      # 시험용 (실제 키 아님)
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_file_layout(self):
+        data = hp.key_file_bytes(self.KEY)
+        self.assertEqual(len(data), 32)
+        self.assertEqual(data, b"\x01IMPACTOFPOWER\0" + b"0123456789ABCDEF\0")
+        for bad in ("", "123", "0123456789abcdeg", "0123456789abcdef0"):
+            with self.assertRaises(ValueError):
+                hp.key_file_bytes(bad)
+
+    def test_written_once_and_never_replaced(self):
+        self.assertEqual(hp.ensure_key(self.dir, ""), "CD 키 없음 (게임에서 직접 입력)")
+        self.assertFalse((self.dir / hp.KEY_FILE).exists())
+        self.assertEqual(hp.ensure_key(self.dir, self.KEY), "CD 키 등록")
+        self.assertTrue(hp.has_key(self.dir))
+        self.assertEqual(hp.ensure_key(self.dir, "ffffffffffffffff"), "CD 키 등록됨")
+        self.assertEqual((self.dir / hp.KEY_FILE).read_bytes(), hp.key_file_bytes(self.KEY))
+
+    def test_no_key_in_repository(self):
+        """키는 빌드 때 Secret(IOP_CD_KEY)으로만 들어온다."""
+        tracked = subprocess.run(["git", "ls-files", "arena_games/iop_secret.py"], cwd=ROOT, capture_output=True,
+                                 text=True).stdout.strip()
+        self.assertEqual(tracked, "")
+        self.assertIn("IOP_CD_KEY", (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+
+
+class NasServer:
+    """deploy/iop-live 의 실제 서버를 임시 포트로 띄운다. 방은 로비 객체에 직접 만든다."""
+
+    def __init__(self, host="127.0.0.1"):
+        self.tmp = Path(tempfile.mkdtemp(prefix="iopnas_"))
+        self.ready = threading.Event()
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.run, args=(host,), daemon=True)
+        self.thread.start()
+        if not self.ready.wait(10):
+            raise RuntimeError("server did not start")
+
+    def run(self, host):
+        asyncio.set_event_loop(self.loop)
+
+        def ready(ports, lobby):
+            self.ports, self.lobby = ports, lobby
+            self.ready.set()
+        self.task = self.loop.create_task(nas.serve(host, self.tmp, lobby_ports=(0,), p2p_port=0, relay_port=0,
+                                                    http_port=0, ready=ready, sync_port=0))
+        try:
+            self.loop.run_until_complete(self.task)
+        except asyncio.CancelledError:
+            pass
+
+    def room(self, host_ip, *member_ips):
+        def make():
+            class W:                                              # 가짜 로비 연결
+                def is_closing(self): return True
+                def write(self, data): pass
+                def close(self): pass
+            people = [Client(W(), ip, uid=i + 1, name=b"p%d" % i) for i, ip in enumerate((host_ip, *member_ips))]
+            room = Room(1, people[0], b"room", 4801, b"", 8, set(people))
+            self.lobby.rooms[1] = room
+            self.lobby.clients.update(people)
+            self.lobby.remember()
+        self.loop.call_soon_threadsafe(make)
+        time.sleep(0.2)
+
+    def close(self):
+        self.loop.call_soon_threadsafe(self.task.cancel)
+        self.thread.join(5)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def line(sock):
+    out = b""
+    while not out.endswith(b"\n"):
+        c = sock.recv(1)
+        if not c:
+            break
+        out += c
+    return out.decode().strip()
+
+
+@unittest.skipUnless(sys.platform.startswith(("linux", "win")), "loopback aliases 127.0.0.x")
+class NasServerTest(unittest.TestCase):
+    def setUp(self):
+        self.srv = NasServer()
+        self.socks = []
+
+    def tearDown(self):
+        for s in self.socks:
+            s.close()
+        self.srv.close()
+
+    def tcp(self, src):
+        s = socket.socket()
+        s.settimeout(5)
+        s.bind((src, 0))
+        s.connect(("127.0.0.1", self.srv.ports["relay"]))
+        self.socks.append(s)
+        return s
+
+    def udp(self, src):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(3)
+        s.bind((src, 0))
+        self.socks.append(s)
+        return s
+
+    def test_room_relay(self):
+        self.srv.room("127.0.0.2", "127.0.0.3")
+        ask = self.tcp("127.0.0.3")
+        ask.sendall(b"IOPR1 ASK 127.0.0.2\n")
+        self.assertEqual(line(ask), "NO")                              # 방장이 아직 중계에 등록하지 않음 → 직접 접속
+        host = self.tcp("127.0.0.2")
+        host.sendall(b"IOPR1 HOST\n")
+        self.assertEqual(line(host), "OK 127.0.0.2")
+        ask = self.tcp("127.0.0.3")
+        ask.sendall(b"IOPR1 ASK 127.0.0.2\n")
+        self.assertEqual(line(ask), "YES")
+        stranger = self.tcp("127.0.0.4")                               # 같은 방이 아닌 사람
+        stranger.sendall(b"IOPR1 JOIN 127.0.0.2\n")
+        self.assertEqual(line(stranger), "NO")
+        joiner = self.tcp("127.0.0.3")
+        joiner.sendall(b"IOPR1 JOIN 127.0.0.2\n")
+        number, who = re.fullmatch(r"OPEN (\d+) (\S+)", line(host)).groups()
+        self.assertEqual(who, "127.0.0.3")
+        data = self.tcp("127.0.0.2")
+        data.sendall(f"IOPR1 DATA {number}\n".encode())
+        self.assertEqual(line(joiner), "OK 127.0.0.3")
+        joiner.sendall(b"\x01\x02join packet")
+        self.assertEqual(data.recv(64), b"\x01\x02join packet")
+        data.sendall(b"table" * 3000)
+        got = b""
+        while len(got) < 15000:
+            got += joiner.recv(65536)
+        self.assertEqual(got, b"table" * 3000)
+        joiner.close()
+        self.assertEqual(data.recv(16), b"")                           # 한쪽이 끊으면 반대쪽도 끊긴다
+
+    def test_hole_punch_rendezvous_only_for_room_mates(self):
+        self.srv.room("127.0.0.2", "127.0.0.3")
+        to = ("127.0.0.1", self.srv.ports["p2p"])
+        a, b, c = self.udp("127.0.0.2"), self.udp("127.0.0.3"), self.udp("127.0.0.4")
+        for s in (a, b, c):
+            s.sendto(MAGIC + b"\x01\x01", to)
+            reply = s.recvfrom(64)[0]
+            self.assertEqual(reply[:5], MAGIC + b"\x81")
+            self.assertEqual(reply[5:], socket.inet_aton(s.getsockname()[0]) + struct.pack("!H", s.getsockname()[1]))
+        a.sendto(MAGIC + b"\x02" + socket.inet_aton("127.0.0.3"), to)
+        self.assertEqual(a.recvfrom(64)[0], MAGIC + b"\x82" + socket.inet_aton("127.0.0.3")
+                         + socket.inet_aton("127.0.0.3") + struct.pack("!H", b.getsockname()[1]))
+        self.assertEqual(b.recvfrom(64)[0], MAGIC + b"\x83" + socket.inet_aton("127.0.0.2")
+                         + socket.inet_aton("127.0.0.2") + struct.pack("!H", a.getsockname()[1]))
+        a.sendto(MAGIC + b"\x10" + socket.inet_aton("127.0.0.3") + b"game data", to)
+        self.assertEqual(b.recvfrom(64)[0], MAGIC + b"\x11" + socket.inet_aton("127.0.0.2") + b"game data")
+        c.sendto(MAGIC + b"\x02" + socket.inet_aton("127.0.0.3"), to)                # 같은 방이 아님
+        self.assertEqual(c.recvfrom(64)[0], MAGIC + b"\x84" + socket.inet_aton("127.0.0.3"))
+
+    def test_file_list_for_original_launcher(self):
+        """원본 런처의 fetch_manifest 가 읽는 형식. 목록이 없으면 '비교 안 함' → 통합런처가 비교를 건너뛴다."""
+        from arena_games import iop_engine
+        iop_engine._lenient_compare()
+        import iop_sync
+        remote = iop_sync.fetch_manifest("127.0.0.1", self.srv.ports["sync"])
+        self.assertEqual(remote, {"protocol": 1, "files": {}, "arena_nas": True})
+        local = {"protocol": 1, "files": {"data/gweapon.res": "aa", "iop.exe": "bb", "feature/hill_vision": 3}}
+        self.assertEqual(iop_sync.compare(local, remote), 2)
+        with self.assertRaises(ValueError):                             # 보통 서버(A PC)와는 예전처럼 비교한다
+            iop_sync.compare(local, {"protocol": 1, "files": {"data/gweapon.res": "zz"}})
+        (self.srv.tmp / "manifest.json").write_text(json.dumps(local), encoding="utf-8")
+        self.assertEqual(iop_sync.fetch_manifest("127.0.0.1", self.srv.ports["sync"]), local)
+
+    def test_status_json(self):
+        self.srv.room("127.0.0.2", "127.0.0.3")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.ports['http']}/healthz", timeout=5) as r:
+            body = json.load(r)
+        self.assertEqual((body["ok"], body["online"], body["rooms"]), (True, 2, 1))
+
+
+@unittest.skipUnless(HAVE_BIN, "iopp2p 시험 파일 없음 (python arena_games/iop_p2p/build.py, Windows)")
+class Iopp2pLiveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="iopp2p_"))
+        self.srv = NasServer()
+
+    def tearDown(self):
+        self.srv.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def play(self, enabled=1, extra=None, ms=7000):
+        dirs = []
+        for name, ip in (("host", "127.0.0.2"), ("join", "127.0.0.3")):
+            d = self.tmp / name
+            d.mkdir()
+            for f in FILES:
+                shutil.copy(TEST_BIN / f, d)
+            conf = {"enabled": enabled, "server": f"127.0.0.1:{self.srv.ports['p2p']}",
+                    "relay_port": self.srv.ports["relay"], "allow_loopback": 1, "test_bind": ip, **(extra or {})}
+            (d / "iopp2p.ini").write_text("[iopp2p]\n" + "".join(f"{k}={v}\n" for k, v in conf.items()))
+            dirs.append(d)
+        host = subprocess.Popen([str(dirs[0] / "harness.exe"), "host", "127.0.0.2", str(ms)], cwd=dirs[0],
+                                stdout=subprocess.PIPE, text=True)
+        time.sleep(2.0)                                            # 방장이 중계에 등록할 시간
+        join = subprocess.Popen([str(dirs[1] / "harness.exe"), "join", "127.0.0.3", "127.0.0.2", str(ms)],
+                                cwd=dirs[1], stdout=subprocess.PIPE, text=True)
+        out_h, _ = host.communicate(timeout=60)
+        out_j, _ = join.communicate(timeout=60)
+
+        def log(d):
+            p = d / "iopp2p.log"
+            return p.read_text(encoding="latin-1") if p.exists() else ""
+        return out_h, out_j, log(dirs[0]), log(dirs[1])
+
+    @staticmethod
+    def got(out, src):
+        return sorted(int(n) for n in re.findall(rf"recv {re.escape(src)} msg (\d+)", out))
+
+    def test_room_through_relay_and_udp_hole_punch(self):
+        self.srv.room("127.0.0.2", "127.0.0.3")
+        out_h, out_j, log_h, log_j = self.play()
+        both = out_h + log_h + out_j + log_j
+        # 방(TCP): 서버 중계로 이어지고, 게임은 서로의 공인 주소를 본다
+        self.assertIn("connect 0", out_j, both)
+        self.assertIn("joined host 127.0.0.2 through the server", log_j, both)
+        self.assertIn("accept 127.0.0.3", out_h, both)                 # 실제 연결은 127.0.0.1 (중계 다리)
+        self.assertIn("peer 127.0.0.3:", out_h, both)
+        self.assertIn("self 127.0.0.2:4801", out_h, both)              # 방장 자기 주소 = 서버가 본 주소
+        self.assertIn("peer 127.0.0.2:4801", out_j, both)
+        self.assertIn("self 127.0.0.3:", out_j, both)
+        self.assertIn("tcp hello", out_h, both)
+        self.assertIn("tcp welcome", out_j, both)
+        # 게임(UDP 4802): 홀펀칭으로 직접
+        self.assertEqual(self.got(out_j, "127.0.0.2:4802"), list(range(6)), both)
+        self.assertEqual(self.got(out_h, "127.0.0.3:4802"), list(range(6)), both)
+        self.assertIn("-> direct", log_h + log_j, both)
+        self.assertNotIn("RKP2", out_h + out_j)
+
+    def test_udp_relay_when_peers_cannot_reach_each_other(self):
+        self.srv.room("127.0.0.2", "127.0.0.3")
+        out_h, out_j, log_h, log_j = self.play(extra={"test_block_peers": 1})
+        both = out_h + log_h + out_j + log_j
+        self.assertEqual(self.got(out_j, "127.0.0.2:4802"), list(range(6)), both)
+        self.assertEqual(self.got(out_h, "127.0.0.3:4802"), list(range(6)), both)
+        self.assertIn("punch -> relay", log_h + log_j, both)
+
+    def test_disabled_is_transparent(self):
+        out_h, out_j, log_h, log_j = self.play(enabled=0)
+        both = out_h + log_h + out_j + log_j
+        self.assertIn("connect 0", out_j, both)
+        self.assertIn("accept 127.0.0.", out_h, both)                  # 손대지 않은 직접 접속
+        self.assertNotIn("through the server", log_h + log_j, both)
+        self.assertIn("tcp welcome", out_j, both)
+        self.assertEqual(self.got(out_j, "127.0.0.2:4802"), list(range(6)), both)
+
+    def test_host_not_on_relay_is_joined_directly(self):
+        # 같은 방이 아니면(서버가 모르는 방) 중계하지 않는다 → 예전처럼 직접 접속
+        out_h, out_j, log_h, log_j = self.play()
+        both = out_h + log_h + out_j + log_j
+        self.assertIn("connect 0", out_j, both)
+        self.assertIn("is not on the relay -> direct", log_j, both)
+        self.assertIn("tcp welcome", out_j, both)
+
+
+if __name__ == "__main__":
+    unittest.main()

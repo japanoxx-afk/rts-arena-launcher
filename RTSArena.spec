@@ -24,6 +24,8 @@ def core(path):
 hidden = ['launcher', 'sv_ttk']
 if os.path.isfile(core('arena_secret.py')):          # 빌드 때 GitHub Secret 으로 만들어짐 (전적 업로드 토큰)
     hidden.append('arena_secret')
+if os.path.isfile(os.path.join('arena_games', 'iop_secret.py')):   # 빌드 때 GitHub Secret 으로 만들어짐 (임팩트 오브 파워 CD 키)
+    hidden.append('arena_games.iop_secret')
 
 datas = [
     ('assets', 'assets'),
@@ -64,6 +66,10 @@ wgp2p = os.path.join('arena_games', 'wanggun_p2p', 'WG_Net.dll')     # 태조왕
 if not os.path.isfile(wgp2p):
     raise SystemExit('wanggun_p2p/WG_Net.dll 없음: 먼저 python arena_games/wanggun_p2p/build.py')
 datas.append((wgp2p, 'wanggun_p2p'))
+iopp2p = os.path.join('arena_games', 'iop_p2p', 'wsock32.dll')         # 임팩트 오브 파워 홀펀칭 (iop_p2p/build.py)
+if not os.path.isfile(iopp2p):
+    raise SystemExit('iop_p2p/wsock32.dll 없음: 먼저 python arena_games/iop_p2p/build.py')
+datas.append((iopp2p, 'iop_p2p'))
 patches = os.path.join(WG, 'runtime-patches.zip')
 if not os.path.isfile(patches):
     raise SystemExit('runtime-patches.zip 없음: 먼저 python tools/fetch_wanggun_data.py')

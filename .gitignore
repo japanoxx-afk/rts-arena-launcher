@@ -13,5 +13,9 @@ arena_games/wanggun_core/runtime-patches.zip
 arena_games/wanggun_p2p/WG_Net.dll
 arena_games/wanggun_p2p/test/*.dll
 arena_games/wanggun_p2p/test/*.exe
+arena_games/iop_p2p/wsock32.dll
+arena_games/iop_p2p/test/*.dll
+arena_games/iop_p2p/test/*.exe
+arena_games/iop_secret.py
 arena_games/samchun_bin/
 arena_games/samchun_core/assets/dgvoodoo/*.dll

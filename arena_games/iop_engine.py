@@ -140,11 +140,29 @@ def window_class():
                 except Exception:  # noqa: BLE001
                     pass
 
+    _lenient_compare()
     for name, fn in methods.items():
         if name not in vars(IopWindow):
             setattr(IopWindow, name, fn)
     _window_class = IopWindow
     return IopWindow
+
+
+def _lenient_compare():
+    """공용 NAS 서버에는 '방장 PC 의 게임 폴더'가 없다. 서버가 '비교 안 함'(arena_nas, 파일 목록 없음)이라고 답하면
+    원본의 A·B 파일 비교를 건너뛴다 (다른 서버 — 원본 런처의 서버 ON — 는 예전처럼 비교한다)."""
+    core()
+    import iop_sync
+    if getattr(iop_sync.compare, "_arena", False):
+        return
+    original = iop_sync.compare
+
+    def compare(local, remote):
+        if isinstance(remote, dict) and remote.get("arena_nas") and remote.get("protocol") == 1 and not remote.get("files"):
+            return sum(1 for name in local["files"] if not name.startswith("feature/"))
+        return original(local, remote)
+    compare._arena = True
+    iop_sync.compare = compare
 
 
 def create(master, base_dir, game_dir=None):

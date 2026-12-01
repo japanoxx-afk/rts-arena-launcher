@@ -41,6 +41,9 @@ jobs:
       - name: Build wgp2p (TaejoWanggeon hole punching WG_Net.dll)
         run: python arena_games/wanggun_p2p/build.py
 
+      - name: Build iopp2p (Impact of Power hole punching wsock32.dll)
+        run: python arena_games/iop_p2p/build.py
+
       - name: Samchun replay observer tool (compiled from the vendored C# source)
         run: python tools/build_samchun_controls.py
 
@@ -57,6 +60,17 @@ jobs:
             python -c "import os; print('ARENA_TOKEN = %r' % os.environ['ARENA_UPLOAD_TOKEN'], file=open('arena_games/rhakmu_core/arena_secret.py', 'w', encoding='utf-8'))"
             "arena_secret.py written"
           } else { "ARENA_UPLOAD_TOKEN secret not set: replay uploads will be sent without a token" }
+
+      - name: Impact of Power CD key
+        shell: pwsh
+        env:
+          IOP_CD_KEY: ${{ secrets.IOP_CD_KEY }}
+        run: |
+          # 인터넷 대전 첫 접속 때 묻는 CD 키 (저장소에는 넣지 않는다). 없으면 게임에서 직접 입력한다.
+          if ($env:IOP_CD_KEY) {
+            python -c "import os; print('CD_KEY = %r' % os.environ['IOP_CD_KEY'].strip(), file=open('arena_games/iop_secret.py', 'w', encoding='utf-8'))"
+            "iop_secret.py written"
+          } else { "IOP_CD_KEY secret not set: the game will ask for the CD key" }
 
       - name: Tests
         run: python -m unittest discover -s tests -v

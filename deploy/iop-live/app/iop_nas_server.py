@@ -1,0 +1,351 @@
+"""임팩트 오브 파워 NAS 서버 — 로비(원본 iop_server) + 홀펀칭 중개 + 방 접속 중계 + 접속자 수.
+
+원본 런처(japanoxx-afk/iop)의 로비 서버 `iop_server`(같은 폴더에 그대로 둔다)를 고치지 않고 불러 쓰고,
+NAS 에서 여러 사람이 공유기 설정 없이 대전할 수 있게 세 가지를 더한다 (통합런처의 wsock32 프록시 iopp2p 와 짝):
+
+  TCP 6300·6302·6305  로비 (게임이 번호를 고정해서 쓴다)
+  UDP 6307            홀펀칭 중개 "RKP2" — 게임 UDP 4802 끼리 직접 뚫고, 안 뚫리면 서버가 대신 전달
+  TCP 6307            방 접속 중계 — 참가자가 방장 TCP 4801 에 직접 못 붙을 때 서버가 이어 준다
+  TCP 6306            게임 파일 목록 (원본 런처가 게임 시작 전에 서버와 비교하는 것. data/manifest.json 이 있으면 그것,
+                      없으면 '비교 안 함' 표시 — 통합런처가 알아본다)
+  TCP 6308            상태 JSON  /healthz  {"ok", "online", "rooms", "version"}
+
+같은 방에 있(었)던 사람끼리만 중개한다. Python 3.11+, 표준 라이브러리만.
+"""
+import argparse
+import asyncio
+import itertools
+import json
+import logging
+import logging.handlers
+import socket
+import struct
+import time
+from pathlib import Path
+
+from iop_server.main import Accounts, Lobby
+
+VERSION = "1.0"
+LOG = logging.getLogger("iop")
+LOBBY_PORTS = (6300, 6302, 6305)
+P2P_MAGIC = b"RKP2"
+HELLO, QUERY, RELAY, DELIVER = 0x01, 0x02, 0x10, 0x11
+HELLO_ACK, ENDPOINT, PUNCH_REQ, UNKNOWN = 0x81, 0x82, 0x83, 0x84
+EP_TTL = 60.0                 # DLL 은 10초마다 HELLO 를 보낸다
+PAIR_TTL = 6 * 3600.0         # 같은 방에 있었던 두 주소는 이 시간 동안 중개 (게임 중에 방 기록이 지워져도 유지)
+MAX_PAYLOAD = 1100
+RELAY_MAGIC = "IOPR1"
+RELAY_WAIT = 8.0
+RELAY_LIMIT_PER_IP = 16
+
+
+class ArenaLobby(Lobby):
+    """원본 로비 + '같은 방이었던 주소 쌍' 기록 (홀펀칭·중계 허용 범위)."""
+
+    def __init__(self, accounts):
+        super().__init__(accounts)
+        self.pairs = {}                        # frozenset({ip, ip}) -> 마지막 시각
+
+    def remember(self):
+        now = time.monotonic()
+        for room in self.rooms.values():
+            ips = {m.ip for m in room.members}
+            for a, b in itertools.combinations(sorted(ips), 2):
+                self.pairs[frozenset((a, b))] = now
+        if len(self.pairs) > 4096:
+            self.pairs = {k: t for k, t in self.pairs.items() if now - t < PAIR_TTL}
+
+    async def handle(self, client, kind, value, body, port):
+        await super().handle(client, kind, value, body, port)
+        if kind in (7, 10):                    # 방 만들기·들어가기
+            self.remember()
+
+    def allowed(self, a, b):
+        t = self.pairs.get(frozenset((a, b)))
+        return bool(t and time.monotonic() - t < PAIR_TTL)
+
+    def hosting(self, ip):
+        """그 주소의 사람이 방장인 방이 있는가 (중계 접속 허용 조건)."""
+        return any(r.host.ip == ip for r in self.rooms.values())
+
+    def member_of_host(self, joiner_ip, host_ip):
+        return any(r.host.ip == host_ip and any(m.ip == joiner_ip for m in r.members) for r in self.rooms.values())
+
+
+class Rendezvous(asyncio.DatagramProtocol):
+    """RKP2 (라크무 P2PRendezvous·태조왕건 더미서버와 같은 규약)."""
+
+    def __init__(self, lobby):
+        self.lobby = lobby
+        self.endpoints = {}                    # 공인 IP -> ((ip, port), 시각)
+        self.seen = set()
+        self.transport = None
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def endpoint(self, ip):
+        e = self.endpoints.get(ip)
+        return e[0] if e and time.monotonic() - e[1] <= EP_TTL else None
+
+    @staticmethod
+    def pack(ep):
+        return socket.inet_aton(ep[0]) + struct.pack("!H", ep[1])
+
+    def note(self, key, text):
+        if key not in self.seen:
+            if len(self.seen) > 2048:
+                self.seen.clear()
+            self.seen.add(key)
+            LOG.info(text)
+
+    def datagram_received(self, data, addr):
+        try:
+            self.handle(data, addr)
+        except Exception:  # noqa: BLE001 — 한 패킷의 오류가 중개를 멈추게 하지 않는다
+            LOG.exception("P2P packet error from %s", addr)
+
+    def handle(self, data, addr):
+        if len(data) < 5 or data[:4] != P2P_MAGIC:
+            return
+        kind, body, src = data[4], data[5:], addr[0]
+        send = self.transport.sendto
+        if kind == HELLO:
+            if self.endpoint(src) != addr:
+                LOG.info("P2P %s endpoint %s:%s", src, *addr)
+            self.endpoints[src] = (addr, time.monotonic())
+            send(P2P_MAGIC + bytes([HELLO_ACK]) + self.pack(addr), addr)
+            return
+        if kind not in (QUERY, RELAY) or len(body) < 4:
+            return
+        self.endpoints[src] = (addr, time.monotonic())
+        game_ip = socket.inet_ntoa(body[:4])
+        other = self.endpoint(game_ip) if self.lobby.allowed(src, game_ip) else None
+        if kind == QUERY:
+            if other is None:
+                self.note(("unknown", src, game_ip), f"P2P {src} asked for {game_ip}: 같은 방 상대가 아니거나 아직 등록 전")
+                send(P2P_MAGIC + bytes([UNKNOWN]) + body[:4], addr)
+                return
+            send(P2P_MAGIC + bytes([ENDPOINT]) + body[:4] + self.pack(other), addr)
+            send(P2P_MAGIC + bytes([PUNCH_REQ]) + socket.inet_aton(src) + self.pack(addr), other)
+            self.note(("punch", src, game_ip), f"P2P PUNCH {addr[0]}:{addr[1]} <-> {other[0]}:{other[1]}")
+            return
+        payload = body[4:]
+        if other is None or not payload or len(payload) > MAX_PAYLOAD:
+            return
+        send(P2P_MAGIC + bytes([DELIVER]) + socket.inet_aton(src) + payload, other)
+        self.note(("relay", src, game_ip), f"P2P RELAY {src} -> {game_ip} (홀펀칭 실패, 서버가 전달)")
+
+
+class RoomRelay:
+    """방 접속(TCP 4801) 중계.
+
+    방장 프록시:  'IOPR1 HOST'            → 'OK <방장 공인 IP>' , 이후 'OPEN <번호> <참가자 IP>' / 'PING'
+    참가자 프록시: 'IOPR1 ASK <방장 IP>'    → 'YES' / 'NO' (NO 면 예전처럼 방장에게 직접 접속)
+    참가자 프록시: 'IOPR1 JOIN <방장 IP>'   → 'OK <참가자 공인 IP>' 뒤로는 방장 게임과 주고받는 그대로
+    방장 프록시:  'IOPR1 DATA <번호>'      → 이 연결이 그 참가자와 이어진다
+    """
+
+    def __init__(self, lobby):
+        self.lobby = lobby
+        self.hosts = {}                        # 방장 공인 IP -> writer
+        self.pending = {}                      # 번호 -> Future((reader, writer))
+        self.ids = itertools.count(1)
+        self.active = {}                       # IP -> 진행 중 연결 수
+
+    async def connection(self, reader, writer):
+        ip = writer.get_extra_info("peername")[0]
+        self.active[ip] = self.active.get(ip, 0) + 1
+        try:
+            if self.active[ip] > RELAY_LIMIT_PER_IP:
+                return
+            line = await asyncio.wait_for(reader.readline(), 10)
+            words = line.decode("ascii", "replace").split()
+            if len(words) < 2 or words[0] != RELAY_MAGIC:
+                return
+            if words[1] == "HOST":
+                await self.host(ip, reader, writer)
+            elif words[1] == "ASK" and len(words) == 3:      # 중계로 들어갈 수 있는 방장인가 (참가자 프록시가 먼저 묻는다)
+                writer.write(b"YES\n" if self.ready(ip, words[2]) else b"NO\n")
+                await writer.drain()
+            elif words[1] == "JOIN" and len(words) == 3:
+                await self.join(ip, words[2], reader, writer)
+            elif words[1] == "DATA" and len(words) == 3 and words[2].isdigit():
+                future = self.pending.get(int(words[2]))
+                if future and not future.done():
+                    done = asyncio.get_running_loop().create_future()
+                    future.set_result((reader, writer, done))
+                    await done                  # 참가자 쪽 작업이 두 연결을 이어 준 뒤 끝낸다
+        except (asyncio.TimeoutError, ConnectionError, OSError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            self.active[ip] -= 1
+            if not self.active[ip]:
+                del self.active[ip]
+            writer.close()
+
+    async def host(self, ip, reader, writer):
+        old = self.hosts.get(ip)
+        if old:
+            old.close()
+        self.hosts[ip] = writer
+        writer.write(f"OK {ip}\n".encode())
+        LOG.info("RELAY host ready %s", ip)
+        try:
+            while True:
+                try:
+                    data = await asyncio.wait_for(reader.read(64), 20)
+                    if not data:
+                        break
+                except asyncio.TimeoutError:
+                    writer.write(b"PING\n")
+                    await writer.drain()
+        finally:
+            if self.hosts.get(ip) is writer:
+                del self.hosts[ip]
+            LOG.info("RELAY host gone %s", ip)
+
+    def ready(self, ip, host_ip):
+        host = self.hosts.get(host_ip)
+        return bool(host and not host.is_closing() and self.lobby.member_of_host(ip, host_ip))
+
+    async def join(self, ip, host_ip, reader, writer):
+        host = self.hosts.get(host_ip)
+        if not self.ready(ip, host_ip):
+            LOG.info("RELAY join refused %s -> %s (host ready=%s)", ip, host_ip, bool(host))
+            writer.write(b"NO\n")
+            await writer.drain()
+            return
+        rid = next(self.ids)
+        future = self.pending[rid] = asyncio.get_running_loop().create_future()
+        try:
+            host.write(f"OPEN {rid} {ip}\n".encode())
+            await host.drain()
+            h_reader, h_writer, done = await asyncio.wait_for(future, RELAY_WAIT)
+        except (asyncio.TimeoutError, ConnectionError, OSError):
+            writer.write(b"NO\n")
+            await writer.drain()
+            return
+        finally:
+            self.pending.pop(rid, None)
+        try:
+            writer.write(f"OK {ip}\n".encode())
+            LOG.info("RELAY %s <-> host %s (#%s)", ip, host_ip, rid)
+            await asyncio.gather(self.pipe(reader, h_writer), self.pipe(h_reader, writer))
+        finally:
+            h_writer.close()
+            if not done.done():
+                done.set_result(None)
+
+    @staticmethod
+    async def pipe(reader, writer):
+        try:
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                writer.write(data)
+                await writer.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            try:
+                if writer.can_write_eof():
+                    writer.write_eof()
+            except (OSError, RuntimeError):
+                writer.close()
+
+
+async def status(lobby, reader, writer):
+    try:
+        request = await asyncio.wait_for(reader.readline(), 5)
+        while (await asyncio.wait_for(reader.readline(), 5)).strip():
+            pass
+        path = request.split()[1].decode("ascii", "replace") if len(request.split()) > 1 else "/"
+        if path.split("?")[0] in ("/", "/healthz", "/online"):
+            body = json.dumps({"ok": True, "version": VERSION, "online": sum(1 for c in lobby.clients if c.uid),
+                               "rooms": len(lobby.rooms)}).encode()
+            head = "200 OK"
+        else:
+            body, head = b"{}", "404 Not Found"
+        writer.write(f"HTTP/1.1 {head}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                     "Connection: close\r\n\r\n".encode() + body)
+        await writer.drain()
+    except (asyncio.TimeoutError, ConnectionError, OSError, IndexError):
+        pass
+    finally:
+        writer.close()
+
+
+async def sync(data_dir, reader, writer):
+    """원본 런처의 '서버와 게임 파일 비교'(iop_sync.fetch_manifest): [길이 4바이트][JSON]."""
+    try:
+        try:
+            payload = json.dumps(json.loads((data_dir / "manifest.json").read_text(encoding="utf-8"))).encode()
+        except (OSError, ValueError):
+            payload = json.dumps({"protocol": 1, "files": {}, "arena_nas": True}).encode()
+        writer.write(struct.pack("<I", len(payload)) + payload)
+        await asyncio.wait_for(writer.drain(), 5)
+    except (asyncio.TimeoutError, ConnectionError, OSError):
+        pass
+    finally:
+        writer.close()
+
+
+async def serve(host, data_dir, lobby_ports=LOBBY_PORTS, p2p_port=6307, relay_port=6307, http_port=6308, ready=None,
+                sync_port=6306):
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    accounts = Accounts(data_dir / "accounts.sqlite3")
+    lobby = ArenaLobby(accounts)
+    relay = RoomRelay(lobby)
+    loop = asyncio.get_running_loop()
+    servers = [await asyncio.start_server(lobby.connection, host, port, limit=4096) for port in lobby_ports]
+    servers.append(await asyncio.start_server(relay.connection, host, relay_port, limit=256))
+    sync_server = await asyncio.start_server(lambda r, w: sync(data_dir, r, w), host, sync_port)
+    if http_port is not None:
+        servers.append(await asyncio.start_server(lambda r, w: status(lobby, r, w), host, http_port))
+    transport, _ = await loop.create_datagram_endpoint(lambda: Rendezvous(lobby), local_addr=(host, p2p_port))
+    ports = dict(lobby=[s.sockets[0].getsockname()[1] for s in servers[:len(lobby_ports)]],
+                 relay=servers[len(lobby_ports)].sockets[0].getsockname()[1],
+                 p2p=transport.get_extra_info("sockname")[1],
+                 http=servers[-1].sockets[0].getsockname()[1] if http_port is not None else None,
+                 sync=sync_server.sockets[0].getsockname()[1])
+    servers.append(sync_server)
+    LOG.info("IOP NAS server %s: lobby TCP %s, file list TCP %s, relay TCP %s, hole punching UDP %s, status http %s",
+             VERSION, ports["lobby"], ports["sync"], ports["relay"], ports["p2p"], ports["http"])
+    if ready is not None:
+        ready(ports, lobby)
+    try:
+        await asyncio.Future()
+    finally:
+        transport.close()
+        for s in servers:
+            s.close()
+        for c in list(lobby.clients):
+            c.writer.close()
+        accounts.db.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--p2p-port", type=int, default=6307)
+    parser.add_argument("--relay-port", type=int, default=6307)
+    parser.add_argument("--http-port", type=int, default=6308)
+    args = parser.parse_args()
+    args.data.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(),
+                                  logging.handlers.RotatingFileHandler(args.data / "server.log", maxBytes=2_000_000,
+                                                                       backupCount=3, encoding="utf-8")])
+    try:
+        asyncio.run(serve(args.host, args.data, p2p_port=args.p2p_port, relay_port=args.relay_port,
+                          http_port=args.http_port))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
