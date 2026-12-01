@@ -19,6 +19,9 @@
     "cheonmyeong2": {
       "setup_url": "https://akansas.synology.me:5001/sharing/0LEC3l6Km",
       "server_ip": "112.159.73.235"
+    },
+    "iop": {
+      "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc"
     }
   }
 }

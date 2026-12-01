@@ -30,6 +30,9 @@ DEFAULT_CATALOG = {
             "setup_url": "https://akansas.synology.me:5001/sharing/0LEC3l6Km",   # Samchun2_setup.zip
             "server_ip": "112.159.73.235",                         # 삼국지천명2 호환 서버 (게임 실행 파일에 넣는 주소)
         },
+        "iop": {
+            "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc",   # IOP_Win.zip
+        },
     },
 }
 

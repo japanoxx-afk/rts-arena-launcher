@@ -80,6 +80,7 @@
 - 관리자 작업: 원본이 `sys.executable --set-hosts|--set-hosts-auto|--radmin-firewall <값>` 을 띄운다 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 멀티: 원본 그대로 (A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP 입력). arena.json `games.iop.server_ip` 를 정하면 기본 접속 주소가 된다 (NAS 서버는 아직 없음).
 - 리플레이 없음 (게임에 기능 없음). 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
+- 설치본: NAS `IOP_Win.zip` (arena.json games.iop.setup_url = sharing/WASQj8cDc).
 - 자동 반영: `sync-iop.yml`(매시 7분, update-manifest.json 버전). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
