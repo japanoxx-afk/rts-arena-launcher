@@ -82,8 +82,12 @@
   공용 서버로 바꾸고 로비 포트(6305)를 확인한다 — 못 붙으면 알리고 혼자 하기로 실행할지 묻는다 (원본은 말없이 '로컬 실행'으로 넘어가
   게임이 옛 주소 211.239.125.103 으로 접속을 시도한다). 파일 목록 포트(6306)는 막혀 있어도 된다 (`iop_engine.NAS_SERVERS`).
   원본 방식(A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP)은 톱니 `개인 서버 사용` 을 켜면 그대로 (홀펀칭 프록시도 뺀다).
-- **리플레이 (원본 v0.041~, 지금 복사본 = v0.042 `replay-v0.041` 브랜치 — main 에는 아직 v0.040)**: 게임이 경기를 직접 녹화한다
-  (`iop_replay_patch` 가 iop.exe 에 넣는 .iopr 섹션; 집결지 채집 규칙도 들어 있어 모두 같은 버전이어야 함).
+- **리플레이 (원본 v0.041 = `replay-v0.041` 브랜치의 541c7c4 — main 에는 아직 v0.040)**: 게임이 경기를 직접 녹화한다
+  (`iop_replay_patch` 가 iop.exe 에 넣는 .iopr 섹션).
+  **v0.042(ca3a4c3) 는 쓰지 않는다**: '집결지 채집' 코드가 경기 시작 직후 게임을 죽인다 (접근 위반 iop.exe+0x384872 = .iopr `obj_info`,
+  객체 표를 훑다가 건물 객체에서 [객체+4]→+4 를 오프셋으로 읽음 — 2026-12-02 사용자 덤프 4개, 싱글·멀티·녹화 끔 모두).
+  v1.0.14·15 가 v0.042 로 패치한 exe 는 `iop_engine.undo_newer_hooks` 가 게임 시작·재생 전에 v0.042 전용 hook 4곳을 되돌린다.
+  원본에서 고쳐지기 전에는 v0.042 이상으로 올리지 않는다 (sync-iop 는 main 만 보므로 자동으로 올라가지 않음).
   `Replays\LastReplay.ioprep`, `Replays\Auto\*.ioprep`. 통합런처 리플레이 창: 목록(`iop_replay.list_replays`)·재생(원본
   `ReplayTab.play_replay` — 재생 조절 창 포함)·영구 저장(`keep_replay`). 이름 바꾸기·가져오기·내보내기는 [IOP 도구] 리플레이 탭.
   sync-iop.yml 은 main 의 update-manifest 버전만 본다 → 브랜치가 main 에 병합되기 전에는 `python tools/sync_iop.py <폴더>` 로 직접 옮긴다.

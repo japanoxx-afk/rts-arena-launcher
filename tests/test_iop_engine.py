@@ -117,6 +117,27 @@ class WindowTests(unittest.TestCase):
             m.list_replays()                                             # 설치 경로가 없음
         json.dumps(m.report_sections(), ensure_ascii=False)
 
+    def test_newer_replay_hooks_are_undone(self):
+        """v1.0.14·15 가 v0.042 로 패치한 exe: 지금 복사본(v0.041)이 모르는 hook 4곳을 원래대로 (안 그러면 엉뚱한 코드로 뜀)."""
+        import iop_replay_patch as rp
+        if any(o in rp.ORIGINAL for o in iop_engine.V042_ONLY_HOOKS):
+            self.skipTest("복사본이 v0.042 이상")
+        data = bytearray(0x50000)
+        for offset, (patched, _) in iop_engine.V042_ONLY_HOOKS.items():
+            data[offset:offset + len(patched)] = patched
+        (self.game / "iop.exe").write_bytes(bytes(data))
+        (self.game / rp.PLAY_EXE).write_bytes(bytes(data))
+        self.assertEqual(iop_engine.undo_newer_hooks(self.game), 8)
+        for name in ("iop.exe", rp.PLAY_EXE):
+            fixed = (self.game / name).read_bytes()
+            for offset, (_, original) in iop_engine.V042_ONLY_HOOKS.items():
+                self.assertEqual(fixed[offset:offset + len(original)], original)
+        self.assertEqual(iop_engine.undo_newer_hooks(self.game), 0)             # 다시 하면 할 일 없음
+        clean = bytes(0x50000)
+        (self.game / "iop.exe").write_bytes(clean)
+        iop_engine.undo_newer_hooks(self.game)
+        self.assertEqual((self.game / "iop.exe").read_bytes(), clean)           # 해당 없는 파일은 그대로
+
     def test_replays_list_keep_and_play_use_original_code(self):
         """원본 v0.041~ 리플레이: 목록·보관은 iop_replay, 재생은 원본 ReplayTab.play_replay 를 그대로 부른다."""
         from arena_core.settings import Settings

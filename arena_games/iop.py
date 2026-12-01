@@ -207,7 +207,9 @@ class ImpactOfPower(GameModule):
         """게임 시작 전: CD 키 파일(없을 때만)과 홀펀칭 프록시(공용 서버가 정해졌을 때만). 실패해도 게임은 실행한다."""
         from . import iop_holepunch as hp
         game = self.game_dir
-        out = [hp.ensure_key(game),
+        from . import iop_engine
+        healed = iop_engine.undo_newer_hooks(game)
+        out = [*([f"v0.042 전용 hook {healed}곳 되돌림"] if healed else []), hp.ensure_key(game),
                hp.prepare(game, "" if self.state.get("private_server") else self.catalog.get("server_ip") or "",
                           int(self.catalog.get("p2p_port", hp.UDP_PORT)),
                           int(self.catalog.get("relay_port", hp.RELAY_PORT)))]
@@ -274,6 +276,8 @@ class ImpactOfPower(GameModule):
         w = self.window()
         if w.busy():
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
+        from . import iop_engine
+        iop_engine.undo_newer_hooks(self.game_dir)
         w._replay_process = None
         w.mode_var.set("full" if self.state.get("mode") == "full" else "window")
         w.play_replay(Path(path))

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -161,6 +162,47 @@ def window_class():
             setattr(IopWindow, name, fn)
     _window_class = IopWindow
     return IopWindow
+
+
+# 원본 v0.042 가 iop.exe 에 넣던 추가 hook 4곳 (파일 위치: v0.042 가 쓴 바이트 → 원래 바이트).
+# v0.042 의 '집결지 채집' 코드는 경기 시작 직후 접근 위반으로 게임을 죽인다 (.iopr+0x872 obj_info: 건물 객체의 구조가
+# 달라 [객체+4] 를 가상 기반 표로 읽으면 안 됨 — 2026-12-02 덤프 4개로 확인). 그래서 복사본을 v0.041 로 되돌렸는데,
+# v0.041 코드는 이 4곳을 모른다: 통합런처 v1.0.14·v1.0.15 가 패치한 exe 에 그대로 남으면 엉뚱한 코드로 뛴다.
+V042_ONLY_HOOKS = {
+    0x0247D0: (bytes.fromhex("e962f835009090"), bytes.fromhex("568b3500835000")),
+    0x0495C0: (bytes.fromhex("e977aa33009090909090"), bytes.fromhex("53558be98b850dfbffff")),
+    0x049B30: (bytes.fromhex("e90ca5330090909090"), bytes.fromhex("538bd98b830dfbffff")),
+    0x049CD0: (bytes.fromhex("e971a3330090909090"), bytes.fromhex("538bd98b830dfbffff")),
+}
+
+
+def undo_newer_hooks(game_dir) -> int:
+    """iop.exe 와 재생용 사본에 남은 v0.042 전용 hook 을 원래 바이트로 되돌린다. 되돌린 곳 수."""
+    core()
+    try:
+        import iop_replay_patch
+    except ImportError:
+        return 0
+    if any(o in getattr(iop_replay_patch, "ORIGINAL", {}) for o in V042_ONLY_HOOKS):
+        return 0                                   # 복사본이 그 hook 을 아는 버전이면 손대지 않는다
+    done = 0
+    for name in ("iop.exe", getattr(iop_replay_patch, "PLAY_EXE", "iop_replay.exe")):
+        path = Path(game_dir) / name
+        try:
+            data = bytearray(path.read_bytes())
+        except OSError:
+            continue
+        hits = [o for o, (patched, _) in V042_ONLY_HOOKS.items() if bytes(data[o:o + len(patched)]) == patched]
+        if not hits:
+            continue
+        for o in hits:
+            original = V042_ONLY_HOOKS[o][1]
+            data[o:o + len(original)] = original
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(bytes(data))
+        os.replace(tmp, path)
+        done += len(hits)
+    return done
 
 
 NAS_SERVERS = set()        # arena.json games.iop.server_ip (iop.py 가 채운다): 방장 PC 가 아닌 공용 서버
