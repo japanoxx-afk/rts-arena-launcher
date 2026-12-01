@@ -1,8 +1,8 @@
 {
-  "arena_version": "1.0.15",
-  "arena_url": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/download/v1.0.15/RTS-Arena.exe",
-  "arena_size": 94601744,
-  "arena_sha256": "caccba296c89a42eca794420aebd05a024db3ed58aff957e1edfbf1782783144",
+  "arena_version": "1.0.16",
+  "arena_url": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/download/v1.0.16/RTS-Arena.exe",
+  "arena_size": 94603252,
+  "arena_sha256": "3ec966762396bf9c9840c51da843de59aacc33ef2ac3dc6049d25f82f0ff5d26",
   "site_url": "https://akansas.synology.me",
   "report_url": "https://akansas.synology.me/api/reports",
   "games": {
