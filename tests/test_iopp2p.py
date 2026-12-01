@@ -299,10 +299,19 @@ class NasServerTest(unittest.TestCase):
 class Iopp2pLiveTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="iopp2p_"))
+        self.records = records = []                       # 서버 기록 (실패했을 때 함께 보여 준다)
+
+        class Keep(nas.logging.Handler):
+            def emit(self, record):
+                records.append(time.strftime("%H:%M:%S ") + record.getMessage())
+        self.handler = Keep()
+        nas.LOG.addHandler(self.handler)
+        nas.LOG.setLevel(nas.logging.INFO)
         self.srv = NasServer()
 
     def tearDown(self):
         self.srv.close()
+        nas.LOG.removeHandler(self.handler)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def play(self, enabled=1, extra=None, ms=7000):
@@ -327,7 +336,7 @@ class Iopp2pLiveTest(unittest.TestCase):
         def log(d):
             p = d / "iopp2p.log"
             return p.read_text(encoding="latin-1") if p.exists() else ""
-        return out_h, out_j, log(dirs[0]), log(dirs[1])
+        return out_h, out_j + "\n[server]\n" + "\n".join(self.records), log(dirs[0]), log(dirs[1])
 
     @staticmethod
     def got(out, src):
@@ -368,7 +377,8 @@ class Iopp2pLiveTest(unittest.TestCase):
         self.assertIn("accept 127.0.0.", out_h, both)                  # 손대지 않은 직접 접속
         self.assertNotIn("through the server", log_h + log_j, both)
         self.assertIn("tcp welcome", out_j, both)
-        self.assertEqual(self.got(out_j, "127.0.0.2:4802"), list(range(6)), both)
+        # (시험 환경: 직접 접속의 출발 주소가 127.0.0.1 이라 방장은 그쪽으로 UDP 를 보낸다 — 참가자→방장만 확인)
+        self.assertEqual(self.got(out_h, "127.0.0.3:4802"), list(range(6)), both)
 
     def test_host_not_on_relay_is_joined_directly(self):
         # 같은 방이 아니면(서버가 모르는 방) 중계하지 않는다 → 예전처럼 직접 접속

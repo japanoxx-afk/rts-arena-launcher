@@ -7,7 +7,7 @@
 | File Station | 내용 |
 |---|---|
 | `game-servers/iop-live/app/iop_nas_server.py` | 서버 (로비 + 홀펀칭 중개 + 방 접속 중계 + 접속자 수) |
-| `game-servers/iop-live/app/iop_server/` (`__init__.py`, `main.py`, `protocol.py`) | 원본 런처의 로비 서버 (그대로) |
+| `game-servers/iop-live/app/iop_server/` (`main.py`, `protocol.py`) | 원본 런처의 로비 서버 (그대로) |
 | `game-servers/iop-live/data/` | `accounts.sqlite3`(계정), `server.log` |
 
 | 포트 | 용도 | 공유기에서 열기 |
@@ -24,7 +24,7 @@
 
 1. `game-servers` 안에 새 폴더 `iop-live` → 그 안에 `app`, `data` 폴더.
 2. `iop-live` 에 `compose.yaml`, `NAS_DEPLOY.md` 를 올린다.
-3. `iop-live/app` 에 `iop_nas_server.py` 와 `iop_server` 폴더(파일 3개)를 올린다.
+3. `iop-live/app` 에 `iop_nas_server.py` 와 `iop_server` 폴더(파일 2개)를 올린다.
 
 ## 2. Portainer (https://akansas.synology.me:9443/)
 

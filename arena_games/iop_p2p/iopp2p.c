@@ -751,28 +751,32 @@ static int send_all(SOCKET s, const char *b, int n)
     return 1;
 }
 
-/* one text line, byte by byte so nothing of the game stream is swallowed. 1 = line, 0 = timeout, -1 = closed */
-static int read_line(SOCKET s, char *out, int cap, int timeout_ms)
+/* one text line, byte by byte so nothing of the game stream is swallowed. 1 = line, 0 = timeout, -1 = closed.
+ * *have keeps a partly received line across timeouts (start with 0). */
+static int read_line(SOCKET s, char *out, int cap, int timeout_ms, int *have)
 {
-    int n = 0;
+    int n = *have;
     DWORD end = GetTickCount() + (DWORD)timeout_ms;
     for (;;) {
         fd_set r;
         struct timeval tv;
         int left = (int)(end - GetTickCount());
         char c;
-        if (left <= 0)
-            return 0;
+        if (left < 0)
+            left = 0;
         FD_ZERO(&r);
         FD_SET(s, &r);
         tv.tv_sec = left / 1000;
         tv.tv_usec = (left % 1000) * 1000;
-        if (select(0, &r, NULL, NULL, &tv) <= 0)
+        if (select(0, &r, NULL, NULL, &tv) <= 0) {
+            *have = n;
             return 0;
+        }
         if (recv(s, &c, 1, 0) != 1)
             return -1;
         if (c == '\n') {
             out[n] = 0;
+            *have = 0;
             return 1;
         }
         if (c != '\r' && n < cap - 1)
@@ -820,8 +824,10 @@ static DWORD WINAPI bridge_thread(LPVOID arg)
     lo.sin_family = AF_INET;
     lo.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (l == INVALID_SOCKET || bind(l, (struct sockaddr *)&lo, sizeof lo) != 0
-        || getsockname(l, (struct sockaddr *)&me, &ml) != 0)
+        || getsockname(l, (struct sockaddr *)&me, &ml) != 0) {
+        logf_("room relay: local socket failed (%d)", WSAGetLastError());
         goto done;
+    }
     hmap_add(ntohs(me.sin_port), o.ip);                  /* before the game can accept() it */
     lo.sin_port = htons(ROOM_PORT);
     if (connect(l, (struct sockaddr *)&lo, sizeof lo) != 0) {
@@ -829,11 +835,11 @@ static DWORD WINAPI bridge_thread(LPVOID arg)
         goto done;
     }
     r = tcp_open(&g_relay, 4000);
-    if (r == INVALID_SOCKET)
-        goto done;
     _snprintf(line, sizeof line, RELAY_TAG " DATA %u\n", o.id);
-    if (!send_all(r, line, (int)strlen(line)))
+    if (r == INVALID_SOCKET || !send_all(r, line, (int)strlen(line))) {
+        logf_("room relay: server data connection failed (%d)", WSAGetLastError());
         goto done;
+    }
     {
         int one = 1;
         setsockopt(l, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
@@ -874,20 +880,25 @@ static DWORD WINAPI host_thread(LPVOID arg)
     while (gen == g_host_gen && g_listen != INVALID_SOCKET) {
         SOCKET c = tcp_open(&g_relay, 4000);
         DWORD quiet = GetTickCount();
+        int have = 0;
         if (c != INVALID_SOCKET && send_all(c, RELAY_TAG " HOST\n", (int)strlen(RELAY_TAG " HOST\n"))
-            && read_line(c, line, sizeof line, 5000) == 1 && !strncmp(line, "OK ", 3)) {
+            && read_line(c, line, sizeof line, 5000, &have) == 1 && !strncmp(line, "OK ", 3)) {
             g_relay_pub = inet_addr(line + 3);
             if (g_relay_pub == INADDR_NONE)
                 g_relay_pub = 0;
             g_ctl = c;
             logf_("room relay: hosting as %s", ipstr(g_relay_pub, a));
             while (gen == g_host_gen && g_listen != INVALID_SOCKET) {
-                int r = read_line(c, line, sizeof line, 1000);
-                if (r < 0)
+                int r = read_line(c, line, sizeof line, 1000, &have);
+                if (r < 0) {
+                    logf_("room relay: control connection lost (%d)", WSAGetLastError());
                     break;
+                }
                 if (r == 0) {
-                    if (GetTickCount() - quiet > 60000)      /* the server pings every 20 s */
+                    if (GetTickCount() - quiet > 60000) {    /* the server pings every 20 s */
+                        logf_("room relay: server silent, reconnecting");
                         break;
+                    }
                     continue;
                 }
                 quiet = GetTickCount();
@@ -900,8 +911,10 @@ static DWORD WINAPI host_thread(LPVOID arg)
                             CloseHandle(h);
                         else
                             HeapFree(GetProcessHeap(), 0, o);
-                    } else if (o) {
-                        HeapFree(GetProcessHeap(), 0, o);
+                    } else {
+                        logf_("room relay: bad request '%s'", line);
+                        if (o)
+                            HeapFree(GetProcessHeap(), 0, o);
                     }
                 }
             }
@@ -916,9 +929,47 @@ static DWORD WINAPI host_thread(LPVOID arg)
 }
 
 /* ---------- hooked exports ---------- */
+/* The engine learns that the server is there (HELLO_ACK) only when the game reads its socket. A
+ * game that sends before its first read would be told "no hole punching server" and keep sending
+ * plainly. So, for the first seconds after the socket is bound, give the answer a moment to arrive
+ * and take it — only control packets at the head of the queue; a game packet is never touched. */
+static DWORD g_t_bind;
+
+static void await_hello(SOCKET s)
+{
+    DWORD end = GetTickCount() + 400;
+    char tmp[HDR + 4 + MAXPKT + 64];
+    while (!g_hello_ok) {
+        struct sockaddr_in src;
+        fd_set r;
+        struct timeval tv;
+        int sl = sizeof src, n, left = (int)(end - GetTickCount());
+        if (left <= 0)
+            break;
+        FD_ZERO(&r);
+        FD_SET(s, &r);
+        tv.tv_sec = 0;
+        tv.tv_usec = left * 1000;
+        if (select(0, &r, NULL, NULL, &tv) <= 0)
+            break;
+        n = real_recvfrom(s, tmp, sizeof tmp, MSG_PEEK, (struct sockaddr *)&src, &sl);
+        if (n < HDR || memcmp(tmp, "RKP2", 4) != 0 || (unsigned char)tmp[4] != T_HELLO_ACK)
+            break;
+        sl = sizeof src;
+        n = real_recvfrom(s, tmp, sizeof tmp, 0, (struct sockaddr *)&src, &sl);
+        if (n >= HDR) {
+            EnterCriticalSection(&g_cs);
+            handle_ctl(tmp, n, &src, tmp, sizeof tmp);
+            LeaveCriticalSection(&g_cs);
+        }
+    }
+}
+
 int WINAPI p_sendto(SOCKET s, const char *buf, int len, int flags, const struct sockaddr *to, int tolen)
 {
     iop_ensure();
+    if (g_enabled && s == g_sock && !g_hello_ok && GetTickCount() - g_t_bind < 4000)
+        await_hello(s);
     return h_sendto(s, buf, len, flags, to, tolen);
 }
 
@@ -930,8 +981,12 @@ int WINAPI p_recvfrom(SOCKET s, char *buf, int len, int flags, struct sockaddr *
 
 int WINAPI p_bind(SOCKET s, const struct sockaddr *addr, int len)
 {
+    int r;
     iop_ensure();
-    return h_bind(s, addr, len);
+    r = h_bind(s, addr, len);
+    if (r == 0 && s == g_sock)
+        g_t_bind = GetTickCount();
+    return r;
 }
 
 int WINAPI p_listen(SOCKET s, int backlog)
@@ -971,7 +1026,7 @@ int WINAPI p_connect(SOCKET s, const struct sockaddr *name, int len)
     const struct sockaddr_in *a = (const struct sockaddr_in *)name;
     char line[96], ip[20];
     SOCKET q;
-    int i, yes = 0;
+    int i, yes = 0, have = 0;
     iop_ensure();
     if (!g_enabled || g_relay.sin_family != AF_INET || !name || len < (int)sizeof *a || a->sin_family != AF_INET
         || ntohs(a->sin_port) != ROOM_PORT || is_local(a->sin_addr.s_addr) || !is_stream(s))
@@ -980,7 +1035,8 @@ int WINAPI p_connect(SOCKET s, const struct sockaddr *name, int len)
     q = tcp_open(&g_relay, 2500);
     if (q != INVALID_SOCKET) {
         _snprintf(line, sizeof line, RELAY_TAG " ASK %s\n", ip);
-        yes = send_all(q, line, (int)strlen(line)) && read_line(q, line, sizeof line, 3000) == 1 && !strcmp(line, "YES");
+        yes = send_all(q, line, (int)strlen(line)) && read_line(q, line, sizeof line, 3000, &have) == 1
+            && !strcmp(line, "YES");
         closesocket(q);
     }
     if (!yes) {
@@ -991,7 +1047,9 @@ int WINAPI p_connect(SOCKET s, const struct sockaddr *name, int len)
     if (real_connect(s, (const struct sockaddr *)&g_relay, sizeof g_relay) != 0)
         return SOCKET_ERROR;
     _snprintf(line, sizeof line, RELAY_TAG " JOIN %s\n", ip);
-    if (!send_all(s, line, (int)strlen(line)) || read_line(s, line, sizeof line, 12000) != 1 || strncmp(line, "OK ", 3)) {
+    have = 0;
+    if (!send_all(s, line, (int)strlen(line)) || read_line(s, line, sizeof line, 12000, &have) != 1
+        || strncmp(line, "OK ", 3)) {
         logf_("room: relay to host %s failed", ip);
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
