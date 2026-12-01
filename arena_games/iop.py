@@ -294,6 +294,31 @@ class ImpactOfPower(GameModule):
         shutil.copy2(path, target)
         return target
 
+    def _exit_records(self) -> list:
+        """원본 진단 기록(게임 실행·종료 코드·자동 저장한 분석 ZIP)에서 최근 것 — 게임이 튕긴 원인 추적용."""
+        out = []
+        root = self.base_dir / "diagnostics"
+        try:
+            runs = sorted((d for d in root.iterdir() if d.is_dir()), key=lambda d: d.stat().st_mtime)[-2:]
+        except OSError:
+            return out
+        keep = ("launch_requested", "offline_launch", "launch_ready", "game_exited", "automatic_crash_report",
+                "launch_error", "replay_section_checked", "replay_saved", "replay_finalize_error", "diagnostic_error")
+        for run in runs:
+            try:
+                lines = (run / "launcher.jsonl").read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                lines = []
+            picked = [ln for ln in lines if any(f'"event": "{k}"' in ln for k in keep)][-12:]
+            if picked:
+                out.append(f"[진단 {run.name}]\n" + "\n".join(ln[:600] for ln in picked))
+            for f in sorted(run.glob("exit-*.json"))[-3:]:
+                out.append(f"[{f.name}] " + f.read_text(encoding="utf-8", errors="replace").replace("\n", " ")[:400])
+            dumps = [f"{f.name} ({f.stat().st_size:,}B)" for f in run.glob("*.dmp")]
+            if dumps:
+                out.append("덤프: " + ", ".join(dumps))
+        return out
+
     def replay_summary(self, path) -> tuple[dict, str]:
         """.ioprep 요약: 경기 키 = 지도·참가자·시작 틱·명령 수 대신 모든 PC 에서 같은 값(지도 해시·참가자·길이)."""
         import hashlib
@@ -368,6 +393,7 @@ class ImpactOfPower(GameModule):
                 tail = hp.log_tail(game)
                 if tail:
                     out.append("iopp2p.log: " + tail.replace("\n", " | "))
+            out.extend(self._exit_records())
         except Exception as exc:  # noqa: BLE001
             out.append(f"진단 수집 오류: {exc!r}")
         logs = self.base_dir / "diagnostics"

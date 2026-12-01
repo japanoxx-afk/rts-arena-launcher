@@ -413,10 +413,25 @@ int WINAPI p_sendto(SOCKET s, const char *buf, int len, int flags, const struct 
     return h_sendto(s, buf, len, flags, to, tolen);
 }
 
+/* iop.exe calls recvfrom with an UNINITIALISED *fromlen (0x493110: "push ecx" only reserves the
+ * slot). The engine copies min(*fromlen, 16) bytes, so a negative leftover value would copy a
+ * huge block over the game's memory. Give the engine a proper length and copy the address
+ * ourselves; the game's buffer is a sockaddr_in. */
 int WINAPI p_recvfrom(SOCKET s, char *buf, int len, int flags, struct sockaddr *from, int *fromlen)
 {
+    struct sockaddr_in a;
+    int al = sizeof a, r;
     iop_ensure();
-    return h_recvfrom(s, buf, len, flags, from, fromlen);
+    if (!g_enabled || s != g_sock)
+        return real_recvfrom(s, buf, len, flags, from, fromlen);
+    memset(&a, 0, sizeof a);
+    r = h_recvfrom(s, buf, len, flags, (struct sockaddr *)&a, &al);
+    if (r >= 0 && from) {
+        memcpy(from, &a, sizeof a);
+        if (fromlen)
+            *fromlen = sizeof a;
+    }
+    return r;
 }
 
 int WINAPI p_bind(SOCKET s, const struct sockaddr *addr, int len)
