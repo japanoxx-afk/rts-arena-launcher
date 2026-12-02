@@ -67,10 +67,17 @@ class ProgressWindowTest(unittest.TestCase):
         self.w.cancel()
         self.assertEqual(self.cancelled, [1])
         self.assertFalse(self.w.cancel_btn.enabled)
-        self.w.withdraw()                                              # 창을 닫아도 작업은 계속 (숨기기)
-        self.assertEqual(self.w.state(), "withdrawn")
-        self.w.show()
-        self.assertNotEqual(self.w.state(), "withdrawn")
+        # 실제 런처처럼 부모 창이 보이는 상태에서 (Windows 는 숨긴 부모의 transient 창을 다시 보여 주지 않는다)
+        _root.deiconify()
+        try:
+            self.w.withdraw()                                          # 창을 닫아도 작업은 계속 (숨기기)
+            _root.update()
+            self.assertEqual(self.w.state(), "withdrawn")
+            self.w.show()
+            _root.update()
+            self.assertNotEqual(self.w.state(), "withdrawn")
+        finally:
+            _root.withdraw()
 
 
 if __name__ == "__main__":
