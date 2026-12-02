@@ -139,7 +139,28 @@
 - 서버(rtsarena `arena/online.py`, `deploy/ONLINE.md`)가 각 게임 서버 상태 JSON(`<KEY>_ONLINE_URL`, 키 `online`)을 모아 준다.
 - **새 게임 추가 조건**: 게임 모듈에 `server_key`(= rtsarena 키) 지정 + 게임 서버가 `{"online": n}` JSON 을 주고 rtsarena 스택에
   `<KEY>_ONLINE_URL` 추가. `tests/test_presence.py` 가 모든 모듈의 server_key 를 검사한다.
-  현재: rhakmu→rakmu(server 0.9025 /online 필요, new-rakum PR #37), wanggeon→wanggun(/healthz sessions), cheonmyeong2→samchun(/healthz).
+  현재: rhakmu→rakmu(server 0.9025 /online 필요, new-rakum PR #37), wanggeon→wanggun(/healthz sessions), cheonmyeong2→samchun(/healthz),
+  iop→iop(iop 스택 /healthz 6308 — rtsarena 스택에 `IOP_ONLINE_URL` 이 있어야 보인다. rtsarena compose 기본값에 넣음, arena 0.3.0).
+
+## 채팅 (상단 `● 접속 중 N명 · 채팅` 을 누르면 열림, 2026-12-03 사용자 지시)
+
+- `arena_core/chat.py` ↔ rtsarena `/api/chat` (arena 0.3.0, `arena/chat.py`, deploy/ONLINE.md). 주소 = `arena.json` 의 `chat_url` 또는 `site_url` + `/api/chat`.
+  글은 서버 메모리에 최근 200개만. 쓰려면 접속자(presence 하트비트를 보낸 익명 설치 ID)여야 한다. 계정·이름은 보내지 않는다.
+- 닉네임은 무작위(`chat.nickname` — 형용사 + 동물 + 숫자, settings.json `chat_nick`, 16자 이하). 채팅 창 [닉네임 다시 뽑기].
+- 알림 글: `enter` = 통합런처에서 게임을 멀티로 실행했을 때 런처가 보냄 (`on_play`, action 이 `single` 이 아니면 — 새 게임도 자동),
+  `room` = rtsarena 가 게임 서버 상태 JSON 의 `rooms` 가 늘어난 것을 보고 직접 남김 (게임 서버는 고칠 것 없음, 누가 만들었는지는 모름).
+- 채팅 창이 열려 있으면 3초, 아니면 12초마다 읽는다. 새 글 수는 상단 표시에, 트레이에 숨어 있을 때는 풍선 알림으로 (설정 `tray_notify`).
+- 화면은 `arena.ChatWindow`. 스레드 → 화면은 `app.events.put(("call", fn))`. 시험: `tests/test_chat.py`.
+
+## 트레이 아이콘 (2026-12-03 사용자 지시)
+
+- 창을 닫을 때 트레이로 남길지 묻는다 (`arena.ask_close`, [다음부터 묻지 않기] → settings `close_action` = tray / exit / 없음=묻기).
+  상단 ⚙ 메뉴에서 바꿀 수 있다 (닫을 때 동작·알림·지금 트레이로 보내기).
+- `arena_core/tray.py`: 추가 라이브러리 없이 Win32(ctypes) — 자기 스레드의 숨은 창 + Shell_NotifyIcon. 왼쪽 클릭 = 열기,
+  오른쪽 클릭 = 메뉴(열기·채팅·알림·종료), 풍선 클릭 = 채팅. 아이콘은 창이 숨어 있을 때만 뜬다. 아이콘을 못 띄우면 숨기지 않고 종료한다.
+- 통합런처를 한 번 더 실행하면 트레이에 숨어 있던 창을 다시 보여 주고 새 프로세스는 끝난다 (`tray.find_and_show`, 숨어 있을 때만 —
+  자체 업데이트로 다시 시작할 때는 걸리지 않는다). 트레이에 있어도 접속자·채팅·리플레이 업로드 등은 계속 돈다.
+- self-test(`--self-test`)가 exe 안에서 트레이 창이 만들어지는지 확인한다.
 
 ## P2P 게임 포트 (방장 PC 로 직접 접속하는 게임 — 새 게임도 똑같이)
 

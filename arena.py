@@ -20,13 +20,14 @@ from pathlib import Path
 from tkinter import ttk
 
 from arena_core import ARENA_NAME, ARENA_VERSION, DISCORD_URL, YOUTUBE_URL
-from arena_core import portmap, presence, reporter, updater
+from arena_core import chat as chatmod
+from arena_core import portmap, presence, reporter, tray, updater
 from arena_core.installer import extract, find_dir_with, game_target
 from arena_core.net import Cancelled, download
 from arena_core.paths import app_data_dir, asset, default_install_root
 from arena_core.settings import Settings
 from arena_games import MODULES, NotReady
-from arena_ui import (C, FlatButton, ProgressWindow, Tooltip, alert, ask_folder, ask_text, choose,
+from arena_ui import (C, Dialog, FlatButton, ProgressWindow, Tooltip, alert, ask_folder, ask_text, choose,
                       confirm, font)
 
 
@@ -97,6 +98,16 @@ class ArenaApp(tk.Tk):
                                           presence.install_id(self.settings),
                                           lambda: (self.current.id, list(self.running)))
         self.presence.start()
+        # 채팅 (상단 '접속 중' 을 누르면 열림): 닉네임은 무작위, 배틀넷 접속·방 생성 알림도 여기에 나온다
+        self.chat = chatmod.Chat(self._chat_url, presence.install_id(self.settings),
+                                 lambda: chatmod.nickname(self.settings))
+        self.chat.start()
+        self.chat_window = None
+        # 트레이 아이콘: 창을 닫을 때 트레이로 남길 수 있다 (설정 close_action: 없음=묻기 / tray / exit)
+        self.tray = tray.Tray(asset("app.ico"), ARENA_NAME, self.show_from_tray, self._tray_menu,
+                              lambda fn: self.events.put(("call", fn)), on_balloon=self.open_chat)
+        self.tray.start()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(1500, self._refresh_online)
 
     # ── 기본 골격 ─────────────────────────────────────────
@@ -161,8 +172,13 @@ class ArenaApp(tk.Tk):
                                            weight="normal", padx=12, pady=6,
                                            command=self.on_check_arena_update)
         self.arena_update_btn.pack(side="right")
-        self.online_lbl = tk.Label(top, text="", bg=C["top"], fg=C["green"], font=font(9, "bold"))
-        Tooltip(self.online_lbl, "지금 통합런처를 켜 둔 사람 수 (30초마다 갱신)")
+        self.online_lbl = tk.Label(top, text="", bg=C["top"], fg=C["green"], font=font(9, "bold"), cursor="hand2")
+        self.online_lbl.bind("<ButtonRelease-1>", lambda e: self.open_chat())
+        Tooltip(self.online_lbl, "지금 통합런처를 켜 둔 사람 수 — 누르면 채팅 창이 열립니다")
+        gear = FlatButton(top, text="⚙", variant="ghost", size=11, weight="normal", padx=10, pady=5,
+                          command=lambda: self._app_menu(gear))
+        gear.pack(side="right", padx=(0, 4))
+        Tooltip(gear, "통합런처 설정 (닫을 때 동작 · 채팅 알림 · 닉네임)")
         b = FlatButton(top, text="⚠  문제 보내기", variant="ghost", size=9, weight="normal", padx=12, pady=6,
                        command=lambda: self.open_report())
         b.pack(side="right")
@@ -541,7 +557,12 @@ class ArenaApp(tk.Tk):
         try:
             while True:
                 ev = self.events.get_nowait()
-                if ev[0] == "progress":
+                if ev[0] == "call":                    # 다른 스레드(트레이)가 화면 스레드에서 실행해 달라고 넘긴 함수
+                    try:
+                        ev[1]()
+                    except Exception:  # noqa: BLE001
+                        reporter.log.exception("화면 동작 실패")
+                elif ev[0] == "progress":
                     _, d, t, msg = ev
                     if self.task_window is not None:
                         self.task_window.update_progress(d, t, msg)
@@ -737,6 +758,8 @@ class ArenaApp(tk.Tk):
             return
         self.running[m.id] = handle
         self.presence.poke()
+        if action != "single":                         # 채팅 창에 '○○ 님이 △△ 배틀넷에 접속했습니다'
+            self.after(1500, lambda gid=m.id: self.chat.enter(gid))   # 접속자 알림(하트비트)이 먼저 가야 서버가 받는다
         self._open_p2p_ports(m)
         self.status.set(f"{m.name} {label} 실행 중 — 게임을 종료하면 다시 시작할 수 있습니다.")
         self.render()
@@ -901,7 +924,10 @@ class ArenaApp(tk.Tk):
         p = getattr(self, "presence", None)
         if p is not None:
             n = p.launcher_online()
-            self.online_lbl.config(text=f"●  접속 중 {n}명" if n is not None else "")
+            new = self.chat.unread() if getattr(self, "chat", None) else 0
+            self.online_lbl.config(text="" if n is None else f"●  접속 중 {n}명 · 채팅" + (f" (새 글 {new})" if new else ""),
+                                   fg=C["gold"] if new else C["green"])
+            self._chat_notify(n)
             for m in self.modules:
                 badge = self.tile_badges.get(m.id)
                 v = p.server_online(m.online_key()) if m.online_key() else None
@@ -922,7 +948,106 @@ class ArenaApp(tk.Tk):
         if schedule:
             self.after(2000, self._refresh_online)
 
+    # ── 채팅 ─────────────────────────────────────────────
+    def _chat_url(self):
+        c = self.catalog or {}
+        return c.get("chat_url") or (c.get("site_url") or "https://akansas.synology.me").rstrip("/") + "/api/chat"
+
+    def open_chat(self):
+        if self.state() == "withdrawn":
+            self.show_from_tray()
+        w = self.chat_window
+        if w is not None and w.winfo_exists():
+            w.deiconify()
+            w.lift()
+            w.entry.focus_set()
+            return
+        self.chat_window = ChatWindow(self)
+
+    def _chat_notify(self, online):
+        """트레이에 숨어 있을 때: 새 글·알림을 풍선으로, 아이콘 설명에 접속자 수."""
+        fresh = self.chat.take_fresh()
+        if not self.tray.visible:
+            return
+        self.tray.set_tooltip(ARENA_NAME + (f" — 접속 중 {online}명" if online is not None else ""))
+        w = self.chat_window
+        if w is not None and w.winfo_exists() and w.state() == "normal":      # 채팅 창을 보고 있으면 알릴 것 없음
+            return
+        if fresh and self.settings.get("tray_notify", True):
+            m = fresh[-1]
+            more = f" (외 {len(fresh) - 1}개)" if len(fresh) > 1 else ""
+            self.tray.balloon("RTS-Arena 채팅" + more, m["text"] if m["kind"] != "chat" else f"{m['nick']}: {m['text']}")
+
+    # ── 닫기 / 트레이 ────────────────────────────────────
+    def on_close(self):
+        """창 닫기: 처음에는 트레이로 남길지 묻는다 (설정 close_action). 트레이를 못 쓰면 그냥 끈다."""
+        action = self.settings.get("close_action")
+        if not self.tray.hwnd:
+            action = "exit"
+        if action not in ("tray", "exit"):
+            action, remember = ask_close(self)
+            if action is None:
+                return
+            if remember:
+                self.settings.set("close_action", action)
+        if action == "tray" and self.to_tray():
+            return
+        self.destroy()
+
+    def to_tray(self) -> bool:
+        if not self.tray.show():
+            return False
+        self.withdraw()
+        if not self.settings.get("tray_tip_shown"):
+            self.settings.set("tray_tip_shown", True)
+            self.tray.balloon(ARENA_NAME, "트레이에서 계속 실행 중입니다. 아이콘을 누르면 다시 열립니다.")
+        return True
+
+    def show_from_tray(self):
+        self.tray.hide()
+        self.deiconify()
+        self.lift()
+        try:
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def _toggle(self, key, default=True):
+        self.settings.set(key, not self.settings.get(key, default))
+
+    def _tray_menu(self):
+        """트레이 아이콘 오른쪽 클릭 메뉴 [(글, 함수, 체크)]."""
+        return [("RTS-Arena 열기", self.show_from_tray, None),
+                ("채팅 열기", self.open_chat, None),
+                (None, None, None),
+                ("새 글·방 알림 표시", lambda: self._toggle("tray_notify"), bool(self.settings.get("tray_notify", True))),
+                (None, None, None),
+                ("종료", self.destroy, None)]
+
+    def _app_menu(self, btn):
+        menu = tk.Menu(self, tearoff=0, bg=C["card"], fg=C["text"], activebackground=C["blue"],
+                       activeforeground="#fff", font=font(10), bd=0)
+        self._close_var = tk.StringVar(value=self.settings.get("close_action") or "ask")
+        sub = tk.Menu(menu, tearoff=0, bg=C["card"], fg=C["text"], activebackground=C["blue"],
+                      activeforeground="#fff", font=font(10), bd=0)
+        for value, label in (("ask", "매번 묻기"), ("tray", "트레이 아이콘으로 남기기"), ("exit", "종료하기")):
+            sub.add_radiobutton(label=label, value=value, variable=self._close_var,
+                                command=lambda v=value: self.settings.set("close_action", None if v == "ask" else v))
+        menu.add_cascade(label="창을 닫을 때", menu=sub)
+        self._notify_var = tk.BooleanVar(value=bool(self.settings.get("tray_notify", True)))
+        menu.add_checkbutton(label="트레이에 있을 때 새 글·방 알림 표시", variable=self._notify_var,
+                             command=lambda: self.settings.set("tray_notify", self._notify_var.get()))
+        menu.add_separator()
+        menu.add_command(label="채팅 열기", command=self.open_chat)
+        menu.add_command(label="지금 트레이로 보내기", command=self.to_tray,
+                         state="normal" if self.tray.hwnd else "disabled")
+        menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+
     def destroy(self):
+        if getattr(self, "tray", None):
+            self.tray.stop()
+        if getattr(self, "chat", None):
+            self.chat.stop()
         if getattr(self, "presence", None):
             self.presence.stop()
         portmap.close_ports()
@@ -932,6 +1057,165 @@ class ArenaApp(tk.Tk):
             except Exception:
                 pass
         super().destroy()
+
+def ask_close(master):
+    """창을 닫을 때: (동작 'tray'|'exit'|None, 다음부터 묻지 않기)."""
+    d = Dialog(master, "RTS-Arena 닫기")
+    d.heading("트레이 아이콘으로 남길까요?",
+              "트레이에 남기면 창만 닫히고 통합런처는 계속 켜져 있습니다.\n"
+              "채팅 새 글·방 생성 알림을 받고, 아이콘을 누르면 바로 다시 열립니다.")
+    remember = tk.BooleanVar(value=False)
+    tk.Checkbutton(d.body, text="다음부터 묻지 않기 (⚙ 메뉴에서 바꿀 수 있습니다)", variable=remember, bg=C["panel"],
+                   fg=C["muted"], selectcolor=C["card"], activebackground=C["panel"], activeforeground=C["text"],
+                   font=font(9), anchor="w", bd=0, highlightthickness=0).pack(fill="x", pady=(14, 0))
+    d.add_button("취소", lambda: d.done(None))
+    d.add_button("종료", lambda: d.done("exit"))
+    d.add_button("트레이로 남기기", lambda: d.done("tray"), "primary")
+    d.bind("<Return>", lambda e: d.done("tray"))
+    return d.run(), remember.get()
+
+
+class ChatWindow(tk.Toplevel):
+    """채팅 창 — 통합런처를 켜 둔 사람끼리의 대화 + 알림 글(배틀넷 접속·방 생성). 닉네임은 무작위."""
+
+    def __init__(self, app):
+        super().__init__(app, bg=C["panel"])
+        self.app, self.chat = app, app.chat
+        self.title("RTS-Arena 채팅")
+        self.geometry(f"{app.px(480)}x{app.px(560)}")
+        self.minsize(app.px(360), app.px(320))
+        try:
+            self.iconbitmap(str(asset("app.ico")))
+        except tk.TclError:
+            pass
+
+        head = tk.Frame(self, bg=C["panel"], padx=16, pady=12)
+        head.pack(fill="x")
+        tk.Label(head, text="채팅", bg=C["panel"], fg=C["text"], font=font(14, "bold")).pack(side="left")
+        self.count = tk.Label(head, text="", bg=C["panel"], fg=C["green"], font=font(9, "bold"))
+        self.count.pack(side="left", padx=10)
+        b = FlatButton(head, text="닉네임 다시 뽑기", command=self.reroll, size=9, weight="normal", padx=10, pady=4)
+        b.pack(side="right")
+        Tooltip(b, "닉네임은 무작위로 정해집니다. 누르면 새로 뽑습니다.")
+        self.nick = tk.Label(head, text="", bg=C["panel"], fg=C["blue_hi"], font=font(10, "bold"))
+        self.nick.pack(side="right", padx=8)
+
+        foot = tk.Frame(self, bg=C["panel"], padx=16, pady=12)
+        foot.pack(fill="x", side="bottom")
+        self.note = tk.Label(foot, text="", bg=C["panel"], fg=C["muted"], font=font(9), anchor="w")
+        self.note.pack(fill="x", side="bottom", pady=(6, 0))
+        self.send_btn = FlatButton(foot, text="보내기", command=self.send, variant="primary", padx=16, pady=7)
+        self.send_btn.pack(side="right", padx=(8, 0))
+        self.var = tk.StringVar()
+        self.entry = tk.Entry(foot, textvariable=self.var, bg=C["card"], fg=C["text"], insertbackground=C["text"],
+                              relief="flat", font=font(11), highlightthickness=1, highlightbackground=C["line"],
+                              highlightcolor=C["blue"])
+        self.entry.pack(side="left", fill="x", expand=True, ipady=6)
+        self.entry.bind("<Return>", lambda e: self.send())
+        self.var.trace_add("write", lambda *a: len(self.var.get()) > chatmod.MAX_TEXT
+                           and self.var.set(self.var.get()[:chatmod.MAX_TEXT]))
+
+        body = tk.Frame(self, bg=C["panel"], padx=16)
+        body.pack(fill="both", expand=True)
+        scroll = ttk.Scrollbar(body, orient="vertical", style="Arena.Vertical.TScrollbar")
+        self.text = tk.Text(body, bg=C["card"], fg=C["text"], relief="flat", font=font(10), wrap="word",
+                            state="disabled", padx=12, pady=10, highlightthickness=0, cursor="arrow",
+                            yscrollcommand=scroll.set, spacing1=3, spacing3=3)
+        scroll.config(command=self.text.yview)
+        scroll.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.tag_configure("time", foreground=C["dim"], font=font(8))
+        self.text.tag_configure("nick", foreground=C["blue_hi"], font=font(10, "bold"))
+        self.text.tag_configure("me", foreground=C["green"], font=font(10, "bold"))
+        self.text.tag_configure("enter", foreground=C["gold"])
+        self.text.tag_configure("room", foreground=C["green"])
+        self.text.tag_configure("empty", foreground=C["dim"], justify="center", spacing1=40)
+
+        self._seen = -1
+        self._busy = False
+        self.chat.active = True
+        self.chat.poke()
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda e: self.close())
+        self.entry.focus_set()
+        self._tick()
+
+    def close(self):
+        self.chat.active = False
+        self.app.chat_window = None
+        self.destroy()
+
+    def reroll(self):
+        chatmod.nickname(self.app.settings, new=True)
+        self._seen = -1
+
+    def send(self):
+        text = self.var.get().strip()
+        if not text or self._busy:
+            return
+        self._busy = True
+        self.var.set("")
+        self.send_btn.set_enabled(False)
+
+        def work():
+            try:
+                self.chat.send(text)
+                err = ""
+            except chatmod.ChatError as exc:
+                err = str(exc)
+            self.app.events.put(("call", lambda: self._sent(text, err)))
+        threading.Thread(target=work, name="chat-send", daemon=True).start()
+
+    def _sent(self, text, err):
+        if not self.winfo_exists():
+            return
+        self._busy = False
+        self.send_btn.set_enabled(True)
+        if err:
+            self.var.set(text)                     # 못 보낸 글은 다시 채워 둔다
+            self.note.config(text=err, fg=C["red"])
+            self.after(4000, lambda: self.winfo_exists() and self._note())
+        self.entry.focus_set()
+
+    def _note(self):
+        self.note.config(text=self.chat.error or "Enter = 보내기 · 글은 서버에 저장되지 않고 최근 것만 보입니다",
+                         fg=C["red"] if self.chat.error else C["muted"])
+
+    def _tick(self):
+        if not self.winfo_exists():
+            return
+        n = self.app.presence.launcher_online()
+        self.count.config(text=f"●  접속 중 {n}명" if n is not None else "")
+        if self.chat.version != self._seen:
+            self._seen = self.chat.version
+            self.nick.config(text=chatmod.nickname(self.app.settings))
+            self._render()
+            self._note()
+        if self.state() == "normal":
+            self.chat.mark_read()
+            self._seen = self.chat.version
+        self.after(400, self._tick)
+
+    def _render(self):
+        rows = self.chat.snapshot()
+        t = self.text
+        bottom = t.yview()[1] >= 0.999
+        t.config(state="normal")
+        t.delete("1.0", "end")
+        if not rows:
+            t.insert("end", "아직 글이 없습니다. 먼저 인사해 보세요.", "empty")
+        for m in rows:
+            t.insert("end", time.strftime("%H:%M  ", time.localtime(m["t"])), "time")
+            if m["kind"] == "chat":
+                t.insert("end", m["nick"], "me" if m["mine"] else "nick")
+                t.insert("end", "  " + m["text"] + "\n")
+            else:
+                t.insert("end", ("▶ " if m["kind"] == "enter" else "★ ") + m["text"] + "\n",
+                         "enter" if m["kind"] == "enter" else "room")
+        t.config(state="disabled")
+        if bottom:
+            t.see("end")
+
 
 class ReplayWindow(tk.Toplevel):
     """리플레이 목록 (최신순). 더블클릭 또는 '재생' = 게임 화면으로 재생."""
@@ -1252,6 +1536,15 @@ def self_test(out_path):
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["iop_error"] = repr(exc)
+    try:                                              # 트레이 아이콘 창 (Win32) 이 exe 안에서 만들어지는지
+        t = tray.Tray(asset("app.ico"), ARENA_NAME, lambda: None, lambda: [], lambda fn: fn())
+        result["tray"] = bool(t.start()) and bool(t._icon)
+        result["tray_icon_shown"] = t.show()           # 작업 표시줄이 없는 CI 에서는 False 일 수 있다 (참고용)
+        t.stop()
+        result["ok"] = bool(result["ok"] and (result["tray"] or os.name != "nt"))
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["tray_error"] = repr(exc)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     return 0 if result["ok"] else 1
@@ -1283,6 +1576,8 @@ def main():
         except Exception:
             pass
     relaunch_as_admin()
+    if tray.find_and_show():          # 이미 켜져 트레이에 숨어 있음 → 그 창을 다시 보여 주고 끝낸다
+        return
     reporter.setup_logging()
     reporter.log.info("RTS-Arena %s start (frozen=%s)", ARENA_VERSION, getattr(sys, "frozen", False))
     updater.cleanup_old_binaries()
