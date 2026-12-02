@@ -16,6 +16,7 @@ import time
 import tkinter as tk
 import traceback
 import webbrowser
+from pathlib import Path
 from tkinter import ttk
 
 from arena_core import ARENA_NAME, ARENA_VERSION, DISCORD_URL, YOUTUBE_URL
@@ -25,7 +26,7 @@ from arena_core.net import Cancelled, download
 from arena_core.paths import app_data_dir, asset, default_install_root
 from arena_core.settings import Settings
 from arena_games import MODULES, NotReady
-from arena_ui import (C, FlatButton, Tooltip, alert, ask_folder, ask_text, choose,
+from arena_ui import (C, FlatButton, ProgressWindow, Tooltip, alert, ask_folder, ask_text, choose,
                       confirm, font)
 
 
@@ -74,6 +75,7 @@ class ArenaApp(tk.Tk):
         self.modules.sort(key=lambda m: rank.get(m.id, len(rank) + MODULES.index(type(m))))
         self.images = {}
         self.events = queue.Queue()
+        self.task_window = None                         # 진행 창 (설치 등)
         self.busy = False
         self.cancel_flag = False
         self.running = {}                 # game_id -> Popen (게임 실행 중)
@@ -502,9 +504,13 @@ class ArenaApp(tk.Tk):
             alert(self, title, msg, "ok")
 
     # ── 백그라운드 작업 ───────────────────────────────────
-    def run_task(self, label, fn, done=None, show_progress=True):
-        """fn(progress, cancelled)을 스레드에서 실행하고 결과를 UI 스레드로 전달."""
+    def run_task(self, label, fn, done=None, show_progress=True, window=None):
+        """fn(progress, cancelled)을 스레드에서 실행하고 결과를 UI 스레드로 전달.
+        window = {"title", "steps", "subtitle"} 이면 진행 창도 띄운다 (설치처럼 오래 걸리는 작업)."""
         if self.busy:
+            if self.task_window is not None:
+                self.task_window.show()
+                return
             alert(self, "작업 중", "다른 작업이 진행 중입니다. 잠시 후 다시 시도하세요.", "warn")
             return
         self.busy = True
@@ -512,6 +518,10 @@ class ArenaApp(tk.Tk):
         self.status.set(label)
         if show_progress:
             self._show_progress(True)
+        if window:
+            self.task_window = ProgressWindow(self, window["title"], window.get("steps", ()),
+                                              on_cancel=self._request_cancel, subtitle=window.get("subtitle", ""))
+            self.task_window.update_progress(0, 0, label)
         self.render()
 
         def progress(doneb, total, msg=None):
@@ -533,6 +543,8 @@ class ArenaApp(tk.Tk):
                 ev = self.events.get_nowait()
                 if ev[0] == "progress":
                     _, d, t, msg = ev
+                    if self.task_window is not None:
+                        self.task_window.update_progress(d, t, msg)
                     if msg:
                         self.status.set(msg)
                     if t:
@@ -544,6 +556,9 @@ class ArenaApp(tk.Tk):
                     _, cb, result, exc = ev
                     self.busy = False
                     self._show_progress(False)
+                    if self.task_window is not None:
+                        self.task_window.close()
+                        self.task_window = None
                     if isinstance(exc, Cancelled):
                         self.status.set("취소했습니다. 다시 시도하면 이어서 받습니다.")
                     elif exc is not None:
@@ -582,6 +597,8 @@ class ArenaApp(tk.Tk):
     def _request_cancel(self):
         self.cancel_flag = True
         self.status.set("취소하는 중…")
+        if self.task_window is not None and not self.task_window.cancelled:
+            self.task_window.cancel()
 
     # ── 시작 시 점검 ──────────────────────────────────────
     def _startup_checks(self):
@@ -645,14 +662,17 @@ class ArenaApp(tk.Tk):
             return
 
         def work(progress, cancelled):
-            from pathlib import Path
             zip_path = app_data_dir() / "downloads" / f"{m.id}_setup.zip"
-            progress(0, 0, f"{m.name} 설치본 받는 중…")
+            part = zip_path.with_name(zip_path.name + ".part")
+            resumed = part.stat().st_size if part.exists() else 0
+            progress(0, 0, f"{m.name} 설치본 받는 중…" + (f" (이어 받기: {resumed / 2**20:,.0f} MB 받아 둔 것부터)"
+                                                         if resumed else ""))
             download(url, zip_path, progress, cancelled, expect_zip=True)
             target, top = game_target(zip_path, Path(root), m.fallback_folder)   # rtsarena\<게임 폴더>
             progress(0, 0, f"압축 해제 중… ({target})")
             extract(zip_path, target, lambda d, t: progress(d, t, None), cancelled, strip=top)
             search_from = target
+            progress(0, 0, "게임 파일 확인 중…")
             game_dir = find_dir_with(search_from, m.required_files)
             if not game_dir:
                 raise RuntimeError("압축은 풀었지만 게임 실행 파일(" + ", ".join(m.required_files) +
@@ -665,7 +685,11 @@ class ArenaApp(tk.Tk):
             m.attach(self)              # 엔진(리플레이 기록 등) 시작
             alert(self, "설치 완료", f"{m.name} 설치가 끝났습니다.\n\n설치 위치: {d}", "ok")
 
-        self.run_task(f"{m.name} 설치 준비 중…", work, installed)
+        self.run_task(f"{m.name} 설치 준비 중…", work, installed,
+                      window={"title": f"{m.name} 설치",
+                              "subtitle": f"설치 위치: {Path(root) / m.fallback_folder}",
+                              "steps": [("받기", ("받는", "링크", "준비")), ("압축 풀기", ("압축",)),
+                                        ("마무리", ("확인", "찾는", "설정"))]})
 
     def on_change_path(self):
         m = self.current
@@ -813,7 +837,9 @@ class ArenaApp(tk.Tk):
             return
         self.run_task(f"통합런처 v{latest} 받는 중…",
                       lambda p, c: updater.apply_arena_update(self.catalog, p),
-                      lambda r: self.destroy())
+                      lambda r: self.destroy(),
+                      window={"title": f"통합런처 v{latest} 업데이트",
+                              "subtitle": "받기가 끝나면 통합런처가 다시 시작됩니다."})
 
     def on_replay(self):
         m = self.current

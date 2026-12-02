@@ -128,6 +128,151 @@ class Dialog(tk.Toplevel):
         self.done(None)
 
 
+def _size(n: float) -> str:
+    return f"{n / 2**30:,.2f} GB" if n >= 2**30 else f"{n / 2**20:,.1f} MB"
+
+
+def _eta(seconds: float) -> str:
+    seconds = int(seconds + 0.5)
+    if seconds < 60:
+        return f"{seconds}초"
+    if seconds < 3600:
+        return f"{seconds // 60}분 {seconds % 60:02d}초"
+    return f"{seconds // 3600}시간 {seconds % 3600 // 60:02d}분"
+
+
+class ProgressWindow(tk.Toplevel):
+    """오래 걸리는 작업(설치 등)의 진행 창: 단계 · 진행 막대 · 받은 양 · 속도 · 남은 시간 · 취소.
+
+    steps = [(이름, (메시지에 들어 있으면 이 단계로 넘어가는 낱말, …)), …]. 작업은 progress(done, total, msg) 만 부른다.
+    창을 닫거나 [백그라운드로] 를 누르면 창만 숨고 작업은 계속된다 (아래 상태 줄에서 계속 보인다).
+    """
+    BAR_W, BAR_H = 412, 10
+
+    def __init__(self, master, title, steps=(), on_cancel=None, subtitle=""):
+        super().__init__(master, bg=C["panel"])
+        self.title(title)
+        self.resizable(False, False)
+        self.transient(master)
+        self.steps = list(steps)
+        self.step = -1
+        self.on_cancel = on_cancel
+        self.cancelled = False
+        self._mark = None                      # (시각, 바이트) — 속도 계산 기준
+        self._speed = 0.0
+        body = tk.Frame(self, bg=C["panel"], padx=24, pady=20)
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text=title, bg=C["panel"], fg=C["text"], font=font(13, "bold"), anchor="w").pack(fill="x")
+        if subtitle:
+            tk.Label(body, text=subtitle, bg=C["panel"], fg=C["muted"], font=font(9), anchor="w", justify="left",
+                     wraplength=self.BAR_W).pack(fill="x", pady=(4, 0))
+        self.step_labels = []
+        if self.steps:
+            row = tk.Frame(body, bg=C["panel"])
+            row.pack(fill="x", pady=(14, 0))
+            for i, (name, _keys) in enumerate(self.steps):
+                if i:
+                    tk.Label(row, text="›", bg=C["panel"], fg=C["dim"], font=font(10)).pack(side="left", padx=6)
+                lab = tk.Label(row, text=f"{i + 1}  {name}", bg=C["panel"], fg=C["dim"], font=font(10, "bold"))
+                lab.pack(side="left")
+                self.step_labels.append(lab)
+        self.message = tk.Label(body, text="준비 중…", bg=C["panel"], fg=C["text"], font=font(10), anchor="w",
+                                justify="left", wraplength=self.BAR_W)
+        self.message.pack(fill="x", pady=(14, 8))
+        self.canvas = tk.Canvas(body, width=self.BAR_W, height=self.BAR_H, bg=C["card"], highlightthickness=0, bd=0)
+        self.canvas.pack(anchor="w")
+        self.bar = self.canvas.create_rectangle(0, 0, 0, self.BAR_H, fill=C["blue"], width=0)
+        self._spin = 0
+        info = tk.Frame(body, bg=C["panel"])
+        info.pack(fill="x", pady=(8, 0))
+        self.pct = tk.Label(info, text="", bg=C["panel"], fg=C["text"], font=font(11, "bold"), anchor="w")
+        self.pct.pack(side="left")
+        self.detail = tk.Label(info, text="", bg=C["panel"], fg=C["muted"], font=font(9), anchor="e")
+        self.detail.pack(side="right")
+        buttons = tk.Frame(self, bg=C["panel"], padx=24)
+        buttons.pack(fill="x", pady=(0, 18))
+        self.cancel_btn = FlatButton(buttons, text="취소", command=self.cancel, padx=18, pady=8)
+        self.cancel_btn.pack(side="right", padx=(8, 0))
+        FlatButton(buttons, text="백그라운드로", command=self.withdraw, padx=18, pady=8).pack(side="right")
+        self.protocol("WM_DELETE_WINDOW", self.withdraw)
+        self.update_idletasks()
+        m = master.winfo_toplevel()
+        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
+        x = m.winfo_rootx() + (m.winfo_width() - w) // 2
+        y = m.winfo_rooty() + (m.winfo_height() - h) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self._tick()
+
+    def _set_step(self, index):
+        if index == self.step:
+            return
+        self.step = index
+        self._mark, self._speed = None, 0.0            # 단계가 바뀌면 속도를 새로 잰다
+        for i, lab in enumerate(self.step_labels):
+            lab.config(fg=C["green"] if i < index else C["blue_hi"] if i == index else C["dim"])
+
+    def update_progress(self, done, total, msg=None):
+        import time
+        if msg:
+            self.message.config(text=msg)
+            for i, (_name, keys) in enumerate(self.steps):
+                if any(k in msg for k in keys):
+                    self._set_step(i)
+                    break
+        if not total:                                  # 크기를 모르는 동안: 막대가 좌우로 움직인다
+            if self._spin is None:
+                self._spin = 0
+            self.pct.config(text="")
+            self.detail.config(text="")
+            return
+        self._spin = None
+        frac = max(0.0, min(1.0, done / total))
+        self.canvas.coords(self.bar, 0, 0, int(self.BAR_W * frac), self.BAR_H)
+        self.pct.config(text=f"{frac * 100:.0f}%")
+        now = time.monotonic()
+        if self._mark is None or done < self._mark[1]:
+            self._mark = (now, done)
+        elif now - self._mark[0] >= 1.0:               # 1초마다 속도 갱신 (부드럽게)
+            rate = (done - self._mark[1]) / (now - self._mark[0])
+            self._speed = rate if not self._speed else self._speed * 0.6 + rate * 0.4
+            self._mark = (now, done)
+        parts = [f"{_size(done)} / {_size(total)}"]
+        if self._speed > 1024:
+            parts.append(f"{_size(self._speed)}/s")
+            if done < total:
+                parts.append(f"남은 시간 {_eta((total - done) / self._speed)}")
+        self.detail.config(text="  ·  ".join(parts))
+
+    def _tick(self):
+        """전체 크기를 모르는 동안(링크 확인 등) 막대가 좌우로 움직인다."""
+        if not self.winfo_exists():
+            return
+        if self._spin is not None:
+            self._spin = (self._spin + 6) % (self.BAR_W + 120)
+            x = self._spin - 120
+            self.canvas.coords(self.bar, max(0, x), 0, min(self.BAR_W, x + 120), self.BAR_H)
+        self.after(30, self._tick)
+
+    def show(self):
+        self.deiconify()
+        self.lift()
+
+    def cancel(self):
+        if self.cancelled:
+            return
+        self.cancelled = True
+        self.cancel_btn.set_enabled(False, "취소하는 중…")
+        self.message.config(text="취소하는 중… (받은 부분은 남겨 두고 다음에 이어 받습니다)")
+        if self.on_cancel:
+            self.on_cancel()
+
+    def close(self):
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
 def alert(master, title, message, kind="info"):
     d = Dialog(master, title)
     color = {"info": C["text"], "error": C["red"], "warn": C["gold"], "ok": C["green"]}[kind]
