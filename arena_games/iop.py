@@ -25,12 +25,23 @@ RES_169 = ("1280x720", "1600x900", "1920x1080", "2560x1440")
 
 
 class GameHandle:
-    def __init__(self, window, replay=False):
+    def __init__(self, window, replay=False, on_end=None):
         self.window = window
         self.replay = replay
         self.started = time.monotonic()
+        self.on_end = on_end
 
     def poll(self):
+        state = self._poll()
+        if state is not None and self.on_end is not None:
+            end, self.on_end = self.on_end, None
+            try:
+                end()
+            except Exception:  # noqa: BLE001
+                pass
+        return state
+
+    def _poll(self):
         try:
             if not self.replay:
                 return self.window.game_state()
@@ -70,6 +81,11 @@ class ImpactOfPower(GameModule):
 
     def attach(self, app):
         self._app = app
+        from . import iop_engine
+        if self._ground_hook not in iop_engine.BEFORE_LAUNCH:
+            iop_engine.BEFORE_LAUNCH.append(self._ground_hook)
+        if self.is_installed:
+            self.restore_ground()                       # 지난번에 되돌리지 못한 것 (런처를 그냥 끈 경우 등)
         if self.is_installed:
             try:
                 self.window()
@@ -159,6 +175,34 @@ class ImpactOfPower(GameModule):
                     "통합런처 새 버전에 반영되면 '통합런처 업데이트'로 받을 수 있습니다.")
         return f"임팩트 오브 파워 엔진이 최신입니다 (v{mine})."
 
+    # ── 프리베리안 지상 유닛 (iop_ground) ─────────────────
+    @property
+    def ground_enabled(self) -> bool:
+        return bool(self.catalog.get("preverian_ground", True))
+
+    def _ground_hook(self, exe, game_dir):
+        """원본 준비가 끝나고 게임·재생 프로세스를 띄우기 직전."""
+        from . import iop_ground
+        if not self.ground_enabled or not self.game_dir:
+            return
+        if Path(game_dir).resolve() != Path(self.game_dir).resolve():
+            return
+        changed = iop_ground.apply(game_dir, exe)
+        try:
+            from arena_core import reporter
+            reporter.log.info("임팩트 오브 파워: 프리베리안 지상 유닛 적용 (%s개 파일, %s)", changed, exe)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def restore_ground(self) -> int:
+        from . import iop_ground
+        if not self.game_dir:
+            return 0
+        try:
+            return iop_ground.restore(self.game_dir)
+        except OSError:
+            return 0
+
     # ── 실행 ─────────────────────────────────────────────
     def launch(self, action, resolution, ip=None):
         if not self.game_dir:
@@ -167,12 +211,13 @@ class ImpactOfPower(GameModule):
         if w.game_state() is None or (hasattr(w, "busy") and w.busy()):
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         res = resolution if resolution in RES_43 + RES_169 else self.default_resolution
+        self.restore_ground()                          # 원본 준비 과정(exe 검사·패치)은 원래 파일 기준
         self._net_status = self.prepare_network()
         self._check_server(w)
         w._game_process = None                         # 지난 실행의 종료 상태를 지운다
         w.play("full" if self.state.get("mode") == "full" else "window",
                "4:3" if res in RES_43 else "16:9", res)
-        return GameHandle(w), True
+        return GameHandle(w, on_end=self.restore_ground), True
 
     def _check_server(self, w):
         """공용 서버(NAS)로 접속하는 설정이면 로비 포트를 먼저 확인한다. 원본 런처는 서버에 못 붙으면 말없이
@@ -277,11 +322,12 @@ class ImpactOfPower(GameModule):
         if w.busy():
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         from . import iop_engine
+        self.restore_ground()
         iop_engine.undo_newer_hooks(self.game_dir)
         w._replay_process = None
         w.mode_var.set("full" if self.state.get("mode") == "full" else "window")
         w.play_replay(Path(path))
-        return GameHandle(w, replay=True)
+        return GameHandle(w, replay=True, on_end=self.restore_ground)
 
     def keep_replay(self, path) -> Path:
         """[ReplayWindow '영구 저장'] 자동 저장·마지막 경기를 Replays 폴더에 이름 붙여 복사 (자동 정리에서 빠진다)."""
@@ -392,6 +438,8 @@ class ImpactOfPower(GameModule):
                 for name in ("ddraw.dll", "ddraw.ini", "_inmm.dll", "data/Gweapon.res"):
                     out.append(f"{name}: {'있음' if (game / name).is_file() else '없음'}")
                 from . import iop_holepunch as hp
+                from . import iop_ground
+                out.append(iop_ground.status(game) + ("" if self.ground_enabled else " (꺼짐: arena.json)"))
                 out.append(f"서버: {self.catalog.get('server_ip') or '(정해지지 않음)'}; 홀펀칭 DLL: {hp.state(game)}; "
                            f"CD 키 파일: {'있음' if hp.has_key(game) else '없음'}; 지난 실행: {getattr(self, '_net_status', '')}")
                 tail = hp.log_tail(game)

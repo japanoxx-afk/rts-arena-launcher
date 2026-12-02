@@ -91,6 +91,12 @@
   `Replays\LastReplay.ioprep`, `Replays\Auto\*.ioprep`. 통합런처 리플레이 창: 목록(`iop_replay.list_replays`)·재생(원본
   `ReplayTab.play_replay` — 재생 조절 창 포함)·영구 저장(`keep_replay`). 이름 바꾸기·가져오기·내보내기는 [IOP 도구] 리플레이 탭.
   sync-iop.yml 은 main 의 update-manifest 버전만 본다 → 브랜치가 main 에 병합되기 전에는 `python tools/sync_iop.py <폴더>` 로 직접 옮긴다.
+- **프리베리안 = 지상 유닛 (2026-12-03 사용자 지시, 멀티·싱글·캠페인 모두)**: 게임은 유닛 번호 맨 윗바이트로 종류를 정한다(0x13 = 공중).
+  `arena_games/iop_ground.py` 가 0x13400011 → 0x05400011 (아트로스 보병 0x11, 원래 빈 번호) 로 iop.exe(46곳)·data/*.res·script/*.dll·*.SCR 를
+  바꾸고 Guair.res 의 프리베리안 레코드를 빼며, 정렬된 색인(Actor.res)은 다시 정렬한다. 원본 준비 과정이 원래 파일을 기준으로 검사·패치하므로
+  **원본이 게임을 띄우기 직전**(`iop_diagnostics.launch` 를 감싼 `iop_engine.BEFORE_LAUNCH`)에 적용하고, 다음 준비 전·게임 종료 후·런처 시작 때
+  게임 폴더 `.arena-ground` 의 원본으로 되돌린다 (지금 파일이 우리가 쓴 그대로일 때만). 끄기: arena.json `games.iop.preverian_ground=false`.
+  규칙이 바뀌므로 멀티는 모두 같은 버전이어야 하고, 바꾸기 전 리플레이는 어긋날 수 있다. 시험: `tests/test_iop_ground.py`.
 - 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,
