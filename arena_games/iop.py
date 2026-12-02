@@ -153,10 +153,12 @@ class ImpactOfPower(GameModule):
             text = (iop_engine.CORE / "README.md").read_text(encoding="utf-8-sig")
         except OSError as exc:
             return head + f"\n업데이트 내역을 불러오지 못했습니다: {exc}"
+        dates = self.engine_info().get("version_dates") or {}        # tools/sync_iop.py 가 원본 커밋 날짜로 적는다
         out = []
         for m in re.finditer(r"^- \*\*v([\d.]+)[^:*]*:\*\*\s*(.+)$", text, re.M):
             body = re.sub(r"\[[^\]]*\]\([^)]*\)", "", m.group(2)).replace("**", "").strip()
-            out.append(f"v{m.group(1)}\n{body}\n")
+            day = dates.get(m.group(1))
+            out.append(f"v{m.group(1)}" + (f" — {day}" if day else "") + f"\n{body}\n")
         return head + "밸런스 편집·프리서버·맵 뷰어·단축키는 톱니(⚙) 메뉴 → IOP 도구에서 엽니다.\n\n" + "\n".join(out)
 
     def check_module_update(self, progress=None) -> str:

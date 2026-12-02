@@ -98,6 +98,8 @@
   로 끝나면 되돌린다. A·B 비교는 원래 파일 해시 + `feature/preverian_ground`. 설정 = 원본 cfg `preverian_ground`(IOP 도구 [프리서버] 체크박스,
   기본 켬). arena.json `games.iop.preverian_ground` 가 있으면 그 값을 원본 cfg 에 넣는다(`iop._sync_ground_setting`). 통합런처는
   `restore_ground`(시작·실행 전·종료 후)만 — 원본 모듈이 v1.0.19 통합런처가 남긴 `.arena-ground` 도 되돌린다. 시험: `tests/test_iop_ground.py`.
+- 업데이트 내역(`iop.notes`) = 원본 README 의 `- **vX:** …` 줄. 버전 옆 날짜는 `tools/sync_iop.py` 가 그 줄이 처음 들어간 원본 커밋
+  날짜로 UPSTREAM.json `version_dates` 에 적는다 (저장소 첫 커밋 전에 나온 옛 버전은 날짜 없음, 아는 날짜는 다음 sync 때 유지).
 - 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,

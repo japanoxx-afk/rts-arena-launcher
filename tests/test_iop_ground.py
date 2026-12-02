@@ -106,5 +106,43 @@ class UpstreamCheckTest(unittest.TestCase):
         self.assertGreaterEqual(sync_iop.version_key(info["launcher_version"]), (0, 41, 1))
 
 
+class NotesTest(unittest.TestCase):
+    """업데이트 내역: 프리베리안 패치가 보이고, 버전 옆에 날짜(원본 커밋 날짜)가 붙는다."""
+
+    def test_notes_show_preverian_and_dates(self):
+        try:
+            from arena_core.settings import Settings
+            from arena_games.iop import ImpactOfPower
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        notes = ImpactOfPower(Settings(), lambda: {"games": {}}).notes()
+        lines = notes.splitlines()
+        i = lines.index("v0.041.1 — 2026-12-03")
+        self.assertIn("프리베리안이 공중 유닛에서 지상 유닛으로", lines[i + 1])
+        self.assertIn("v0.041 — 2026-11-25", lines)
+        self.assertIn("v0.039", lines)                           # 날짜를 모르는 옛 버전은 버전만
+
+    def test_version_dates_from_git(self):
+        import subprocess
+        src = Path(tempfile.mkdtemp())
+        try:
+            def git(*a, day="2026-01-01"):
+                env = {**os.environ, "GIT_AUTHOR_DATE": day + "T12:00:00", "GIT_COMMITTER_DATE": day + "T12:00:00"}
+                subprocess.run(["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                               capture_output=True, env=env)
+            git("init", "-q")
+            readme = src / "README.md"
+            readme.write_text("- **v0.2:** b\n- **v0.1:** a\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", "first", day="2026-01-01")
+            readme.write_text("- **v0.3:** c\n- **v0.2:** b\n- **v0.1:** a\n", encoding="utf-8")
+            git("commit", "-qam", "second", day="2026-02-02")
+            self.assertEqual(sync_iop.version_dates(src), {"0.3": "2026-02-02", "0.2": "2026-01-01"})
+            self.assertEqual(sync_iop.version_dates(src, {"0.1": "2025-12-01", "0.3": "x"}),
+                             {"0.3": "x", "0.2": "2026-01-01", "0.1": "2025-12-01"})       # 아는 날짜는 그대로
+        finally:
+            shutil.rmtree(src, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,10 +1,15 @@
 {
   "repo": "japanoxx-afk/iop",
-  "source": "japanoxx-afk/iop@2735d9ddeb44c0e8fb1be8baddf1eaed55717407",
-  "commit": "2735d9ddeb44c0e8fb1be8baddf1eaed55717407",
+  "source": "japanoxx-afk/iop@5796aedefcea21fc1338279333bdfe6d2c4bf24e",
+  "commit": "5796aedefcea21fc1338279333bdfe6d2c4bf24e",
   "ref": "preverian-ground",
   "launcher_version": "0.041.1",
-  "synced_at": "2026-12-03T01:27:49+0900",
+  "synced_at": "2026-12-03T02:26:53+0900",
+  "version_dates": {
+    "0.041.1": "2026-12-03",
+    "0.041": "2026-11-25",
+    "0.040": "2026-11-21"
+  },
   "modules": [
     "iop_admin",
     "iop_assets",
@@ -81,7 +86,7 @@
     "map_editor_web/IOPMapEditor.html": "a305dc832827b8a7994c820536d820f34f092c41ebb7bcb8d14c73bef8129ff5",
     "game-assets/manifest.json": "b771185de50c1324f0e6f90dd28e304f37e8a7732f473288e53178b74a9ff60d",
     "game-assets/CNC-DDRAW-LICENSE.txt": "699c21484d3f673548fac87deddb64d688669a851c084ef87b6e1a0454c6f73c",
-    "README.md": "d43806b2356bd2220a051544f772536f0408f7b579eb1f887d4b3e7685bc457b",
+    "README.md": "ba39f9495dd953584508d5f07b2d79568b0fef3c0b6fc80d178b383431874fe3",
     "game-assets/v0.019/ddraw.dll": "85e0f7d530dfda134793a57cb3e76b0287dcc96892ee57162dd68f47283b03a9",
     "game-assets/v0.019/ddraw.ini": "2571322a64a767022627ed076f9539179eff322efa336016e8af1f2337cc8fcb"
   }

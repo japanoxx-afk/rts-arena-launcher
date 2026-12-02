@@ -132,6 +132,44 @@ def _branch(src: Path) -> str:
     return "" if out == "HEAD" else out
 
 
+NOTE_RE = re.compile(r"^- \*\*v([\d.]+)[^:*]*:\*\*", re.M)
+
+
+def version_dates(src: Path, known: dict | None = None) -> dict:
+    """{버전: 'YYYY-MM-DD'} — README 에 그 버전 줄이 처음 들어간 커밋 날짜 (업데이트 내역에 표시).
+    이미 아는 날짜는 그대로 둔다. 저장소의 첫 커밋(또는 얕은 복제의 맨 끝 커밋)에 한꺼번에 들어 있던 버전들은
+    그중 가장 높은 버전만 그 날짜로 본다 — 나머지는 그 전에 나온 것이라 날짜를 알 수 없다."""
+    dates = dict(known or {})
+    try:
+        versions = NOTE_RE.findall((src / "README.md").read_text(encoding="utf-8-sig"))
+    except OSError:
+        return dates
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(src), *args], capture_output=True, text=True, check=True).stdout.strip()
+    first = {}                                   # 커밋 -> [(버전, 날짜)]
+    for v in versions:
+        if v in dates:
+            continue
+        try:
+            rows = git("log", f"-S**v{v}:**", "--reverse", "--format=%H %ad", "--date=short", "--", "README.md").splitlines()
+        except (OSError, subprocess.CalledProcessError):
+            return dates
+        if rows:
+            commit, day = rows[0].split()
+            first.setdefault(commit, []).append((v, day))
+    for commit, found in first.items():
+        try:
+            rootlike = len(git("rev-list", "--parents", "-1", commit).split()) == 1
+        except (OSError, subprocess.CalledProcessError):
+            rootlike = True
+        if rootlike:
+            found = [max(found, key=lambda f: version_key(f[0]))]
+        for v, day in found:
+            dates[v] = day
+    return dict(sorted(dates.items(), key=lambda kv: version_key(kv[0]), reverse=True))
+
+
 def sync(src: Path, ref: str = "") -> dict:
     src = Path(src).resolve()
     launcher = src / "iop_launcher.py"
@@ -139,7 +177,8 @@ def sync(src: Path, ref: str = "") -> dict:
         raise SystemExit(f"임팩트 오브 파워 런처 저장소가 아닙니다: {src}")
     version = re.search(r'^VERSION = "([^"]+)"', launcher.read_text(encoding="utf-8-sig"), re.M).group(1)
     modules = module_closure(src)
-    ref = ref or _branch(src) or current().get("ref") or "main"
+    before = current()
+    ref = ref or _branch(src) or before.get("ref") or "main"
     if DEST.exists():
         shutil.rmtree(DEST)
     files = {}
@@ -164,6 +203,7 @@ def sync(src: Path, ref: str = "") -> dict:
         commit = ""
     info = {"repo": REPO, "source": f"{REPO}@{commit}" if commit else str(src), "commit": commit, "ref": ref,
             "launcher_version": version, "synced_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "version_dates": version_dates(src, before.get("version_dates")),
             "modules": modules, "files": files}
     (DEST / "UPSTREAM.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (DEST / "README_CORE.md").write_text(
