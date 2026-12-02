@@ -80,9 +80,6 @@ def resolve_synology(url: str, opener) -> str:
     except urllib.error.URLError as e:
         raise DownloadError(f"NAS 서버에 연결할 수 없습니다: {e.reason}")
 
-    if "password" in html.lower() and "sharing_sid" not in html and "filename" not in html:
-        raise DownloadError("비밀번호가 걸린 공유 링크는 지원하지 않습니다.")
-
     filename = _find_filename(html)
     if not filename:
         # DSM 7: 세션 API가 JSON이 아니라 'SYNO.SDS.Session = {...}' 스크립트로 파일명을 준다
@@ -95,6 +92,10 @@ def resolve_synology(url: str, opener) -> str:
             filename = None
     if filename:
         return f"{base}/fsdownload/{share_id}/{urllib.parse.quote(filename)}"
+    # 파일명을 끝내 못 찾았을 때만 비밀번호 공유를 의심한다. DSM 7 공유 페이지에는 공개 링크여도
+    # NAS 로그인 칸(<input type="password">)이 늘 들어 있어서, 'password' 글자만으로는 판단할 수 없다.
+    if re.search(r"sharing[_-]?(?:password|passwd)|share_pass|password_protect", html, re.I):
+        raise DownloadError("비밀번호가 걸린 공유 링크는 지원하지 않습니다.")
     return f"{base}/fsdownload/{share_id}/"
 
 

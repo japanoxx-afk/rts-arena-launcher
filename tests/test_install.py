@@ -127,6 +127,36 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(_find_filename(sample), "RhakMu.zip")
         self.assertIsNone(_find_filename("<html>no name</html>"))
 
+    def test_synology_public_share_page_with_login_box(self):
+        """DSM 7 공유 페이지에는 공개 링크여도 NAS 로그인 칸(type=password)이 있다 → 비밀번호 공유로 오인하면 안 된다
+        (2026-12-02 임팩트 오브 파워 IOP_Win.zip 설치 실패)."""
+        import io
+        import urllib.error
+        from arena_core.net import DownloadError, resolve_synology
+        page = ('<html><div id="login_iframe"><input type="text" id="login_username" name="username" />'
+                '<input type="password" class="x-form-text" id="login_passwd" name="passwd" /></div></html>')
+        session = 'SYNO.SDS.Session = {\n   "filename" : "IOP_Win.zip",\n   "isLogined" : false\n};'
+
+        class Opener:
+            def __init__(self, api):
+                self.api = api
+
+            def open(self, url, timeout=None):
+                if "/webapi/" in url:
+                    if self.api is None:
+                        raise urllib.error.URLError("no api")
+                    return io.BytesIO(self.api.encode())
+                return io.BytesIO(page.encode() if "protect" not in url else
+                                  (page + '<div class="sharing-password">').encode())
+
+        url = "https://akansas.synology.me:5001/sharing/WASQj8cDc"
+        self.assertEqual(resolve_synology(url, Opener(session)),
+                         "https://akansas.synology.me:5001/fsdownload/WASQj8cDc/IOP_Win.zip")
+        self.assertEqual(resolve_synology(url, Opener(None)),              # 이름을 못 찾아도 막지 않는다
+                         "https://akansas.synology.me:5001/fsdownload/WASQj8cDc/")
+        with self.assertRaises(DownloadError):                              # 진짜 비밀번호 공유 표시가 있을 때만
+            resolve_synology("https://akansas.synology.me:5001/sharing/protect1", Opener(None))
+
     def test_helpers(self):
         self.assertTrue(is_synology_share("https://akansas.synology.me:5001/sharing/TQcoAipwf"))
         self.assertFalse(is_synology_share("https://example.com/files/setup.zip"))
