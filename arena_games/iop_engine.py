@@ -40,32 +40,6 @@ def core():
     return iop_launcher
 
 
-BEFORE_LAUNCH = []           # fn(exe, game_dir) — 원본 준비가 다 끝나고 게임 프로세스를 띄우기 직전 (iop.py 가 채운다)
-
-
-def _install_launch_hook():
-    """원본은 게임·재생을 모두 iop_diagnostics.launch(exe, game_dir) 로 띄운다. 그 직전에 BEFORE_LAUNCH 를 부른다
-    (원본 준비 과정의 exe 해시 검사·패치가 끝난 뒤에 바꿔야 하는 것 — 프리베리안 지상 유닛)."""
-    core()
-    import iop_diagnostics
-    if getattr(iop_diagnostics.launch, "_arena", False):
-        return
-    original = iop_diagnostics.launch
-
-    def launch(exe, game_dir, *args, **kwargs):
-        for fn in list(BEFORE_LAUNCH):
-            try:
-                fn(exe, game_dir)
-            except Exception as exc:  # noqa: BLE001 — 실패해도 게임은 원래대로 띄운다
-                try:
-                    iop_diagnostics.event("arena_before_launch_error", error=repr(exc))
-                except Exception:  # noqa: BLE001
-                    pass
-        return original(exe, game_dir, *args, **kwargs)
-    launch._arena = True
-    iop_diagnostics.launch = launch
-
-
 def run_admin_action(argv: list[str]) -> int:
     """`통합런처exe --set-hosts <IP>` 등 — 원본 런처 main 의 관리자 작업 분기."""
     core()
@@ -183,7 +157,6 @@ def window_class():
                     pass
 
     _lenient_compare()
-    _install_launch_hook()
     for name, fn in methods.items():
         if name not in vars(IopWindow):
             setattr(IopWindow, name, fn)

@@ -1,6 +1,7 @@
 # 임팩트 오브 파워 런처(iop) 자동 반영.
 #
-# 한 시간마다 iop 의 update-manifest.json 버전을 본다. 통합런처에 들어 있는 엔진(arena_games/iop_core/UPSTREAM.json)보다
+# 한 시간마다 iop 런처 버전(iop_launcher.py VERSION)을 본다 — UPSTREAM.json 의 ref(따라가는 브랜치)와 main 둘 다,
+# 높은 쪽 (tools/sync_iop.py --check, SKIP_VERSIONS 제외). 통합런처에 들어 있는 엔진(arena_games/iop_core/UPSTREAM.json)보다
 # 새로우면 tools/sync_iop.py 로 소스를 다시 옮겨 오고 Windows 에서 테스트한 뒤 ARENA_VERSION 을 올린 커밋을 만든다.
 # 저장소 변수 IOP_AUTO_RELEASE 가 'true' 면 main·Release 까지, 아니면(기본) sync/iop-v<버전> 브랜치 + 이슈.
 name: Sync IOP launcher
@@ -42,23 +43,22 @@ jobs:
         env:
           FORCE: ${{ inputs.force }}
         run: |
-          import json, os, time, urllib.request
-          url = "https://raw.githubusercontent.com/japanoxx-afk/iop/main/update-manifest.json?t=%d" % time.time()
-          up = json.loads(urllib.request.urlopen(url, timeout=30).read().decode("utf-8-sig"))["version"]
-          mine = json.load(open("arena_games/iop_core/UPSTREAM.json", encoding="utf-8"))["launcher_version"]
-          key = lambda v: tuple(int(x) for x in v.split("."))
-          go = key(up) > key(mine) or os.environ.get("FORCE") == "true"
-          print(f"iop launcher v{up} / RTS-Arena engine v{mine} -> sync: {go}")
+          import os, sys
+          sys.path.insert(0, "tools")
+          import sync_iop
+          r = sync_iop.check()
+          go = bool(r["ref"]) and (r["go"] or os.environ.get("FORCE") == "true")
+          print(f"iop launcher v{r['upstream']} ({r['ref']}) / RTS-Arena engine v{r['mine']} -> sync: {go}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"upstream={up}\nmine={mine}\ngo={str(go).lower()}\n")
+              out.write(f"upstream={r['upstream']}\nref={r['ref']}\nmine={r['mine']}\ngo={str(go).lower()}\n")
 
       - name: Fetch iop
         if: steps.cmp.outputs.go == 'true'
-        run: git clone --depth 1 https://github.com/japanoxx-afk/iop.git upstream
+        run: git clone --depth 1 --branch "${{ steps.cmp.outputs.ref }}" https://github.com/japanoxx-afk/iop.git upstream
 
       - name: Sync source
         if: steps.cmp.outputs.go == 'true'
-        run: python tools/sync_iop.py upstream
+        run: python tools/sync_iop.py upstream --ref "${{ steps.cmp.outputs.ref }}"
 
       - name: Tests (engine contract against the new IOP source)
         if: steps.cmp.outputs.go == 'true'

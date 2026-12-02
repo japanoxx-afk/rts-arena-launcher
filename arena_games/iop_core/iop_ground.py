@@ -1,18 +1,27 @@
-"""임팩트 오브 파워: 아트로스 일꾼 '프리베리안'을 공중 유닛에서 지상 유닛으로 (2026-12-03 사용자 지시, 멀티·싱글·캠페인 모두).
+"""Atros worker 'Preverian' as a ground unit (multi, skirmish and campaign).
 
-게임은 유닛 종류를 유닛 번호의 맨 윗바이트로 정한다 (0x05 보병 · 0x0B 기갑 · 0x13 공중, 다음 바이트 = 종족 0x40 아트로스).
-프리베리안 = 0x13400011 (아트로스 공중 0x11). 같은 번호를 0x05400011 (아트로스 보병 0x11, 원래 비어 있음) 로 바꾸면
-게임의 공중 판정(종류 바이트 == 0x13)에서 빠져 지상 유닛이 된다: 지상 무기에 맞고, 공중 전용 무기로는 못 때리고, 지형에 막힌다.
+The game decides a unit's kind from the top byte of its type id (0x05 infantry,
+0x0B armor, 0x13 air; next byte = race, 0x40 Atros). Preverian is 0x13400011
+(Atros air 0x11). Renaming it to 0x05400011 (Atros infantry 0x11, unused in
+the original data) drops it out of the air test (kind byte == 0x13): ground
+weapons hit it, air-only weapons cannot, terrain blocks it.
 
-번호는 여러 곳에 들어 있다 (원본 iop.exe·데이터로 확인):
-  - iop.exe        45곳 (일꾼 판정 25 · 표 20) + 리플레이 섹션 1곳
-  - data/*.res     Gobject·Gubattle·Gucombat·Gumobile·Gvisual·Actor·Product·Info·Button·Kbutton (색인과 레코드)
-                   Guair.res 의 프리베리안 레코드(공중 유닛 전용 값)는 빼고, 정렬돼 있던 색인(Actor.res)은 다시 정렬한다
-  - script/*.dll·*.SCR  아트로스 캠페인 배치·AI 표
-원본 런처(iop_core)의 준비 과정(exe 해시 검사·서버 주소·단축키·리플레이 패치)은 원래 번호를 기준으로 동작한다.
-그래서 **준비가 다 끝난 뒤 게임 프로세스를 띄우기 직전**에 바꾸고(`apply`), 다음 준비 전·게임 종료 후·런처 시작 때
-원래대로 되돌린다(`restore`). 바꾸기 전 파일은 게임 폴더 `.arena-ground` 폴더에 두고, 지금 파일이 우리가 쓴 그대로일 때만 되돌린다.
-멀티는 모두 이 버전이어야 한다 (규칙이 달라 경기가 어긋남). arena.json games.iop.preverian_ground=false 면 끈다.
+The id lives in:
+  - iop.exe        45 sites (worker tests 25, tables 20) + 1 in the replay section
+  - data/*.res     Gobject Gubattle Gucombat Gumobile Gvisual Actor Product Info
+                   Button Kbutton (index and records). The Guair.res record
+                   (air-only values) is dropped; the sorted Actor.res index is re-sorted.
+  - script/*.dll / *.SCR  Atros campaign placement and AI tables
+
+Every other launch step (hill vision, hotkeys, render fix, replay recorder,
+private exe) checks and patches the ORIGINAL bytes, so this runs last: right
+before the game process starts (apply), and is undone before the next
+preparation, after the game exits and at launcher start (restore). Original
+files are kept in the game folder under .preverian-ground; a file is restored
+only if it is still exactly what we wrote. A/B compare hashes the original
+bytes (original_bytes) and carries feature/preverian_ground, so both sides
+must use the same rule. Config: preverian_ground (default on).
+Ported from RTS-Arena launcher arena_games/iop_ground.py (v1.0.19).
 """
 import hashlib
 import json
@@ -24,7 +33,9 @@ OLD = 0x13400011
 NEW = 0x05400011
 OLD_B = struct.pack("<I", OLD)
 NEW_B = struct.pack("<I", NEW)
-STATE_DIR = ".arena-ground"
+STATE_DIR = ".preverian-ground"
+LEGACY_STATE_DIRS = (".arena-ground",)  # RTS-Arena launcher v1.0.19
+FEATURE_VERSION = "1"  # compared between A and B launchers
 STATE = "state.json"
 VERSION = 1
 
@@ -34,12 +45,12 @@ def _sha(data: bytes) -> str:
 
 
 def _write(path: Path, data: bytes):
-    tmp = path.with_name(path.name + ".arena-tmp")
+    tmp = path.with_name(path.name + ".ground-tmp")
     tmp.write_bytes(data)
     os.replace(tmp, path)
 
 
-# ── .res 컨테이너: [u32 n][n × (u32 key, u32 offset)][레코드…] ─────────────
+# .res container: [u32 n][n x (u32 key, u32 offset)][records...]
 def _parse_res(data: bytes):
     if len(data) < 4:
         return None
@@ -53,7 +64,7 @@ def _parse_res(data: bytes):
 
 
 def patch_res(name: str, data: bytes) -> bytes:
-    """.res 하나: 번호를 바꾸고, Guair 의 프리베리안 레코드는 빼고, 정렬된 색인은 다시 정렬."""
+    """One .res: rename the id, drop the Guair Preverian record, re-sort a sorted index."""
     index = _parse_res(data)
     if index is None:
         return data.replace(OLD_B, NEW_B)
@@ -65,7 +76,7 @@ def patch_res(name: str, data: bytes) -> bytes:
     gap = data[head_end:offsets[0]] if offsets[0] > head_end else b""
     drop = name.lower() == "guair.res"
     keep = [(k, off) for k, off in index if not (drop and k == OLD)]
-    # 레코드는 원래 파일 순서대로 다시 쌓는다 (뺀 레코드만 빠진다)
+    # Records are rebuilt in their original file order (only the dropped one is missing).
     used = sorted({off for _, off in keep})
     new_head = 4 + len(keep) * 8
     moved, body, pos = {}, bytearray(), new_head + len(gap)
@@ -81,7 +92,7 @@ def patch_res(name: str, data: bytes) -> bytes:
     for k, off in entries:
         out += struct.pack("<II", k, off)
     out += gap + body
-    return bytes(out).replace(OLD_B, NEW_B)                 # 레코드 안의 번호(머리·참조)도
+    return bytes(out).replace(OLD_B, NEW_B)  # ids inside records too
 
 
 def patched(name: str, data: bytes) -> bytes:
@@ -109,35 +120,33 @@ def targets(game_dir, exe=None) -> list[Path]:
     return unique
 
 
-def _state_path(game_dir) -> Path:
-    return Path(game_dir) / STATE_DIR / STATE
+def _state_path(game_dir, state_dir=STATE_DIR) -> Path:
+    return Path(game_dir) / state_dir / STATE
 
 
-def _load_state(game_dir) -> dict:
+def _load_state(game_dir, state_dir=STATE_DIR) -> dict:
     try:
-        state = json.loads(_state_path(game_dir).read_text(encoding="utf-8"))
+        state = json.loads(_state_path(game_dir, state_dir).read_text(encoding="utf-8"))
         return state if isinstance(state, dict) and isinstance(state.get("files"), dict) else {"files": {}}
     except (OSError, ValueError):
         return {"files": {}}
 
 
-def _save_state(game_dir, state):
-    path = _state_path(game_dir)
+def _save_state(game_dir, state, state_dir=STATE_DIR):
+    path = _state_path(game_dir, state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     state["version"] = VERSION
     _write(path, json.dumps(state, ensure_ascii=False, indent=1).encode("utf-8"))
 
 
-def restore(game_dir) -> int:
-    """바꾼 파일을 원래대로. 지금 파일이 우리가 쓴 그대로일 때만 (그 사이 다른 프로그램이 바꿨으면 손대지 않음). 되돌린 수."""
-    game = Path(game_dir)
-    state = _load_state(game)
+def _restore_dir(game: Path, state_dir: str) -> int:
+    state = _load_state(game, state_dir)
     if not state["files"]:
         return 0
     done = 0
     for rel, info in list(state["files"].items()):
         path = game / rel
-        backup = game / STATE_DIR / info["backup"]
+        backup = game / state_dir / info["backup"]
         try:
             current = path.read_bytes()
         except OSError:
@@ -152,16 +161,46 @@ def restore(game_dir) -> int:
                 try:
                     _write(path, original)
                 except OSError:
-                    continue                       # 게임 실행 중 등 — 다음에 다시
+                    continue                       # in use (game still running): next time
                 done += 1
         state["files"].pop(rel)
         backup.unlink(missing_ok=True)
-    _save_state(game, state)
+    _save_state(game, state, state_dir)
     return done
 
 
+def restore(game_dir) -> int:
+    """Put the original files back, only where the current file is exactly what apply wrote. Returns the count."""
+    game = Path(game_dir)
+    done = 0
+    for state_dir in (STATE_DIR,) + LEGACY_STATE_DIRS:
+        if (game / state_dir).is_dir():
+            done += _restore_dir(game, state_dir)
+    return done
+
+
+def original_bytes(game_dir, path, data: bytes) -> bytes:
+    """Bytes of path as they were before apply (for A/B hashes while a game is running)."""
+    game = Path(game_dir)
+    try:
+        rel = os.path.relpath(path, game)
+    except ValueError:
+        return data
+    for state_dir in (STATE_DIR,) + LEGACY_STATE_DIRS:
+        info = next((v for k, v in _load_state(game, state_dir)["files"].items()
+                     if os.path.normcase(k) == os.path.normcase(rel)), None)
+        if info and _sha(data) == info["patched"]:
+            try:
+                original = (game / state_dir / info["backup"]).read_bytes()
+            except OSError:
+                return data
+            if _sha(original) == info["original"]:
+                return original
+    return data
+
+
 def apply(game_dir, exe=None) -> int:
-    """게임을 띄우기 직전: 프리베리안을 지상 유닛으로. 바꾼 파일 수. (이미 바뀐 파일은 그대로 둔다)"""
+    """Right before the game starts: Preverian becomes a ground unit. Returns the count (already patched files are left)."""
     game = Path(game_dir)
     state = _load_state(game)
     done = 0
@@ -187,6 +226,19 @@ def apply(game_dir, exe=None) -> int:
     return done
 
 
+def enabled(cfg) -> bool:
+    return bool((cfg or {}).get("preverian_ground", True))
+
+
+def configured() -> bool:
+    """The saved launcher setting (for code that has no cfg at hand, e.g. the A/B manifest)."""
+    try:
+        import iop_config
+        return enabled(iop_config.read(iop_config.config_path()))
+    except Exception:
+        return True
+
+
 def status(game_dir) -> str:
     files = _load_state(game_dir)["files"]
-    return f"프리베리안 지상 유닛: {'적용 중 ' + str(len(files)) + '개 파일' if files else '원래 파일'}"
+    return f"Preverian ground: {'applied, ' + str(len(files)) + ' files' if files else 'original files'}"

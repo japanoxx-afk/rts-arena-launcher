@@ -1,6 +1,10 @@
 """임팩트 오브 파워 런처(iop) 소스를 통합런처로 옮겨 온다 — 사람이 돌려도 되고, CI 가 자동으로 돌린다.
 
-    python tools/sync_iop.py <iop 저장소 폴더>
+    python tools/sync_iop.py <iop 저장소 폴더> [--ref <브랜치>]
+    python tools/sync_iop.py --check          # 원본의 새 버전 확인 (sync-iop.yml 이 부름) → JSON
+
+- 어느 브랜치를 따라가는지(ref)를 UPSTREAM.json 에 적는다 (기본 = 폴더의 지금 브랜치). 새 버전 확인은 그 브랜치와 main 을
+  둘 다 보고 더 높은 버전을 고른다 — 브랜치가 main 에 병합돼 지워져도 main 으로 이어진다. SKIP_VERSIONS 는 건너뛴다.
 
 - iop_launcher.py 가 (직접·간접, 함수 안 import 포함) 쓰는 저장소 안 .py 를 모두 arena_games/iop_core/ 로 **그대로** 복사한다
   (iop_server 패키지 포함). 웹 맵 에디터 HTML, cnc-ddraw(game-assets: manifest·ddraw.dll·ddraw.ini·라이선스)도 복사한다.
@@ -25,6 +29,60 @@ REPO = "japanoxx-afk/iop"
 ENTRY = "iop_launcher"
 DATA = ("map_editor_web/IOPMapEditor.html", "game-assets/manifest.json", "game-assets/CNC-DDRAW-LICENSE.txt",
         "README.md")
+
+
+RAW = "https://raw.githubusercontent.com/" + REPO + "/{ref}/iop_launcher.py"
+# 쓰지 않는 원본 버전: v0.042 = 집결지 채집 코드가 경기 시작 직후 게임을 죽임 (iop.exe+0x384872, 2026-12-02 덤프 4개)
+SKIP_VERSIONS = {"0.042"}
+VERSION_RE = re.compile(r'^VERSION = "([^"]+)"', re.M)
+
+
+def version_key(v: str) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def current() -> dict:
+    try:
+        return json.loads((DEST / "UPSTREAM.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def watched_refs(info=None) -> list[str]:
+    ref = (info if info is not None else current()).get("ref") or "main"
+    return list(dict.fromkeys([ref, "main"]))
+
+
+def remote_versions(refs, fetch=None) -> dict:
+    """{ref: 원본 런처 VERSION} — 없는 브랜치(병합 후 삭제 등)는 빠진다."""
+    if fetch is None:
+        import urllib.request
+
+        def fetch(url):
+            return urllib.request.urlopen(url + "?t=%d" % time.time(), timeout=30).read().decode("utf-8-sig")
+    out = {}
+    for ref in refs:
+        try:
+            m = VERSION_RE.search(fetch(RAW.format(ref=ref)))
+        except Exception:  # noqa: BLE001 — 404 등
+            continue
+        if m:
+            out[ref] = m.group(1)
+    return out
+
+
+def check(info=None, fetch=None) -> dict:
+    """{'ref','upstream','mine','go'} — 따라가는 브랜치·main 중 가장 높은 (건너뛸 버전이 아닌) 버전."""
+    info = current() if info is None else info
+    mine = str(info.get("launcher_version", "0"))
+    found = {r: v for r, v in remote_versions(watched_refs(info), fetch).items() if v not in SKIP_VERSIONS}
+    if not found:
+        return {"ref": "", "upstream": "", "mine": mine, "go": False}
+    ref = max(found, key=lambda r: version_key(found[r]))
+    return {"ref": ref, "upstream": found[ref], "mine": mine, "go": version_key(found[ref]) > version_key(mine)}
 
 
 def _local(src: Path, dotted: str):
@@ -65,13 +123,23 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sync(src: Path) -> dict:
+def _branch(src: Path) -> str:
+    try:
+        out = subprocess.run(["git", "-C", str(src), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True,
+                             text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return "" if out == "HEAD" else out
+
+
+def sync(src: Path, ref: str = "") -> dict:
     src = Path(src).resolve()
     launcher = src / "iop_launcher.py"
     if not launcher.is_file():
         raise SystemExit(f"임팩트 오브 파워 런처 저장소가 아닙니다: {src}")
     version = re.search(r'^VERSION = "([^"]+)"', launcher.read_text(encoding="utf-8-sig"), re.M).group(1)
     modules = module_closure(src)
+    ref = ref or _branch(src) or current().get("ref") or "main"
     if DEST.exists():
         shutil.rmtree(DEST)
     files = {}
@@ -94,18 +162,27 @@ def sync(src: Path) -> dict:
                                 text=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         commit = ""
-    info = {"repo": REPO, "source": f"{REPO}@{commit}" if commit else str(src), "commit": commit,
+    info = {"repo": REPO, "source": f"{REPO}@{commit}" if commit else str(src), "commit": commit, "ref": ref,
             "launcher_version": version, "synced_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "modules": modules, "files": files}
     (DEST / "UPSTREAM.json").write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (DEST / "README_CORE.md").write_text(
         "# iop_core — 임팩트 오브 파워 런처 소스 복사본\n\n"
-        f"- 원본: {info['source']} (런처 v{version})\n"
+        f"- 원본: {info['source']} (브랜치 {ref}, 런처 v{version})\n"
         "- `tools/sync_iop.py` 가 만든다. **직접 고치지 않는다** (다음 동기화 때 덮어써짐).\n", encoding="utf-8")
     return info
 
 
 if __name__ == "__main__":
-    i = sync(Path(sys.argv[1]))
+    if sys.argv[1:] == ["--check"]:
+        print(json.dumps(check()))
+        raise SystemExit(0)
+    args = sys.argv[1:]
+    ref = ""
+    if "--ref" in args:
+        k = args.index("--ref")
+        ref = args[k + 1]
+        del args[k:k + 2]
+    i = sync(Path(args[0]), ref)
     print(f"임팩트 오브 파워 런처 v{i['launcher_version']} ({i['source']}) → {DEST}")
     print(f"모듈 {len(i['modules'])}개, 파일 {len(i['files'])}개")

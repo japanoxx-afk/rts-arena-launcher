@@ -82,21 +82,22 @@
   공용 서버로 바꾸고 로비 포트(6305)를 확인한다 — 못 붙으면 알리고 혼자 하기로 실행할지 묻는다 (원본은 말없이 '로컬 실행'으로 넘어가
   게임이 옛 주소 211.239.125.103 으로 접속을 시도한다). 파일 목록 포트(6306)는 막혀 있어도 된다 (`iop_engine.NAS_SERVERS`).
   원본 방식(A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP)은 톱니 `개인 서버 사용` 을 켜면 그대로 (홀펀칭 프록시도 뺀다).
-- **리플레이 (원본 v0.041 = `replay-v0.041` 브랜치의 541c7c4 — main 에는 아직 v0.040)**: 게임이 경기를 직접 녹화한다
+- **리플레이 (원본 v0.041 = 541c7c4, 지금 복사본은 그 위의 v0.041.1 `preverian-ground` — main 에는 아직 v0.040)**: 게임이 경기를 직접 녹화한다
   (`iop_replay_patch` 가 iop.exe 에 넣는 .iopr 섹션).
   **v0.042(ca3a4c3) 는 쓰지 않는다**: '집결지 채집' 코드가 경기 시작 직후 게임을 죽인다 (접근 위반 iop.exe+0x384872 = .iopr `obj_info`,
   객체 표를 훑다가 건물 객체에서 [객체+4]→+4 를 오프셋으로 읽음 — 2026-12-02 사용자 덤프 4개, 싱글·멀티·녹화 끔 모두).
   v1.0.14·15 가 v0.042 로 패치한 exe 는 `iop_engine.undo_newer_hooks` 가 게임 시작·재생 전에 v0.042 전용 hook 4곳을 되돌린다.
-  원본에서 고쳐지기 전에는 v0.042 이상으로 올리지 않는다 (sync-iop 는 main 만 보므로 자동으로 올라가지 않음).
+  원본에서 고쳐지기 전에는 v0.042 로 올리지 않는다 (`tools/sync_iop.py` SKIP_VERSIONS·`iop.SKIP_VERSIONS`).
   `Replays\LastReplay.ioprep`, `Replays\Auto\*.ioprep`. 통합런처 리플레이 창: 목록(`iop_replay.list_replays`)·재생(원본
   `ReplayTab.play_replay` — 재생 조절 창 포함)·영구 저장(`keep_replay`). 이름 바꾸기·가져오기·내보내기는 [IOP 도구] 리플레이 탭.
-  sync-iop.yml 은 main 의 update-manifest 버전만 본다 → 브랜치가 main 에 병합되기 전에는 `python tools/sync_iop.py <폴더>` 로 직접 옮긴다.
-- **프리베리안 = 지상 유닛 (2026-12-03 사용자 지시, 멀티·싱글·캠페인 모두)**: 게임은 유닛 번호 맨 윗바이트로 종류를 정한다(0x13 = 공중).
-  `arena_games/iop_ground.py` 가 0x13400011 → 0x05400011 (아트로스 보병 0x11, 원래 빈 번호) 로 iop.exe(46곳)·data/*.res·script/*.dll·*.SCR 를
-  바꾸고 Guair.res 의 프리베리안 레코드를 빼며, 정렬된 색인(Actor.res)은 다시 정렬한다. 원본 준비 과정이 원래 파일을 기준으로 검사·패치하므로
-  **원본이 게임을 띄우기 직전**(`iop_diagnostics.launch` 를 감싼 `iop_engine.BEFORE_LAUNCH`)에 적용하고, 다음 준비 전·게임 종료 후·런처 시작 때
-  게임 폴더 `.arena-ground` 의 원본으로 되돌린다 (지금 파일이 우리가 쓴 그대로일 때만). 끄기: arena.json `games.iop.preverian_ground=false`.
-  규칙이 바뀌므로 멀티는 모두 같은 버전이어야 하고, 바꾸기 전 리플레이는 어긋날 수 있다. 시험: `tests/test_iop_ground.py`.
+  **원본 새 버전 확인**: UPSTREAM.json `ref`(따라가는 브랜치, sync 때 폴더의 브랜치 또는 `--ref`)와 main 의 `iop_launcher.py` VERSION 을
+  둘 다 보고 높은 쪽 (`tools/sync_iop.py --check` — sync-iop.yml, 앱의 `check_module_update` 도 같은 규칙). 브랜치가 병합돼 지워져도 main 으로 이어짐.
+- **프리베리안 = 지상 유닛 (2026-12-03 사용자 지시, 멀티·싱글·캠페인 모두) — 원본 런처 패치**: iop `preverian-ground` 브랜치
+  v0.041.1 (2735d9d, PR japanoxx-afk/iop#1) 의 `iop_ground.py`. 0x13400011 → 0x05400011 (iop.exe 45곳·data/*.res·script/*.dll·*.SCR,
+  Guair 레코드 빼기·Actor.res 다시 정렬). 원본이 준비 첫 단계에 되돌리고, 게임 띄우기 직전에 적용하고, `iop_diagnostics.launch(on_exit=)`
+  로 끝나면 되돌린다. A·B 비교는 원래 파일 해시 + `feature/preverian_ground`. 설정 = 원본 cfg `preverian_ground`(IOP 도구 [프리서버] 체크박스,
+  기본 켬). arena.json `games.iop.preverian_ground` 가 있으면 그 값을 원본 cfg 에 넣는다(`iop._sync_ground_setting`). 통합런처는
+  `restore_ground`(시작·실행 전·종료 후)만 — 원본 모듈이 v1.0.19 통합런처가 남긴 `.arena-ground` 도 되돌린다. 시험: `tests/test_iop_ground.py`.
 - 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,
@@ -110,7 +111,7 @@
 - **CD 키**: 인터넷 대전 첫 접속 때 묻는 키는 `BIGBRAIN.DAT`(32바이트: 1 + "IMPACTOFPOWER\0" + 키 16글자 + \0)에 저장된다.
   게임 시작 때 파일이 없으면 만든다 (`iop_holepunch.ensure_key`). 키는 저장소에 넣지 않는다 — Secret `IOP_CD_KEY` → 빌드 때 `arena_games/iop_secret.py`.
 - 설치본: NAS `IOP_Win.zip` (arena.json games.iop.setup_url = sharing/WASQj8cDc).
-- 자동 반영: `sync-iop.yml`(매시 7분, update-manifest.json 버전). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
+- 자동 반영: `sync-iop.yml`(매시 7분, 위 '원본 새 버전 확인'). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 

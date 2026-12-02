@@ -19,7 +19,8 @@ from arena_core.paths import modules_dir
 
 from .base import GameModule, NotReady
 
-MANIFEST_URL = "https://raw.githubusercontent.com/japanoxx-afk/iop/main/update-manifest.json"
+RAW_LAUNCHER = "https://raw.githubusercontent.com/japanoxx-afk/iop/{ref}/iop_launcher.py"
+SKIP_VERSIONS = {"0.042"}          # 집결지 채집이 경기 시작 직후 게임을 죽임 (tools/sync_iop.py 와 같음)
 RES_43 = ("1024x768", "1280x960", "1600x1200")
 RES_169 = ("1280x720", "1600x900", "1920x1080", "2560x1440")
 
@@ -81,11 +82,8 @@ class ImpactOfPower(GameModule):
 
     def attach(self, app):
         self._app = app
-        from . import iop_engine
-        if self._ground_hook not in iop_engine.BEFORE_LAUNCH:
-            iop_engine.BEFORE_LAUNCH.append(self._ground_hook)
         if self.is_installed:
-            self.restore_ground()                       # 지난번에 되돌리지 못한 것 (런처를 그냥 끈 경우 등)
+            self.restore_ground()                       # 지난번에 되돌리지 못한 것 (런처를 그냥 끈 경우 · v1.0.19 의 .arena-ground)
         if self.is_installed:
             try:
                 self.window()
@@ -162,46 +160,64 @@ class ImpactOfPower(GameModule):
         return head + "밸런스 편집·프리서버·맵 뷰어·단축키는 톱니(⚙) 메뉴 → IOP 도구에서 엽니다.\n\n" + "\n".join(out)
 
     def check_module_update(self, progress=None) -> str:
-        from arena_core.net import fetch_json
+        """원본 런처의 새 버전: 엔진이 따라가는 브랜치(UPSTREAM.json ref)와 main 중 높은 쪽 (tools/sync_iop.check 와 같은 규칙)."""
+        from arena_core.net import make_opener, no_cache
         from arena_core.updater import version_key
-        latest = str((fetch_json(MANIFEST_URL) or {}).get("version", ""))
+        from . import iop_engine
+        info = iop_engine.upstream()
         mine = self.module_version()
-        if not latest:
+        refs = list(dict.fromkeys([info.get("ref") or "main", "main"]))
+        opener = make_opener()
+        found = {}
+        for ref in refs:
+            try:
+                text = opener.open(no_cache(RAW_LAUNCHER.format(ref=ref)), timeout=8).read().decode("utf-8-sig")
+            except Exception:  # noqa: BLE001 — 지워진 브랜치 등
+                continue
+            m = re.search(r'^VERSION = "([^"]+)"', text, re.M)
+            if m and m.group(1) not in SKIP_VERSIONS:
+                found[ref] = m.group(1)
+        if not found:
             raise RuntimeError("임팩트 오브 파워 런처 버전 정보를 읽지 못했습니다.")
+        ref = max(found, key=lambda r: version_key(found[r]))
+        latest = found[ref]
         self.state["upstream_version"] = latest
         self.save()
         if version_key(latest) > version_key(mine):
-            return (f"임팩트 오브 파워 런처 v{latest} 가 나왔습니다 (통합런처의 엔진: v{mine}).\n"
+            return (f"임팩트 오브 파워 런처 v{latest} ({ref}) 가 나왔습니다 (통합런처의 엔진: v{mine}).\n"
                     "통합런처 새 버전에 반영되면 '통합런처 업데이트'로 받을 수 있습니다.")
-        return f"임팩트 오브 파워 엔진이 최신입니다 (v{mine})."
+        return f"임팩트 오브 파워 엔진이 최신입니다 (v{mine}, {info.get('ref') or 'main'})."
 
-    # ── 프리베리안 지상 유닛 (iop_ground) ─────────────────
+    # ── 프리베리안 지상 유닛 — 원본 런처(v0.041.1 iop_ground)가 직접 한다 ─────
     @property
     def ground_enabled(self) -> bool:
-        return bool(self.catalog.get("preverian_ground", True))
+        """arena.json games.iop.preverian_ground 가 있으면 그 값, 없으면 원본 설정(IOP 도구 [프리서버] 체크박스, 기본 켬)."""
+        if "preverian_ground" in self.catalog:
+            return bool(self.catalog["preverian_ground"])
+        return bool(self._iop_cfg().get("preverian_ground", True))
 
-    def _ground_hook(self, exe, game_dir):
-        """원본 준비가 끝나고 게임·재생 프로세스를 띄우기 직전."""
-        from . import iop_ground
-        if not self.ground_enabled or not self.game_dir:
-            return
-        if Path(game_dir).resolve() != Path(self.game_dir).resolve():
-            return
-        changed = iop_ground.apply(game_dir, exe)
-        try:
-            from arena_core import reporter
-            reporter.log.info("임팩트 오브 파워: 프리베리안 지상 유닛 적용 (%s개 파일, %s)", changed, exe)
-        except Exception:  # noqa: BLE001
-            pass
+    def _ground(self):
+        from . import iop_engine
+        iop_engine.core()
+        import iop_ground
+        return iop_ground
 
     def restore_ground(self) -> int:
-        from . import iop_ground
+        """원본 준비 과정(exe 검사·패치)은 원래 파일 기준 — 원본도 준비 첫 단계·게임 종료 때 되돌리지만,
+        통합런처가 그 전에 exe 를 만지는 단계(undo_newer_hooks)가 있어 먼저 되돌린다."""
         if not self.game_dir:
             return 0
         try:
-            return iop_ground.restore(self.game_dir)
-        except OSError:
+            return self._ground().restore(self.game_dir)
+        except Exception:  # noqa: BLE001
             return 0
+
+    def _sync_ground_setting(self, w):
+        if "preverian_ground" in self.catalog:              # arena.json 이 정하면 원본 설정을 그 값으로 (저장은 안 함)
+            w.cfg["preverian_ground"] = bool(self.catalog["preverian_ground"])
+            var = getattr(w, "preverian_ground", None)
+            if var is not None:
+                var.set(w.cfg["preverian_ground"])
 
     # ── 실행 ─────────────────────────────────────────────
     def launch(self, action, resolution, ip=None):
@@ -214,6 +230,7 @@ class ImpactOfPower(GameModule):
         self.restore_ground()                          # 원본 준비 과정(exe 검사·패치)은 원래 파일 기준
         self._net_status = self.prepare_network()
         self._check_server(w)
+        self._sync_ground_setting(w)
         w._game_process = None                         # 지난 실행의 종료 상태를 지운다
         w.play("full" if self.state.get("mode") == "full" else "window",
                "4:3" if res in RES_43 else "16:9", res)
@@ -324,6 +341,7 @@ class ImpactOfPower(GameModule):
         from . import iop_engine
         self.restore_ground()
         iop_engine.undo_newer_hooks(self.game_dir)
+        self._sync_ground_setting(w)
         w._replay_process = None
         w.mode_var.set("full" if self.state.get("mode") == "full" else "window")
         w.play_replay(Path(path))
@@ -438,8 +456,7 @@ class ImpactOfPower(GameModule):
                 for name in ("ddraw.dll", "ddraw.ini", "_inmm.dll", "data/Gweapon.res"):
                     out.append(f"{name}: {'있음' if (game / name).is_file() else '없음'}")
                 from . import iop_holepunch as hp
-                from . import iop_ground
-                out.append(iop_ground.status(game) + ("" if self.ground_enabled else " (꺼짐: arena.json)"))
+                out.append(self._ground().status(game) + ("" if self.ground_enabled else " (꺼짐)"))
                 out.append(f"서버: {self.catalog.get('server_ip') or '(정해지지 않음)'}; 홀펀칭 DLL: {hp.state(game)}; "
                            f"CD 키 파일: {'있음' if hp.has_key(game) else '없음'}; 지난 실행: {getattr(self, '_net_status', '')}")
                 tail = hp.log_tail(game)
