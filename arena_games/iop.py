@@ -117,7 +117,9 @@ class ImpactOfPower(GameModule):
                  "set": lambda v: self._set("mode", "full" if v else "window")}]
 
     def options(self) -> list:
-        return [{"type": "check", "label": "개인 서버 사용 (IOP 도구에서 정한 주소)",
+        return [{"type": "check", "label": "경기 자동 녹화 (리플레이 저장)",
+                 "value": self.recording, "set": lambda v: self.set_recording(v, asked=True)},
+                {"type": "check", "label": "개인 서버 사용 (IOP 도구에서 정한 주소)",
                  "value": bool(self.state.get("private_server")), "set": lambda v: self._set("private_server", bool(v))},
                 {"type": "action", "label": "IOP 도구 (밸런스·서버·리플레이·맵 뷰어·단축키)", "run": self.open_tools},
                 {"type": "action", "label": "세이브 폴더 열기", "run": self.open_saves}]
@@ -125,6 +127,48 @@ class ImpactOfPower(GameModule):
     def _set(self, key, value):
         self.state[key] = value
         self.save()
+
+    # ── 경기 자동 녹화 (원본 설정 replay_record — IOP 도구 리플레이 탭의 체크박스와 같은 값) ──
+    def _saved_cfg(self) -> dict:
+        """원본 설정 파일 (창을 아직 만들지 않았어도 읽는다)."""
+        if self._window is not None:
+            return self._window.cfg
+        try:
+            from . import iop_engine
+            iop_engine.core()
+            import iop_config
+            return iop_config.read(iop_config.config_path()) or {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    @property
+    def recording(self) -> bool:
+        return bool(self._saved_cfg().get("replay_record", True))
+
+    def set_recording(self, on, asked=False):
+        """녹화를 켜고 끈다. 원본 창의 설정·체크박스·설정 파일을 함께 바꾼다. asked = 사용자가 직접 고름."""
+        w = self.window()
+        w.cfg["replay_record"] = bool(on)
+        var = getattr(w, "replay_record", None)
+        if var is not None:
+            var.set(bool(on))
+        from . import iop_engine
+        iop_engine.core()
+        import iop_config
+        iop_config.save(str(iop_config.config_path()), w.cfg)
+        if asked:                                        # 꺼 두기로 했으면 다시 묻지 않는다 (켜면 물을 일이 없다)
+            self._set("recording_off_ok", not on)
+
+    def _ask_recording(self):
+        """녹화가 꺼져 있는데 사용자가 그렇게 정한 기록이 없으면 한 번 묻는다. (2026-12 초 '게임이 바로 튕김' 을
+        확인하느라 IOP 도구에서 꺼 둔 채 잊으면, 통합런처 화면에는 표시가 없어 리플레이가 왜 안 남는지 알 수 없었다.)"""
+        if self.recording or self.state.get("recording_off_ok"):
+            return
+        from tkinter import messagebox
+        on = messagebox.askyesno(
+            "임팩트 오브 파워 리플레이", "경기 자동 녹화가 꺼져 있습니다. 이대로면 이번 경기의 리플레이가 저장되지 않습니다.\n\n"
+            "자동 녹화를 켤까요?\n(톱니 메뉴 '경기 자동 녹화'에서 언제든 바꿀 수 있습니다.)", parent=self._app)
+        self.set_recording(on, asked=True)
 
     def open_tools(self):
         if not self.game_dir:
@@ -229,6 +273,7 @@ class ImpactOfPower(GameModule):
         if w.game_state() is None or (hasattr(w, "busy") and w.busy()):
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         res = resolution if resolution in RES_43 + RES_169 else self.default_resolution
+        self._ask_recording()
         self.restore_ground()                          # 원본 준비 과정(exe 검사·패치)은 원래 파일 기준
         self._net_status = self.prepare_network()
         self._check_server(w)
@@ -469,6 +514,7 @@ class ImpactOfPower(GameModule):
                     out.append(f"{name}: {'있음' if (game / name).is_file() else '없음'}")
                 from . import iop_holepunch as hp
                 out.append(self._ground().status(game) + ("" if self.ground_enabled else " (꺼짐)"))
+                out.append("경기 자동 녹화: " + ("켜짐" if self.recording else "꺼짐 (리플레이가 저장되지 않음)"))
                 from . import iop_inmm
                 out.append(iop_inmm.status(game))
                 host = self.catalog.get("server_host")

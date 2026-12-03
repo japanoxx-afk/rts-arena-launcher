@@ -263,6 +263,78 @@ class RhakmuTest(unittest.TestCase):
         self.assertEqual(e.saved_ip_var.get(), "26.10.20.30")
 
 
+class IopTest(unittest.TestCase):
+    """임팩트 오브 파워: 원본이 hosts 에 적던 'iop.server' 를 메모리에만 둔다."""
+
+    def test_virtual_hosts(self):
+        try:
+            from arena_games import iop_engine as E
+            E._virtual_hosts()
+        except ImportError as exc:                                                      # tkinter 없는 환경
+            self.skipTest(str(exc))
+        import iop_network
+        import iop_server_tab as tab
+        self.assertTrue(tab.hosts_mapping._arena)
+        E._virtual_hosts()                                                              # 두 번 불러도 한 겹
+        real = mock.Mock(side_effect=AssertionError("hosts 파일을 읽으면 안 된다"))
+        E.VIRTUAL_HOSTS["ip"] = None
+        self.assertEqual(tab.resolve_server("203.0.113.5"), "203.0.113.5")              # 원본이 서버 주소를 풂
+        with mock.patch.object(iop_network, "hosts_mapping", real), mock.patch("builtins.open", real):
+            self.assertEqual(tab.hosts_mapping(), "203.0.113.5")                        # hosts 확인 → 통과
+            self.assertEqual(tab.resolve_server(iop_network.SERVER_NAME), "203.0.113.5")
+            self.assertEqual(tab.resolve_server(" IOP.SERVER "), "203.0.113.5")
+        self.assertEqual(tab.resolve_server("198.51.100.7"), "198.51.100.7")            # 서버가 바뀌면 따라간다
+        self.assertEqual(tab.hosts_mapping(), "198.51.100.7")
+        # 원본 게임 시작 코드의 확인이 바로 이 두 함수다 (hosts 가 다르면 관리자 작업으로 hosts 를 고친다)
+        source = (Path(tab.__file__)).read_text(encoding="utf-8")
+        self.assertIn("if hosts_mapping()!=ip:\n                self._admin_action('--set-hosts-auto',ip,wait=True)", source)
+        self.assertIn("if hosts_mapping()!=ip or resolve_server(SERVER_NAME)!=ip:", source)
+        E.VIRTUAL_HOSTS["ip"] = None
+
+    def test_recording_setting_and_one_time_question(self):
+        try:
+            from arena_core.settings import Settings
+            from arena_games import iop as I
+            from arena_games import iop_engine
+            iop_engine.core()
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        import iop_config
+
+        class Var:
+            def __init__(self): self.v = None
+            def set(self, v): self.v = v
+
+        class W:
+            cfg = {"replay_record": False}
+            replay_record = Var()
+        m = I.ImpactOfPower(Settings(), lambda: {"games": {}})
+        m._window, m._app = W(), None
+        m.window = lambda: m._window
+        saved = []
+        answers = [False]
+        with mock.patch.object(iop_config, "save", lambda path, cfg: saved.append(dict(cfg))), \
+                mock.patch.object(m, "save", lambda: None), \
+                mock.patch("tkinter.messagebox.askyesno", lambda *a, **k: answers.pop(0)):
+            self.assertFalse(m.recording)
+            self.assertIn("경기 자동 녹화", m.options()[0]["label"])
+            m._ask_recording()                                   # 꺼져 있음 → 묻는다 → '아니오'
+            self.assertEqual((m.recording, m.state.get("recording_off_ok")), (False, True))
+            m._ask_recording()                                   # 다시 묻지 않는다 (answers 가 비어 있음)
+            m.state["recording_off_ok"] = False
+            answers.append(True)
+            m._ask_recording()                                   # '예' → 켠다
+            self.assertTrue(m.recording)
+            self.assertTrue(W.replay_record.v)                   # IOP 도구의 체크박스도 같이
+            self.assertEqual(saved[-1]["replay_record"], True)   # 설정 파일에 저장
+            m._ask_recording()                                   # 켜져 있으면 묻지 않는다
+            m.options()[0]["set"](False)                         # 톱니 메뉴에서 직접 끔 → 다음에 묻지 않음
+            self.assertEqual((m.recording, m.state.get("recording_off_ok")), (False, True))
+        launch = Path(I.__file__).read_text(encoding="utf-8")
+        body = launch[launch.index("    def launch(self, action, resolution, ip=None):"):]
+        self.assertLess(body.index("self._ask_recording()"), body.index("w.play("))
+
+
 def host_bin(folder, names):
     base = ROOT / "arena_games" / folder / "test_host"
     return base if sys.platform == "win32" and all((base / n).is_file() for n in names) else None

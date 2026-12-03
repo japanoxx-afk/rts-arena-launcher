@@ -24,7 +24,11 @@
     `_pin_game_address`(홀펀칭 프록시 넣기·빼기) 뒤에 프록시 + `lobby_from/lobby_to` 를 넣는다 (로컬·VPN 서버면 홀펀칭은 끈 채로).
     공용 서버 IP 면 도메인을, 사용자가 정한 다른 서버면 그 IP 를 넘긴다. 저장된 서버 IP 가 예전 공용 IP 면 도메인이 가리키는 IP 로 따라간다.
   - 태조왕건: `wanggun_holepunch.install(..., lobby_to, lobby_from)` → `wgp2p.ini`. 수정 게임 exe 는 해시 검사를 받으므로 고치지 않는다.
-  - 삼국지천명2·임팩트 오브 파워: 원래 hosts 를 쓰지 않는다 (게임 실행 파일에 IP 를 넣음, 15글자 자리) → 도메인을 푼 IP 를 넣는다.
+  - 삼국지천명2: 원래 hosts 를 쓰지 않는다 (게임 실행 파일에 IP 를 넣음) → 도메인을 푼 IP 를 넣는다.
+  - 임팩트 오브 파워: 게임은 실행 파일에 넣은 IP(15글자 자리)로 접속한다 → 도메인을 푼 IP 를 넣는다. 그런데 원본 런처는 게임
+    시작 때 hosts 에 `<IP> iop.server` 를 적고 확인했다 (런처가 서버를 기억하는 용도뿐, 게임은 안 봄) →
+    `iop_engine._virtual_hosts` 가 원본의 `hosts_mapping`·`resolve_server` 를 감싸 그 값을 메모리에만 둔다 (v1.0.24).
+    IOP 도구의 [hosts 등록] 버튼(사용자가 직접 누름)은 원본 그대로.
   - 프록시를 넣지 못한 드문 경우(알 수 없는 TG_Net.dll/WG_Net.dll)에만 예전 방식 hosts 로 대신하고 로그에 남긴다.
 - 예전 버전이 hosts 에 적어 둔 줄은 그대로 둔다 (지우려면 hosts 를 또 고쳐야 함; 프록시가 먼저 바꾸므로 쓰이지 않는다).
 - 시험: `tests/test_server_host.py` (Windows 에서는 실제 프록시 DLL 로 옛 주소 → 새 주소 확인), self-test `lobby_host`.
@@ -124,6 +128,9 @@
   `HKCU\Software\irori\_inmm.dll` 이 없거나 덜 적혀 있으면 게임이 뜰 때마다 오류 창을 띄운다 ("Registry information is invalid" 등).
   원래는 DGGL 이 `DOOGIE\_inmm.reg` 를 넣어 줬다. `arena_games/iop_inmm.ensure` 가 게임·리플레이 시작 전에 모자라거나 잘못된 값만 채운다
   (기준 = 게임 폴더 DOOGIE\_inmm.reg, 올바른 기존 값은 그대로). 시험: `tests/test_iop_inmm.py`.
+- **경기 자동 녹화**: 원본 설정 `replay_record` (IOP 도구 리플레이 탭 체크박스). 꺼져 있으면 원본이 게임 시작 때 녹화 코드를 뺀다
+  → 리플레이가 남지 않는다. 통합런처 톱니 메뉴 `경기 자동 녹화` 로 같은 값을 바꾸고, 꺼져 있는데 사용자가 그렇게 정한 기록
+  (`recording_off_ok`)이 없으면 게임 시작 때 한 번 묻는다 (`iop._ask_recording`). 진단 리포트에 상태가 들어간다.
 - 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,

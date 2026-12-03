@@ -157,6 +157,7 @@ def window_class():
                     pass
 
     _lenient_compare()
+    _virtual_hosts()
     for name, fn in methods.items():
         if name not in vars(IopWindow):
             setattr(IopWindow, name, fn)
@@ -234,6 +235,41 @@ def _lenient_compare():
                 raise
             return {"protocol": 1, "files": {}, "arena_nas": True}
     iop_sync.fetch_manifest = fetch_manifest
+
+
+VIRTUAL_HOSTS = {"ip": None}   # 'iop.server' 가 가리키는 주소 — hosts 파일 대신 여기에만 둔다
+
+
+def _virtual_hosts():
+    """hosts 파일을 고치지 않는다.
+
+    원본은 게임 시작 때 hosts 에 `<서버 IP> iop.server` 를 적고(관리자 작업 --set-hosts-auto) 다시 읽어 확인한 뒤에야
+    게임을 띄운다. 그런데 게임 자체는 hosts 를 보지 않는다 — 실행 파일에 넣은 숫자 IP 로 접속한다
+    (iop_network.prepare_private_exe). 즉 hosts 의 iop.server 는 런처가 '지난번 서버'를 기억하는 용도뿐이다.
+    그래서 원본이 주소를 풀 때(resolve_server) 그 IP 를 여기에 기억하고, hosts_mapping()·iop.server 풀이가 그 값을
+    돌려주게 한다 → 원본의 확인은 통과하고 hosts 는 건드리지 않는다. 기억한 값이 없으면(IOP 도구에서 iop.server 만
+    정해 둔 경우) 원래대로 hosts 를 읽는다. IOP 도구의 [hosts 등록] 버튼(사용자가 직접 누름)은 그대로 둔다."""
+    core()
+    import iop_network
+    import iop_server_tab
+    if getattr(iop_server_tab.hosts_mapping, "_arena", False):
+        return
+    real_mapping, real_resolve = iop_network.hosts_mapping, iop_network.resolve_server
+    name = iop_network.SERVER_NAME
+
+    def hosts_mapping():
+        return VIRTUAL_HOSTS["ip"] or real_mapping()
+
+    def resolve_server(address):
+        by_name = str(address).strip().lower() == name
+        if by_name and VIRTUAL_HOSTS["ip"]:
+            return VIRTUAL_HOSTS["ip"]
+        ip = real_resolve(address)
+        if not by_name:
+            VIRTUAL_HOSTS["ip"] = ip
+        return ip
+    hosts_mapping._arena = True
+    iop_server_tab.hosts_mapping, iop_server_tab.resolve_server = hosts_mapping, resolve_server
 
 
 def create(master, base_dir, game_dir=None):
