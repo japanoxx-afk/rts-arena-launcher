@@ -25,9 +25,10 @@ import struct
 import time
 from pathlib import Path
 
-from iop_server.main import Accounts, Lobby
+from iop_server.main import Accounts, Client, Lobby
+from iop_server.protocol import cstring, packet, read_packet
 
-VERSION = "1.1"
+VERSION = "1.2"
 LOG = logging.getLogger("iop")
 LOBBY_PORTS = (6300, 6302, 6305)
 P2P_MAGIC = b"RKP2"
@@ -39,6 +40,11 @@ MAX_PAYLOAD = 1100
 RELAY_MAGIC = "IOPR1"
 RELAY_WAIT = 8.0
 RELAY_LIMIT_PER_IP = 16
+# 로비 연결을 끊는 무소식 시간. 원본 iop_server 는 600초인데, 게임은 대전 중에 로비로 아무것도 보내지 않는다 →
+# 10분 넘는 경기 뒤 로비로 돌아오면 연결이 이미 끊겨 있어 유저 목록이 비어 보였다 (1.2 에서 고침).
+# 죽은 연결은 TCP keepalive (1분 무소식 뒤 20초 간격 4번) 로 알아낸다.
+IDLE_TIMEOUT = float(os.environ.get("IOP_IDLE_TIMEOUT", 12 * 3600))
+KEEPALIVE = (60, 20, 4)       # 처음 확인까지(초), 간격(초), 횟수
 
 
 class NasAccounts(Accounts):
@@ -80,9 +86,72 @@ class ArenaLobby(Lobby):
             self.pairs = {k: t for k, t in self.pairs.items() if now - t < PAIR_TTL}
 
     async def handle(self, client, kind, value, body, port):
+        if kind == 19 and client.uid:          # 채팅: 원본은 보낸 사람에게도 되돌려 보낸다
+            return self.chat(client, value, body)
         await super().handle(client, kind, value, body, port)
         if kind in (7, 10):                    # 방 만들기·들어가기
             self.remember()
+
+    def chat(self, client, value, body):
+        """채팅을 보낸 사람을 뺀 모두에게. 게임은 자기가 친 글을 직접 화면에 넣으므로, 서버가 되돌려 보내면
+        내 글만 두 번 보인다 (삼국지천명2 서버 1.3.63 과 같은 문제). 나머지 검사·형식은 원본과 같다."""
+        if len(body) < 6 or len(body) > 1024 or b"\0" not in body[5:]:
+            raise ValueError("malformed chat")
+        if body[0] != 0:
+            raise ValueError("unsupported chat scope")
+        data = packet(19, value, body[:1] + struct.pack("<I", client.uid) + cstring(body[5:]) + b"\0")
+        for other in self.clients:
+            if other.uid and other is not client:
+                other.send(data)
+
+    @staticmethod
+    def keepalive(writer):
+        sock = writer.get_extra_info("socket")
+        if sock is None:
+            return
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for name, value in zip(("TCP_KEEPIDLE", "TCP_KEEPINTVL", "TCP_KEEPCNT"), KEEPALIVE):
+                if hasattr(socket, name):
+                    sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        except OSError:
+            pass
+
+    async def connection(self, reader, writer):
+        """원본 Lobby.connection 과 같다 — 다른 점: 무소식 제한 600초 → IDLE_TIMEOUT, TCP keepalive.
+        (대전 중에는 로비 연결이 조용하다. 600초에 끊으면 그 사람이 목록에서 빠지고, 경기 뒤 로비가 빈 화면이 된다.)"""
+        task = asyncio.current_task()
+        self.tasks.add(task)
+        client = Client(writer, writer.get_extra_info("peername")[0])
+        if client.ip.startswith("127.") and self.advertised_ip:
+            client.ip = self.advertised_ip
+        port = writer.get_extra_info("sockname")[1]
+        self.keepalive(writer)
+        self.clients.add(client)
+        LOG.info("Connected port=%s", port)
+        try:
+            while True:
+                kind, value, body = await asyncio.wait_for(read_packet(reader), timeout=IDLE_TIMEOUT)
+                await self.handle(client, kind, value, body, port)
+                await asyncio.wait_for(writer.drain(), timeout=10)
+        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError, OSError):
+            pass
+        except ValueError as exc:
+            LOG.warning("Rejected client: %s", exc)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Connection failure")
+        finally:
+            self.leave(client)
+            self.clients.discard(client)
+            if client.uid:
+                self.users_update(client, 1)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except (ConnectionError, OSError):
+                pass
+            LOG.info("Disconnected uid=%s", client.uid)
+            self.tasks.discard(task)
 
     def allowed(self, a, b):
         t = self.pairs.get(frozenset((a, b)))

@@ -20,6 +20,7 @@ import threading
 import time
 import unittest
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -272,6 +273,85 @@ class NasServerTest(unittest.TestCase):
         s.bind((src, 0))
         self.socks.append(s)
         return s
+
+    # ── 로비 (원본 iop_server 위에 NAS 서버가 고친 것) ──
+    def lobby(self, name):
+        """로비에 접속해 가입하고 유저 목록을 받는 '게임'. (소켓, uid)"""
+        s = socket.socket()
+        s.settimeout(5)
+        port = self.srv.ports["lobby"]
+        s.connect(("127.0.0.1", port[0] if isinstance(port, (list, tuple)) else port))
+        self.socks.append(s)
+        s.sendall(struct.pack("<BHH", 3, 0, 5 + 42) + name.ljust(21, b"\0") + b"pw".ljust(17, b"\0") + b"\0" * 4)
+        kind, status, body = self.frame(s)
+        self.assertEqual((kind, status), (4, 10))
+        s.sendall(struct.pack("<BHH", 14, 0, 5))
+        return s, struct.unpack_from("<I", body)[0]
+
+    @staticmethod
+    def frame(s):
+        head = b""
+        while len(head) < 5:
+            head += s.recv(5 - len(head))
+        kind, value, size = struct.unpack("<BHH", head)
+        body = b""
+        while len(body) < size - 5:
+            body += s.recv(size - 5 - len(body))
+        return kind, value, body
+
+    def frames(self, s, wait=0.4):
+        out = []
+        s.settimeout(wait)
+        try:
+            while True:
+                out.append(self.frame(s))
+        except (socket.timeout, TimeoutError):
+            pass
+        s.settimeout(5)
+        return out
+
+    def test_chat_is_not_echoed_to_the_sender(self):
+        """내가 친 채팅이 두 번 보이던 문제: 게임이 자기 글을 직접 표시하므로 서버는 보낸 사람에게 되돌려 보내지 않는다."""
+        a, a_uid = self.lobby(b"alpha")
+        b, b_uid = self.lobby(b"bravo")
+        self.frames(a), self.frames(b)                              # 유저 목록·입장 알림 비우기
+        text = "안녕".encode("cp949")
+        a.sendall(struct.pack("<BHH", 19, 0, 5 + 5 + len(text) + 1) + b"\0" + struct.pack("<I", 999) + text + b"\0")
+        got_b = [f for f in self.frames(b) if f[0] == 19]
+        got_a = [f for f in self.frames(a) if f[0] == 19]
+        self.assertEqual(got_a, [])                                 # 보낸 사람: 없음
+        self.assertEqual(len(got_b), 1)                             # 다른 사람: 한 번
+        self.assertEqual(got_b[0][2], b"\0" + struct.pack("<I", a_uid) + text + b"\0")   # 보낸 사람 번호는 서버가 넣는다
+        self.assertNotEqual(a_uid, b_uid)
+
+    def test_lobby_connection_survives_a_long_match(self):
+        """대전 중에는 로비로 아무것도 보내지 않는다. 원본은 600초 무소식이면 끊어서, 경기 뒤 로비의 유저 목록이 비었다."""
+        self.assertGreaterEqual(nas.IDLE_TIMEOUT, 3 * 3600)
+        self.assertIsNot(nas.ArenaLobby.connection, nas.Lobby.connection)
+        source = Path(nas.__file__).read_text(encoding="utf-8")
+        self.assertIn("timeout=IDLE_TIMEOUT", source)
+        self.assertNotIn("timeout=600", source)
+        a, a_uid = self.lobby(b"alpha")
+        self.frames(a)
+        with mock.patch.object(nas, "IDLE_TIMEOUT", 0.6):           # 제한 시간이 정말 이 값으로 정해지는지
+            b, b_uid = self.lobby(b"bravo")
+            self.frames(b, 0.2)
+            time.sleep(1.2)
+            gone = [f for f in self.frames(a) if f[0] == 15 and f[2][:1] == b"\x01"]
+            self.assertEqual(len(gone), 1)                          # bravo 가 끊겨 목록에서 빠짐 (action 1)
+            self.assertEqual(struct.unpack_from("<I", gone[0][2], 33)[0], b_uid)
+        # 기본 제한에서는 조용히 있어도 끊기지 않고, 로비로 돌아와 목록을 다시 청하면 받는다
+        time.sleep(1.0)
+        a.sendall(struct.pack("<BHH", 14, 0, 5))
+        users = [f for f in self.frames(a) if f[0] == 15]
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0][1], 1)                            # 한 명 (alpha 자신)
+        self.assertEqual(users[0][2][0], 0)                         # action 0 = 추가
+        self.assertIn(b"alpha", users[0][2])
+        sock = mock.Mock()
+        writer = mock.Mock(get_extra_info=lambda name: sock)
+        nas.ArenaLobby.keepalive(writer)
+        self.assertIn(mock.call(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), sock.setsockopt.call_args_list)
 
     def test_room_relay(self):
         self.srv.room("127.0.0.2", "127.0.0.3")
