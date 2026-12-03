@@ -2,7 +2,8 @@
 
 - 게임 실행·경기 자동 기록·리플레이 목록·재생: wanggun_engine (태조왕건 런처 소스를 통합런처 안에서 실행)
 - 맵 에디터: 설치 폴더의 MapEditor.exe. 태조왕건 런처처럼 호환 설정(ddraw)·2시·10시 지형을 검증·적용한 뒤 연다.
-- 멀티플레이: 태조왕건 서버 주소를 hosts 에 적고 실행 (게임 안 메뉴에서 싱글·멀티 선택).
+- 멀티플레이: 게임이 접속하는 옛 주소를 프록시(WG_Net.dll)가 서버 주소(games.wanggeon.server_host)로 바꾼다
+  (hosts 파일은 고치지 않는다 — wanggun_holepunch). 게임 안 메뉴에서 싱글·멀티 선택.
 - 업데이트: 태조왕건 런처가 새 버전을 내면 sync-wanggun.yml 이 알려 주고(소스가 GitHub 에 있으면 자동으로)
   소스를 다시 옮겨 와 통합런처 새 버전을 만든다. 사용자 PC 는 통합런처 업데이트로 받는다.
 
@@ -22,7 +23,7 @@ from arena_core.updater import version_key
 from .base import GameModule, NotReady
 
 VERSION_URL = "https://raw.githubusercontent.com/japanoxx-afk/wanggun/main/version.json"
-SERVER_IP = "112.159.73.235"          # 태조왕건 서버 (NAS). arena.json 의 games.wanggeon.server_ip 가 우선
+SERVER_IP = "112.159.73.235"          # 태조왕건 서버 (NAS). arena.json games.wanggeon.server_host(도메인)를 풀지 못할 때
 
 
 class SessionHandle:
@@ -45,6 +46,7 @@ class SessionHandle:
 
 class TaejoWanggeon(GameModule):
     id = "wanggeon"
+    default_server_ip = SERVER_IP
     name = "태조왕건"
     subtitle = "WANGGEON"
     icon = "icon_wanggeon.png"
@@ -95,7 +97,7 @@ class TaejoWanggeon(GameModule):
             status = getattr(self._app, "status", None)
             self._engine = wanggun_engine.WangGunEngine(self._app, self.base_dir, self.game_dir,
                                                         status.set if status else None,
-                                                        server_ip=self.catalog.get("server_ip", SERVER_IP),
+                                                        server_ip=self.server_ip(),
                                                         p2p_port=int(self.catalog.get("p2p_port", 9000)))
         elif self.game_dir and str(self.game_dir) != self._engine.cfg.get("game_dir"):
             self._engine.set_game_dir(self.game_dir)
@@ -156,6 +158,7 @@ class TaejoWanggeon(GameModule):
         engine = self.engine()
         if engine.running():
             raise NotReady("태조왕건이 이미 실행 중입니다. 게임을 끈 뒤 다시 실행하세요.")
+        engine.server_ip, engine.server_name = self.server_target()   # games.wanggeon.server_host(도메인)를 푼 IP, 도메인
         engine.play(resolution or self.default_resolution)
         return SessionHandle(engine, self._poke_upload), True
 

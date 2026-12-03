@@ -9,6 +9,26 @@
 - 데이터 파일(에디터 HTML·타일·모드 등)은 원본 저장소에서 `arena_core/github_assets.py` 로 받아 캐시한다
   (git blob SHA 검증). 사용자 PC 에서 코드(.py)를 내려받아 실행하지 않는다.
 
+## 배틀넷 주소 = 도메인, hosts 파일을 고치지 않는다 (2026-12-04 사용자 지시)
+
+- 모든 게임의 배틀넷 서버는 `arena.json` `games.<id>.server_host` = **akansas.synology.me** (못 풀 때만 `server_ip`).
+  `GameModule.server_target()` → (푼 IP, 게임에 넘길 이름) — `arena_core/net.resolve_ipv4` (캐시 5분, 3초 제한, 시작 때 미리 풂).
+- **hosts 파일을 고치지 않는다** (보안 프로그램이 악성 행위로 의심). 게임마다:
+  - 라크무·태조왕건: 게임은 없어진 옛 주소(rhakmugame.hangame.naver.com / wanggun.trigger.co.kr·king.e2soft.com)를
+    `TGNet_/WGNet_ConnectToServer(hwnd, host, port)`(cdecl)에 넘긴다 → **프록시 DLL 이 그 함수를 직접 받아** ini 의
+    `lobby_from` 에 있는 이름을 `lobby_to` 로 바꿔 원래 DLL 에 넘긴다. 소스 = 손으로 쓴 `arena_games/p2p_host/lobby_host.c`
+    (`tools/make_wgp2p.py` 가 `wanggun_p2p`·`rhakmu_p2p` 로 복사·이름 바꿈, `--check` 를 테스트가 부름).
+  - 라크무 프록시는 통합런처가 따로 만든다: `arena_games/rhakmu_p2p` = 원본 `rkp2p.c` 그대로 + `lobby_host.c`
+    (원본 rhakmu_core/rkp2p 의 DLL 은 ConnectToServer 를 그냥 넘긴다). exe 안에서는 라크무 코드가 찾는 `rkp2p/TG_Net.dll` 자리에 넣는다.
+    `rhakmu_engine.MemoryHosts` 가 라크무 코드의 `HostsManager` 를 대신하고(기억만 함), `_pin_with_lobby_host` 가 라크무 코드의
+    `_pin_game_address`(홀펀칭 프록시 넣기·빼기) 뒤에 프록시 + `lobby_from/lobby_to` 를 넣는다 (로컬·VPN 서버면 홀펀칭은 끈 채로).
+    공용 서버 IP 면 도메인을, 사용자가 정한 다른 서버면 그 IP 를 넘긴다. 저장된 서버 IP 가 예전 공용 IP 면 도메인이 가리키는 IP 로 따라간다.
+  - 태조왕건: `wanggun_holepunch.install(..., lobby_to, lobby_from)` → `wgp2p.ini`. 수정 게임 exe 는 해시 검사를 받으므로 고치지 않는다.
+  - 삼국지천명2·임팩트 오브 파워: 원래 hosts 를 쓰지 않는다 (게임 실행 파일에 IP 를 넣음, 15글자 자리) → 도메인을 푼 IP 를 넣는다.
+  - 프록시를 넣지 못한 드문 경우(알 수 없는 TG_Net.dll/WG_Net.dll)에만 예전 방식 hosts 로 대신하고 로그에 남긴다.
+- 예전 버전이 hosts 에 적어 둔 줄은 그대로 둔다 (지우려면 hosts 를 또 고쳐야 함; 프록시가 먼저 바꾸므로 쓰이지 않는다).
+- 시험: `tests/test_server_host.py` (Windows 에서는 실제 프록시 DLL 로 옛 주소 → 새 주소 확인), self-test `lobby_host`.
+
 ## 라크무 구조
 
 | 위치 | 내용 |
@@ -24,7 +44,7 @@
 |---|---|
 | `arena_games/wanggun_core/` | 태조왕건 런처 소스 복사본 (`tools/sync_wanggun.py` 가 만듦, **직접 고치지 않음**). `UPSTREAM.json` = 원본·버전·파일 해시·수정 데이터 SHA-256 |
 | `arena_games/wanggun_engine.py` | 연결부. 태조왕건 런처 `App` 메서드(`APP_METHODS`)를 보이지 않는 위젯에 붙여 실행. 라크무와 이름이 같은 모듈(launcher·launcher_update·map_preview)은 `SHADOWED` — 소스 폴더를 sys.path 맨 뒤에 두고 launcher.py 는 `wanggun_launcher` 로 불러온다 |
-| `arena_games/wanggun.py` | 화면 ↔ 엔진: 게임 시작(hosts → 서버 `games.wanggeon.server_ip`), 내부 해상도, 리플레이 목록·재생, 맵 에디터(설치 폴더 MapEditor.exe, 호환 설정·지형 적용 후) |
+| `arena_games/wanggun.py` | 화면 ↔ 엔진: 게임 시작(접속 주소는 프록시가 바꿈 — 위 '배틀넷 주소'), 내부 해상도, 리플레이 목록·재생, 맵 에디터(설치 폴더 MapEditor.exe, 호환 설정·지형 적용 후) |
 | `tests/test_wanggun_engine.py` | **계약 검사**: 메서드·속성, 맵에디터 실행 과정, 해상도 목록, 모듈 이름 충돌, 복사본 무수정 |
 
 - **리플레이 자동 업로드**: 태조왕건 런처에는 없던 기능. `arena_core/replay_upload.py` 가 Replays\*.wgr 를
@@ -78,7 +98,7 @@
 | `tests/test_iop_engine.py` | 복사본 무수정, import 전부 복사, 관리자 인수·해상도가 원본과 같음, 숨긴 창 생성 |
 
 - 관리자 작업: 원본이 `sys.executable --set-hosts|--set-hosts-auto|--radmin-firewall <값>` 을 띄운다 → 통합런처 exe 가 받는다 (`arena.py` main).
-- 멀티: arena.json `games.iop.server_ip`(= NAS iop 서버 112.159.73.235)가 접속 주소다. 게임 시작 때 예전 런처 설정에 남은 주소(Radmin 등)를
+- 멀티: arena.json `games.iop.server_host`(akansas.synology.me)를 푼 IP(못 풀면 `server_ip`)가 접속 주소다. 게임 시작 때 예전 런처 설정에 남은 주소(Radmin 등)를
   공용 서버로 바꾸고 로비 포트(6305)를 확인한다 — 못 붙으면 알리고 혼자 하기로 실행할지 묻는다 (원본은 말없이 '로컬 실행'으로 넘어가
   게임이 옛 주소 211.239.125.103 으로 접속을 시도한다). 파일 목록 포트(6306)는 막혀 있어도 된다 (`iop_engine.NAS_SERVERS`).
   원본 방식(A PC 가 IOP 도구에서 서버 ON, B 는 A 의 Radmin IP)은 톱니 `개인 서버 사용` 을 켜면 그대로 (홀펀칭 프록시도 뺀다).
@@ -100,6 +120,10 @@
   `restore_ground`(시작·실행 전·종료 후)만 — 원본 모듈이 v1.0.19 통합런처가 남긴 `.arena-ground` 도 되돌린다. 시험: `tests/test_iop_ground.py`.
 - 업데이트 내역(`iop.notes`) = 원본 README 의 `- **vX:** …` 줄. 버전 옆 날짜는 `tools/sync_iop.py` 가 그 줄이 처음 들어간 원본 커밋
   날짜로 UPSTREAM.json `version_dates` 에 적는다 (저장소 첫 커밋 전에 나온 옛 버전은 날짜 없음, 아는 날짜는 다음 sync 때 유지).
+- **_inmm.dll 오류 창**: iop.exe 는 WINMM 대신 `_inmm.dll`(CD 음악 → BGM\Track*.wav)을 쓰고, 이 DLL 은 레지스트리
+  `HKCU\Software\irori\_inmm.dll` 이 없거나 덜 적혀 있으면 게임이 뜰 때마다 오류 창을 띄운다 ("Registry information is invalid" 등).
+  원래는 DGGL 이 `DOOGIE\_inmm.reg` 를 넣어 줬다. `arena_games/iop_inmm.ensure` 가 게임·리플레이 시작 전에 모자라거나 잘못된 값만 채운다
+  (기준 = 게임 폴더 DOOGIE\_inmm.reg, 올바른 기존 값은 그대로). 시험: `tests/test_iop_inmm.py`.
 - 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,

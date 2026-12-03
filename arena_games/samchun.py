@@ -18,7 +18,7 @@ from arena_core.paths import modules_dir
 
 from .base import GameModule, NotReady
 
-SERVER_IP = "112.159.73.235"
+SERVER_IP = "112.159.73.235"       # games.cheonmyeong2.server_host(도메인)를 풀지 못할 때
 RELEASES_API = "https://api.github.com/repos/japanoxx-afk/samchun/releases?per_page=20"
 
 
@@ -38,6 +38,7 @@ class ProcessHandle:
 
 class Cheonmyeong2(GameModule):
     id = "cheonmyeong2"
+    default_server_ip = SERVER_IP
     name = "삼국지 천명2"
     subtitle = "CHEONMYEONG II"
     icon = "icon_cheonmyeong2.png"
@@ -181,9 +182,6 @@ class Cheonmyeong2(GameModule):
         return f"삼국지 천명2 엔진이 최신입니다 (v{mine})."
 
     # ── 실행 ─────────────────────────────────────────────
-    def server_ip(self) -> str:
-        return str(self.catalog.get("server_ip") or SERVER_IP)
-
     def launch(self, action, resolution, ip=None):
         """[Launcher.LaunchCompat] 서버 주소 확인 → 화면 설정 → 리플레이 엔진 'record'(게임 패치·경기 자동 기록)."""
         from . import samchun_engine as E

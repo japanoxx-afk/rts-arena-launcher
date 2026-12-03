@@ -11,6 +11,13 @@ arena_games/rhakmu_core/rkp2p/test/*.exe
 
 arena_games/wanggun_core/runtime-patches.zip
 arena_games/wanggun_p2p/WG_Net.dll
+arena_games/wanggun_p2p/test_host/*.dll
+arena_games/wanggun_p2p/test_host/*.exe
+arena_games/rhakmu_p2p/TG_Net.dll
+arena_games/rhakmu_p2p/test/*.dll
+arena_games/rhakmu_p2p/test/*.exe
+arena_games/rhakmu_p2p/test_host/*.dll
+arena_games/rhakmu_p2p/test_host/*.exe
 arena_games/wanggun_p2p/test/*.dll
 arena_games/wanggun_p2p/test/*.exe
 arena_games/iop_p2p/wsock32.dll

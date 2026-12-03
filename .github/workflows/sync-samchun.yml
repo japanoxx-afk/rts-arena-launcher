@@ -69,6 +69,7 @@ jobs:
         if: steps.cmp.outputs.go == 'true'
         run: |
           python -m pip install --upgrade pip sv-ttk ziglang psutil pefile
+          python arena_games/rhakmu_p2p/build.py
           python arena_games/wanggun_p2p/build.py
           python arena_games/iop_p2p/build.py
           python tools/build_samchun_controls.py

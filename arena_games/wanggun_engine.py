@@ -196,7 +196,8 @@ class WangGunEngine(tk.Frame):
         Path(self.base_dir).mkdir(parents=True, exist_ok=True)
         ensure_patches(self.base_dir)
         self._status = status or (lambda text: None)
-        self.server_ip = server_ip
+        self.server_ip = server_ip                     # 서버 IP (홀펀칭 중개 주소)
+        self.server_name = server_ip                   # 게임이 접속할 주소: 도메인(akansas.synology.me) 또는 IP
         self.p2p_port = p2p_port
         self.p2p_status = ""                           # 마지막 홀펀칭 설치 결과 (진단용)
 
@@ -265,7 +266,8 @@ class WangGunEngine(tk.Frame):
                          name="wanggun-editor-prepare", daemon=True).start()
 
     def apply_hosts(self):
-        """게임 서버 주소를 hosts 에 (태조왕건 런처 '클라' 탭의 IP 적용과 같음)."""
+        """게임 서버 주소를 hosts 에 (태조왕건 런처 '클라' 탭의 IP 적용과 같음).
+        보통은 쓰지 않는다 — 프록시(setup_holepunch)가 접속 주소를 바꾼다. 프록시를 넣지 못했을 때만 대신 쓴다."""
         if not self.server_ip:
             return
         try:
@@ -300,21 +302,26 @@ class WangGunEngine(tk.Frame):
                 mapped.setdefault(name.lower(), parts[0])
         return [d for d in self.domains if mapped.get(d.lower()) != self.server_ip]
 
-    def setup_holepunch(self, mode, enabled):
-        """수정 게임 폴더의 WG_Net.dll 을 홀펀칭 프록시로 (wanggun_holepunch). 실패해도 게임은 예전처럼 실행된다."""
+    def setup_holepunch(self, mode, enabled) -> bool:
+        """수정 게임 폴더의 WG_Net.dll 을 프록시로 (wanggun_holepunch): 홀펀칭 + 배틀넷 접속 주소 바꾸기.
+        게임은 옛 주소(self.domains)로 접속하려 한다 → 프록시가 self.server_name 으로 바꾼다 (hosts 파일을 고치지 않는다).
+        돌려주는 값: 접속 주소 바꾸기가 준비됐는가 (False 면 play 가 예전 방식 hosts 로 대신한다)."""
         from . import wanggun_holepunch as hp
         m = "800x600" if mode == "원본" else mode
         try:
             exe, _ = mod("replay_runtime").replay_executable(self.base_dir, dict(self.cfg), m)
         except Exception as exc:  # noqa: BLE001 — 준비 실패는 게임 실행이 다시 알려 준다
             self.p2p_status = f"홀펀칭 준비 못 함: {exc}"
-            return
+            return False
         on = bool(enabled and self.server_ip and hp.internet(self.server_ip))
+        lobby = (self.server_name or self.server_ip or "") if enabled else ""
         try:
-            self.p2p_status = hp.install(exe.parent, on, self.server_ip or "", self.p2p_port)
+            self.p2p_status = hp.install(exe.parent, on, self.server_ip or "", self.p2p_port,
+                                         lobby_to=lobby, lobby_from=self.domains)
         except (OSError, ValueError) as exc:
             self.p2p_status = f"홀펀칭 설치 실패: {exc}"
         log.info("wanggun p2p (%s): %s", exe.parent.name, self.p2p_status)
+        return bool(lobby) and hp.lobby_ready(exe.parent, lobby)
 
     def _run_reporting(self, fn, *args):
         """태조왕건 코드는 실패하면 스스로 오류 창을 띄우고 돌아온다 → 그 경우를 알아내 Reported 로 알린다."""
@@ -337,8 +344,9 @@ class WangGunEngine(tk.Frame):
         """'▶ 게임 실행' — 수정 게임 준비 → 실행 → 경기 자동 기록."""
         modes = mod("game_launch").MODES
         self.game_mode_var.set(mode if mode in modes else "1280x720")
-        self.apply_hosts()
-        self.setup_holepunch(self.game_mode_var.get(), True)
+        if not self.setup_holepunch(self.game_mode_var.get(), True):
+            log.warning("wanggun: 접속 주소 프록시를 넣지 못해 hosts 로 대신합니다 (%s)", self.p2p_status)
+            self.apply_hosts()                                     # 예전 방식 (알 수 없는 WG_Net.dll 등 드문 경우만)
         self.session = None
         self._run_reporting(self._on_launch_game)
         if self.session is None:

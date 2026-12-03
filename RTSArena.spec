@@ -37,8 +37,12 @@ datas = [
     (core('cnc_ddraw'), 'cnc_ddraw'),
     (core(os.path.join('game_1000d', 'Rhakmu.exe')), 'game_1000d'),
 ]
-if os.path.isfile(core(os.path.join('rkp2p', 'TG_Net.dll'))):   # 빌드 때 rkp2p/build.py 로 만든다
-    datas.append((core(os.path.join('rkp2p', 'TG_Net.dll')), 'rkp2p'))
+# 라크무 프록시 DLL: 통합런처가 만든 것(rhakmu_p2p = 원본 rkp2p.c + 접속 주소 바꾸기 lobby_host.c)을
+# 라크무 코드가 찾는 자리(rkp2p/TG_Net.dll)에 넣는다. hosts 파일을 고치지 않으려면 이 DLL 이 꼭 있어야 한다.
+rkp2p = os.path.join('arena_games', 'rhakmu_p2p', 'TG_Net.dll')
+if not os.path.isfile(rkp2p):
+    raise SystemExit('rhakmu_p2p/TG_Net.dll 없음: 먼저 python arena_games/rhakmu_p2p/build.py')
+datas.append((rkp2p, 'rkp2p'))
 datas += collect_data_files('sv_ttk')
 
 WG = os.path.join('arena_games', 'wanggun_core')

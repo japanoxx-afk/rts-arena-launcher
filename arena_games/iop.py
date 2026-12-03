@@ -97,7 +97,7 @@ class ImpactOfPower(GameModule):
                 raise RuntimeError("통합런처 창이 아직 준비되지 않았습니다.")
             from . import iop_engine
             self._window = iop_engine.create(self._app, self.base_dir, self.game_dir)
-            ip = str(self.catalog.get("server_ip") or "")
+            ip = self.server_ip()
             if ip and not self._window.mapping_ip.get().strip():      # arena.json 에 공용 서버가 정해져 있으면 기본값
                 self._window.mapping_ip.set(ip)
         else:
@@ -244,7 +244,7 @@ class ImpactOfPower(GameModule):
         import socket
         from . import iop_engine
         from . import iop_holepunch as hp
-        ip = str(self.catalog.get("server_ip") or "").strip()
+        ip = self.server_ip()                            # games.iop.server_host(도메인)를 푼 주소
         if not hp.internet(ip):
             return
         iop_engine.NAS_SERVERS.add(ip)
@@ -267,6 +267,15 @@ class ImpactOfPower(GameModule):
                 "혼자 하기(컴퓨터 대전)로 실행할까요?", parent=self._app):
             raise NotReady("서버에 연결할 수 없어 실행하지 않았습니다. 잠시 뒤 다시 시도하세요.")
 
+    @staticmethod
+    def _inmm(game) -> str:
+        """배경음악 DLL(_inmm.dll) 설정 — 없거나 덜 적혀 있으면 게임이 뜰 때마다 오류 창이 뜬다 (iop_inmm)."""
+        from . import iop_inmm
+        try:
+            return iop_inmm.ensure(game)
+        except Exception as exc:  # noqa: BLE001 — 실패해도 게임은 실행한다
+            return f"_inmm 설정 실패: {exc}"
+
     def prepare_network(self) -> list:
         """게임 시작 전: CD 키 파일(없을 때만)과 홀펀칭 프록시(공용 서버가 정해졌을 때만). 실패해도 게임은 실행한다."""
         from . import iop_holepunch as hp
@@ -274,7 +283,8 @@ class ImpactOfPower(GameModule):
         from . import iop_engine
         healed = iop_engine.undo_newer_hooks(game)
         out = [*([f"v0.042 전용 hook {healed}곳 되돌림"] if healed else []), hp.ensure_key(game),
-               hp.prepare(game, "" if self.state.get("private_server") else self.catalog.get("server_ip") or "",
+               self._inmm(game),
+               hp.prepare(game, "" if self.state.get("private_server") else self.server_ip(),
                           int(self.catalog.get("p2p_port", hp.UDP_PORT)),
                           int(self.catalog.get("relay_port", hp.RELAY_PORT)))]
         try:
@@ -459,7 +469,10 @@ class ImpactOfPower(GameModule):
                     out.append(f"{name}: {'있음' if (game / name).is_file() else '없음'}")
                 from . import iop_holepunch as hp
                 out.append(self._ground().status(game) + ("" if self.ground_enabled else " (꺼짐)"))
-                out.append(f"서버: {self.catalog.get('server_ip') or '(정해지지 않음)'}; 홀펀칭 DLL: {hp.state(game)}; "
+                from . import iop_inmm
+                out.append(iop_inmm.status(game))
+                host = self.catalog.get("server_host")
+                out.append(f"서버: {self.server_ip() or '(정해지지 않음)'}{f' ({host})' if host else ''}; 홀펀칭 DLL: {hp.state(game)}; "
                            f"CD 키 파일: {'있음' if hp.has_key(game) else '없음'}; 지난 실행: {getattr(self, '_net_status', '')}")
                 tail = hp.log_tail(game)
                 if tail:

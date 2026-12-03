@@ -2,7 +2,8 @@
 
     python arena_games/wanggun_p2p/build.py
 
-결과: wanggun_p2p/WG_Net.dll (통합런처에 들어감), test/{WG_Net.dll, WGNetOrg.dll, harness.exe} (시험용).
+결과: wanggun_p2p/WG_Net.dll (통합런처에 들어감), test/{WG_Net.dll, WGNetOrg.dll, harness.exe} (홀펀칭 시험),
+      test_host/{WG_Net.dll, WGNetOrg.dll, hostharness.exe} (로비 주소 바꾸기 시험).
 """
 import os
 import shutil
@@ -11,6 +12,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST = os.path.join(HERE, "test")
+HOSTTEST = os.path.join(HERE, "test_host")
 CC = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O2", "-s"]
 
 
@@ -20,11 +22,16 @@ def cc(*args):
 
 
 def main():
-    cc("-shared", "-o", "WG_Net.dll", "wgp2p.c", "wg_net.def", "-lws2_32")
+    cc("-shared", "-o", "WG_Net.dll", "wgp2p.c", "lobby_host.c", "wg_net.def", "-lws2_32")
     cc("-shared", "-o", os.path.join("test", "WGNetOrg.dll"), os.path.join("test", "fake_wgnet.c"), "-lwsock32")
     cc("-o", os.path.join("test", "harness.exe"), os.path.join("test", "harness.c"))
     shutil.copy(os.path.join(HERE, "WG_Net.dll"), os.path.join(TEST, "WG_Net.dll"))
-    for d in (HERE, TEST):
+    # 로비 주소 바꾸기 시험: 프록시 + 가짜 원래 DLL(받은 주소를 돌려줌) + 시험 '게임'
+    os.makedirs(HOSTTEST, exist_ok=True)
+    cc("-shared", "-o", os.path.join("test_host", "WGNetOrg.dll"), os.path.join("test_host", "fake_org.c"))
+    cc("-o", os.path.join("test_host", "hostharness.exe"), os.path.join("test_host", "hostharness.c"))
+    shutil.copy(os.path.join(HERE, "WG_Net.dll"), os.path.join(HOSTTEST, "WG_Net.dll"))
+    for d in (HERE, TEST, HOSTTEST):
         for f in os.listdir(d):
             if f.endswith((".lib", ".pdb", ".a")):
                 os.remove(os.path.join(d, f))

@@ -55,8 +55,67 @@ def core():
             raise RuntimeError("라크무 엔진과 통합런처 연결이 맞지 않습니다: " + ", ".join(missing))
         for name in APP_METHODS:
             setattr(RhakMuEngine, name, launcher.App.__dict__[name])
+        # hosts 파일을 고치지 않는다: 라크무 코드의 HostsManager 를 '기억만 하는' 것으로 바꾸고,
+        # 실제 접속 주소는 게임을 띄우기 직전에 프록시(TG_Net.dll)에 넘긴다 (RhakMuEngine._pin_game_address).
+        MemoryHosts.real = launcher.HostsManager
+        MemoryHosts.default_ip = launcher.DEFAULT_IP
+        launcher.HostsManager = MemoryHosts
+        RhakMuEngine._core_pin_game_address = launcher.App.__dict__["_pin_game_address"]
+        RhakMuEngine._pin_game_address = RhakMuEngine._pin_with_lobby_host
         _LAUNCHER = launcher
     return _LAUNCHER
+
+
+class MemoryHosts:
+    """라크무 런처 HostsManager 대신: hosts 파일을 고치지 않고 접속할 주소를 기억만 한다.
+
+    라크무는 없어진 주소 rhakmugame.hangame.naver.com 으로 접속한다. 원래 런처는 hosts 파일에 그 이름 → 서버 IP 를
+    적었는데, hosts 변경은 보안 프로그램이 악성 행위로 의심한다. 통합런처는 프록시 DLL(rhakmu_p2p = rkp2p +
+    p2p_host/lobby_host.c)이 TGNet_ConnectToServer 에서 그 이름을 서버 주소로 바꾸게 한다.
+    real = 원래 HostsManager (프록시를 넣지 못했을 때만 대신 쓴다)."""
+    real = None
+    default_ip = "127.0.0.1"
+    ip = None
+
+    @classmethod
+    def read_current_ip(cls, domains):
+        return cls.ip or cls.default_ip
+
+    @classmethod
+    def apply_ip(cls, ip, domains):
+        cls.ip = str(ip)
+
+    @classmethod
+    def set_game_host(cls, ip):
+        cls.ip = str(ip)
+
+    @staticmethod
+    def has_domain(domain):
+        return True
+
+    @staticmethod
+    def ensure_domains(ip, domains):
+        return []
+
+    @classmethod
+    def read_raw(cls):
+        return f"(통합런처는 hosts 파일을 고치지 않습니다. 접속 주소: {cls.ip or '-'})"
+
+    @staticmethod
+    def open_hosts_file():
+        pass
+
+
+def proxy_path() -> Path:
+    """통합런처가 만든 라크무 프록시 (rhakmu_p2p/build.py). exe 안에서는 라크무 코드가 찾는 자리(rkp2p/TG_Net.dll)에 있다."""
+    frozen = getattr(sys, "_MEIPASS", None)
+    if frozen:
+        return Path(frozen) / "rkp2p" / "TG_Net.dll"
+    return Path(__file__).resolve().parent / "rhakmu_p2p" / "TG_Net.dll"
+
+
+def lobby_ini_lines(domains, target) -> str:
+    return f"lobby_from={','.join(domains)}\nlobby_to={target}\n"
 
 
 def upstream() -> dict:
@@ -88,8 +147,11 @@ class Var:
 class RhakMuEngine(tk.Frame):
     """보이지 않는 위젯. 라크무 런처 App 의 게임 실행 메서드가 여기에 붙는다 (core() 참고)."""
 
-    def __init__(self, master, base_dir, game_dir, status=None, site_url=None):
+    def __init__(self, master, base_dir, game_dir, status=None, site_url=None, server=None):
         L = core()
+        # server = 배틀넷 서버 (IP, 게임에 넘길 이름) — games.rhakmu.server_host(도메인)를 푼 것. 없으면 라크무 기본 IP.
+        self.server_ip, self.server_name = server or (L.DEFAULT_SERVER_IP, L.DEFAULT_SERVER_IP)
+        self.lobby_status = ""                         # 마지막 접속 주소 설정 결과 (진단용)
         super().__init__(master)                       # pack 하지 않는다 (화면에 안 보임)
         self.L = L
         self.base_dir = str(base_dir)
@@ -211,11 +273,63 @@ class RhakMuEngine(tk.Frame):
         if errors:
             raise Reported(errors[-1])
 
+    # ── 배틀넷 접속 주소: hosts 파일 대신 프록시 DLL ─────────
+    def lobby_target(self, ip) -> str:
+        """게임에 넘길 주소: 공용 서버 IP 면 도메인(akansas.synology.me), 아니면(로컬·VPN·직접 정한 서버) 그 IP."""
+        return self.server_name if str(ip) == str(self.server_ip) and self.server_name else str(ip)
+
+    def _pin_with_lobby_host(self, game_dir, ip, multiplayer):
+        """라크무 코드의 _pin_game_address (홀펀칭 프록시 넣기·빼기) 뒤에 접속 주소 바꾸기를 더한다."""
+        self._core_pin_game_address(game_dir, ip, multiplayer)
+        try:
+            self.lobby_status = self.install_lobby_host(game_dir, ip)
+        except (OSError, ValueError) as exc:
+            # 프록시를 넣지 못함 (알 수 없는 TG_Net.dll 등) → 예전 방식 hosts 로 대신한다
+            self.lobby_status = f"프록시 실패({exc}) → hosts"
+            try:
+                MemoryHosts.real.set_game_host(ip)
+            except OSError as error:
+                self.lobby_status += f" 실패: {error}"
+        try:
+            from arena_core import reporter
+            reporter.log.info("라크무 접속 주소: %s", self.lobby_status)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def install_lobby_host(self, game_dir, ip) -> str:
+        """게임 폴더 TG_Net.dll 을 통합런처 프록시로 하고 rkp2p.ini 에 lobby_from/lobby_to 를 적는다.
+        홀펀칭을 켤지(enabled)·중개 서버 주소는 라크무 코드가 방금 정한 그대로 둔다 (프록시를 뺀 경우 = 끔)."""
+        hp = self.L.holepunch
+        proxy = proxy_path().read_bytes()
+        ini = Path(game_dir, hp.INI)
+        enabled, server, port = False, "", 0
+        if hp.state(game_dir) == "proxy":
+            try:
+                text = ini.read_text(encoding="ascii")
+                enabled = "\nenabled=1\n" in text
+                line = next((ln for ln in text.splitlines() if ln.startswith("server=")), "server=:0")
+                server, _, p = line[len("server="):].rpartition(":")
+                port = int(p or 0)
+            except (OSError, ValueError):
+                pass
+        hp.install(game_dir, proxy, enabled, server, port)           # ValueError: 알 수 없는 TG_Net.dll
+        target = self.lobby_target(ip)
+        text = ini.read_text(encoding="ascii")
+        if "lobby_to=" not in text:
+            ini.write_text(text + lobby_ini_lines(self.domains, target), encoding="ascii", newline="\n")
+        return f"{', '.join(self.domains)} → {target} (홀펀칭 {'켬' if enabled else '끔'})"
+
     def play(self, action, resolution):
         self.apply_resolution(resolution)
         if action == "multi":
-            if not self.saved_ip_var.get().strip():
-                self.saved_ip_var.set(self.cfg.get("last_server_ip") or self.L.DEFAULT_SERVER_IP)
+            saved = self.saved_ip_var.get().strip() or self.cfg.get("last_server_ip") or ""
+            # 저장된 주소가 없거나 예전 공용 서버 IP 면 지금 도메인이 가리키는 IP 로 (서버 IP 가 바뀌어도 따라간다)
+            if not saved or saved in (self.L.DEFAULT_SERVER_IP, self.cfg.get("arena_server_ip")):
+                saved = self.server_ip or self.L.DEFAULT_SERVER_IP
+                if self.cfg.get("arena_server_ip") != saved:
+                    self.cfg["arena_server_ip"] = saved          # 다음에 도메인의 IP 가 바뀌면 이 값을 보고 따라간다
+                    self._save()
+            self.saved_ip_var.set(saved)
             self._run_reporting(self._on_multi_play)
         else:
             self._run_reporting(self._on_single_play)

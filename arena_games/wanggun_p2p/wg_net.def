@@ -1,7 +1,7 @@
 LIBRARY WG_Net.dll
 EXPORTS
     WGNet_Buffer_Send2UDP = WGNetOrg.WGNet_Buffer_Send2UDP @1
-    WGNet_ConnectToServer = WGNetOrg.WGNet_ConnectToServer @2
+    WGNet_ConnectToServer @2
     WGNet_CreateUDPSocket @3
     WGNet_DeleteUDPSocket = WGNetOrg.WGNet_DeleteUDPSocket @4
     WGNet_DisconnectFromServer = WGNetOrg.WGNet_DisconnectFromServer @5

@@ -19,20 +19,25 @@ DEFAULT_CATALOG = {
         "rhakmu": {
             "version_url": "https://raw.githubusercontent.com/japanoxx-afk/new-rakum/main/version.json",
             "setup_url": "https://akansas.synology.me:5001/sharing/TQcoAipwf",
+            "server_host": "akansas.synology.me",                  # 배틀넷 주소 (도메인 — hosts 파일 대신 프록시 DLL 이 바꿔 접속)
+            "server_ip": "112.159.73.235",                         # 도메인을 풀지 못할 때 쓰는 주소
         },
         "wanggeon": {
             "version_url": "https://raw.githubusercontent.com/japanoxx-afk/wanggun/main/version.json",
             "setup_url": "https://akansas.synology.me:5001/sharing/0dlak4HGr",
-            "server_ip": "112.159.73.235",                         # 태조왕건 서버 (hosts 에 적는 주소)
+            "server_host": "akansas.synology.me",                  # 배틀넷 주소 (도메인 — hosts 파일 대신 프록시 DLL 이 바꿔 접속)
+            "server_ip": "112.159.73.235",                         # 도메인을 풀지 못할 때 쓰는 주소
             "p2p_port": 9000,                                      # 홀펀칭 중개 (더미서버 2.2+ UDP)
         },
         "cheonmyeong2": {
             "setup_url": "https://akansas.synology.me:5001/sharing/0LEC3l6Km",   # Samchun2_setup.zip
-            "server_ip": "112.159.73.235",                         # 삼국지천명2 호환 서버 (게임 실행 파일에 넣는 주소)
+            "server_host": "akansas.synology.me",                  # 배틀넷 주소 (도메인을 풀어 게임 실행 파일에 넣는다)
+            "server_ip": "112.159.73.235",                         # 도메인을 풀지 못할 때 쓰는 주소
         },
         "iop": {
             "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc",   # IOP_Win.zip
-            "server_ip": "112.159.73.235",                         # NAS iop 서버 (로비·홀펀칭 중개·방 중계, deploy/iop-live)
+            "server_host": "akansas.synology.me",                  # 배틀넷 주소 (도메인을 풀어 게임 실행 파일에 넣는다)
+            "server_ip": "112.159.73.235",                         # NAS iop 서버 (도메인을 풀지 못할 때. deploy/iop-live)
         },
     },
 }

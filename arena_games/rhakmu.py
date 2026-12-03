@@ -44,6 +44,7 @@ class GameHandle:
 
 
 class RhakMu(GameModule):
+    default_server_ip = "112.159.73.235"      # 라크무 공용 서버 (games.rhakmu.server_host 를 풀지 못할 때)
     id = "rhakmu"
     name = "라크무"
     subtitle = "RHAKMU"
@@ -90,7 +91,8 @@ class RhakMu(GameModule):
             status = getattr(self._app, "status", None)
             self._engine = rhakmu_engine.RhakMuEngine(self._app, self.base_dir, self.game_dir,
                                                       status.set if status else None,
-                                                      site_url=(self._catalog() or {}).get("site_url"))
+                                                      site_url=(self._catalog() or {}).get("site_url"),
+                                                      server=self.server_target())
             self._tile_mod_on_start()
         elif self.game_dir and str(self.game_dir) != self._engine.cfg.get("game_dir"):
             self._engine.set_game_dir(self.game_dir)
@@ -167,6 +169,9 @@ class RhakMu(GameModule):
         cfg = self._engine.cfg if self._engine is not None else L.load_config(str(self.base_dir))
         game = str(self.game_dir or cfg.get("game_dir", L.DEFAULT_GAME_DIR))
         text = L.diag_report.build_report(str(self.base_dir), game, L.APP_VERSION, cfg)
+        ip, name = self.server_target()
+        text += (f"\n\n[통합런처 배틀넷 주소] 서버 {name} ({ip}) · hosts 파일은 고치지 않음 (프록시 TG_Net.dll 이 접속 주소를 바꿈)\n"
+                 f"마지막 설정: {(self._engine.lobby_status if self._engine is not None else '') or '(아직 멀티 실행 안 함)'}")
         return [{"name": f"라크무 진단 리포트 (엔진 v{L.APP_VERSION})", "text": text}]
 
     # ── 실행 ─────────────────────────────────────────────
@@ -177,6 +182,7 @@ class RhakMu(GameModule):
         engine = self.engine()
         if engine.game_running():
             raise NotReady("라크무가 이미 실행 중입니다. 게임을 끈 뒤 다시 실행하세요.")
+        engine.server_ip, engine.server_name = self.server_target()   # games.rhakmu.server_host(도메인)를 푼 IP, 도메인
         engine.play(action, resolution or self.default_resolution)
         return GameHandle(engine), True
 

@@ -98,6 +98,9 @@ class ArenaApp(tk.Tk):
                                           presence.install_id(self.settings),
                                           lambda: (self.current.id, list(self.running)))
         self.presence.start()
+        # 배틀넷 서버 도메인(games.<id>.server_host)을 미리 풀어 둔다 (게임 실행 때 기다리지 않게)
+        threading.Thread(target=lambda: [m.server_ip() for m in self.modules], name="resolve-servers",
+                         daemon=True).start()
         # 채팅 (상단 '접속 중' 을 누르면 열림): 닉네임은 무작위, 배틀넷 접속·방 생성 알림도 여기에 나온다
         self.chat = chatmod.Chat(self._chat_url, presence.install_id(self.settings),
                                  lambda: chatmod.nickname(self.settings))
@@ -1473,6 +1476,16 @@ def self_test(out_path):
         res = L.get_resource_dir()
         result["cnc_ddraw"] = os.path.isfile(os.path.join(res, "cnc_ddraw", "ddraw.dll"))
         result["rkp2p"] = os.path.isfile(os.path.join(res, "rkp2p", "TG_Net.dll"))
+        # 배틀넷 접속 주소를 바꾸는 프록시(lobby_host.c)가 들어 있는가: ConnectToServer 를 원래 DLL 로 넘기지 않아야 한다
+        proxies = ((os.path.join(res, "rkp2p", "TG_Net.dll"), b"TGNetOrg.TGNet_", b"TGNetOrg.TGNet_ConnectToServer"),
+                   (os.path.join(res, "wanggun_p2p", "WG_Net.dll"), b"WGNetOrg.WGNet_", b"WGNetOrg.WGNet_ConnectToServer"))
+        result["lobby_host"] = True
+        for path, mark, forwarded in proxies:
+            with open(path, "rb") as f:
+                data = f.read()
+            if mark not in data or forwarded in data or b"lobby_to" not in data:
+                result["lobby_host"] = False
+        result["rkp2p"] = bool(result["rkp2p"] and result["lobby_host"])
         result["notes"] = bool(L.NOTES)
         result["ok"] = (result["engine"] == L.APP_VERSION and result["viewport"] == 10 and result["minimap"] == 1
                         and result["cnc_ddraw"] and result["rkp2p"] and result["notes"]

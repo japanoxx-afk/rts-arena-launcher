@@ -31,6 +31,7 @@ class GameModule:
     # 방장 PC 로 직접 접속(P2P)하는 게임 포트 [("UDP", 6112)]. 게임 시작 때 방화벽 허용 + 공유기 UPnP 전달 (arena_core.portmap)
     p2p_ports: list = []
     portmap_result = None             # 마지막 포트 열기 결과 (진단 리포트용)
+    default_server_ip = ""            # 배틀넷 서버 IP 기본값 (arena.json games.<id>.server_host / server_ip 가 우선)
     resolutions = []                  # [(key, label)]
     default_resolution = None
 
@@ -49,6 +50,18 @@ class GameModule:
 
     def save(self):
         self.settings.save()
+
+    # ── 배틀넷 서버 주소 ─────────────────────────────────
+    # arena.json games.<id>.server_host (도메인, 예: akansas.synology.me) 를 풀어서 쓴다 — hosts 파일은 고치지 않는다.
+    # 도메인이 없거나 풀리지 않으면 server_ip (없으면 default_server_ip).
+    def server_target(self) -> tuple:
+        """(서버 IP, 게임에 넘길 주소 이름 — 도메인이 풀렸으면 도메인, 아니면 IP)."""
+        from arena_core import net
+        fallback = str(self.catalog.get("server_ip") or self.default_server_ip or "").strip()
+        return net.server_target(self.catalog.get("server_host"), fallback)
+
+    def server_ip(self) -> str:
+        return self.server_target()[0]
 
     def online_key(self):
         """프리서버 접속자 키. arena.json 의 games.<id>.server_key 가 있으면 그것 (배포 없이 바꾸기)."""

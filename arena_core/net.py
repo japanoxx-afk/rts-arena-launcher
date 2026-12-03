@@ -1,8 +1,11 @@
 """HTTP 유틸: JSON 조회, 이어받기 다운로드, Synology NAS 공유 링크 해석."""
 import hashlib
 import http.cookiejar
+import ipaddress
 import json
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +22,64 @@ class DownloadError(Exception):
 
 class Cancelled(Exception):
     pass
+
+
+# ── 게임 서버 주소 (도메인 → IPv4) ──────────────────────────────────────────
+# 배틀넷 서버는 도메인(arena.json games.<id>.server_host = akansas.synology.me)으로 찾는다.
+# 게임에는 IP 만 넣을 수 있는 곳이 많아(실행 파일의 15글자 자리 등) 런처가 풀어서 넘긴다. hosts 파일은 고치지 않는다.
+_RESOLVED: dict = {}          # host -> (ip, 시각)
+RESOLVE_TTL = 300
+
+
+def is_ipv4(text) -> bool:
+    try:
+        ipaddress.IPv4Address(str(text).strip())
+        return True
+    except ValueError:
+        return False
+
+
+def resolve_ipv4(host, fallback: str = "", timeout: float = 3.0, lookup=None) -> str:
+    """host(도메인 또는 IPv4)의 IPv4 주소. 못 풀면 지난번에 푼 값, 그것도 없으면 fallback.
+    풀이는 따로 스레드에서 하고 timeout 초만 기다린다 (화면이 멈추지 않게)."""
+    host = str(host or "").strip()
+    if not host:
+        return fallback
+    if is_ipv4(host):
+        return host
+    now = time.monotonic()
+    cached = _RESOLVED.get(host.lower())
+    if cached and now - cached[1] < RESOLVE_TTL:
+        return cached[0]
+    lookup = lookup or (lambda h: socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0])
+    box = []
+
+    def work():
+        try:
+            ip = lookup(host)
+            if is_ipv4(ip):
+                box.append(ip)
+        except (OSError, IndexError, UnicodeError):
+            pass
+    t = threading.Thread(target=work, name="resolve", daemon=True)
+    t.start()
+    t.join(timeout)
+    if box:
+        _RESOLVED[host.lower()] = (box[0], now)
+        return box[0]
+    return cached[0] if cached else fallback
+
+
+def server_target(host, fallback_ip: str = "", **kw) -> tuple:
+    """(IP, 게임에 넘길 이름). 도메인이 풀리면 (푼 IP, 도메인), 아니면 (fallback_ip, fallback_ip)."""
+    host = str(host or "").strip()
+    if host and not is_ipv4(host):
+        ip = resolve_ipv4(host, "", **kw)
+        if ip:
+            return ip, host
+        return fallback_ip, fallback_ip
+    ip = host or fallback_ip
+    return ip, ip
 
 
 def make_opener():
