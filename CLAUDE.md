@@ -200,6 +200,28 @@
 - 설치본: NAS `IOP_Win.zip` (arena.json games.iop.setup_url = sharing/WASQj8cDc).
 - 자동 반영: `sync-iop.yml`(매시 7분, 위 '원본 새 버전 확인'). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 
+## 천년의신화 (진행 중 — 2026-12-05 사용자 지시: 서버·멀티부터)
+
+원본 런처 = japanoxx-afk/1000year (C# WinForms + 리플레이 DLL C++ + 패치 레시피 `compat/*.json`, 게임 MMyth.exe V1.070KR
+SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 기능 이식은 다음 단계). 지금까지:
+
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.0: HQnet 로비(TCP 6112, 게임 안 '인터넷 대전') + 전적 `data/matches.json`
+  + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
+  새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
+  63 → 74 → 76 → 75 → 08 → 68 (63 이 76 보다 먼저), 사용자 목록은 보는 사람 자신이 맨 끝, 패킷은 4096바이트 이하,
+  방 목록의 방장 IP 는 4바이트를 뒤집어서. 경기 결과 23 (01 승·02 패·03 무효) → 방 단위로 matches.json.
+  시험 `tests/test_mmyth_server.py` (게임 흉내 클라이언트). **실제 게임으로는 아직 확인하지 못했다.**
+- **접속 주소** `arena_games/mmyth_net.py`: 실행 파일의 로비 이름(20바이트 칸 = akansas.synology.me 19글자)·예비 IP 2곳을 바꾸고,
+  채팅 이름(16바이트 칸이라 도메인이 안 들어감)은 그 주소를 쓰는 `push`(0x9F9B9)를 로비 이름으로 돌린다. hosts 를 고치지 않는다.
+  원본·1000year 실행본(Wide/HD/SVGA/Portable) 모두 같은 위치. 시험 `tests/test_mmyth_net.py`.
+- **전적 사이트** rtsarena 0.5.0 `arena/games/mmyth.py` (`MMYTH_MATCHES_FILE`, `MMYTH_ONLINE_URL` compose 기본값). 리플레이 업로드는 아직.
+- **경기 연결 = DirectPlay TCP/IP** (방장 PC 로 TCP 47624 + TCP·UDP 2300~2400 직접). 게임은 WSOCK32 로 로비만 직접 쓰고,
+  경기는 시스템의 dplayx/dpwsockx 가 한다 → 라크무·임팩트 오브 파워처럼 게임 폴더에 프록시 DLL 을 두는 방식으로는 잡히지 않는다.
+  **홀펀칭·중계는 아직 없다** (설계 필요: 프록시가 dpwsockx 의 소켓 호출을 가로채거나, 서버 중계). 우선은 `p2p_ports` + UPnP.
+- 설치본: NAS https://akansas.synology.me:5001/sharing/DwoKa400W (게임 모듈을 만들 때 arena.json `games.mmyth.setup_url`).
+- 남은 일: 게임 모듈(C# 이식: 해상도 실행본 만들기·cnc-ddraw·리플레이·맵 에디터·단축키), 리플레이 DLL 빌드(MSVC x86),
+  홀펀칭, 리플레이 업로드, 서버를 실제 게임으로 확인.
+
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
 - 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2).

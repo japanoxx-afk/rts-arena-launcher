@@ -1,0 +1,703 @@
+"""천년의신화 NAS 서버 — HQnet 로비(게임 안 '인터넷 대전') + 전적 기록 + 접속자 수.
+
+천년의신화(MMyth.exe V1.070KR)는 없어진 HQnet 서버(hqteam.hqteam.net / chat.hqteam.net, TCP 6112)에 접속해
+로그인·채팅·방 목록을 주고받고, 실제 경기는 방장 PC 에 DirectPlay(TCP/IP)로 직접 붙는다. 이 서버는 그 로비를 대신한다.
+규약은 HQnet 프로토콜 분석 문서(Jeongyong-park/hqnet-server docs/protocol.md — 조선의반격·천년의신화 공통, 게임 실행 파일을
+분석해 확정한 내용)를 참고해 새로 썼다. Python 3.11+, 표준 라이브러리만.
+
+  TCP 6112   HQnet 로비·채팅 (게임이 번호를 고정해서 쓴다)
+  TCP 6113   상태 JSON  /healthz {"ok","online","rooms","version"} , /matches.json (전적)
+
+패킷:  [전체 길이 2바이트 LE][XOR 1바이트][data…]   전체 길이 = data 길이 + 3, XOR = data 모든 바이트의 XOR, data[0] = 종류.
+
+게임 → 서버                                   서버 → 게임
+  00 핸드셰이크 (+버전 3바이트; 채팅 소켓은 없음)   06 00 접속 허용
+  42 채널 참가                                 92 00, 04 안내문
+  12 로그인 (이름 21 + 비밀번호 21)              62 00 성공 / 02 없는 이름 / 03 비밀번호 다름 / 05 사용 중
+                                              이어서 63 내 전적 · 74 대화방 목록 · 76 사용자 목록 · 75 방 목록 · 08 접속자 수 · 68 대화방 이름
+  14 가입 (이름 21 + 비밀번호 21, 로그인 전)      64 00 성공 / 01 이미 있음 / 02 만들 수 없음
+  16 비밀번호 변경                              66 00 / 02 비밀번호 다름 / 03 없는 이름
+  02 채팅 ([길이 BE 2][종류][글]; 03 = 귓속말)     02 [모양][보낸 사람 21][길이 BE 2][글]
+  18 대화방 이동 (이름 20)                       68 02 + 이름 20
+  19 방 만들기 (이름 20 + 비밀번호 21 + 인원)      69 00,  모두에게 75 01 + 방 27바이트
+  20 방 들어가기 (이름 20 + 비밀번호 21 + 방장 IP)  70 00 / 01 가득 참 / 02 비밀번호 다름 / 03 없는 방
+  21 방 나가기·경기 뒤 복귀                       73 00
+  22 경기 중 신호 (경기 화면에서 2초마다)
+  23 경기 결과 ([01 승 | 02 패 | 03 무효][점수 BE 4])
+  27·28·29 방·대화방·사용자 목록 다시 요청         75 · 74 · 76
+
+전적: 23(결과)을 방 단위로 모아 data/matches.json 에 적는다 (라크무·태조왕건·임팩트 오브 파워 서버와 같은 형식 →
+전적 사이트 rtsarena 가 읽는다). 혼자 만든 방·무효(03)만 있는 경기는 적지 않는다.
+방 목록의 방장 주소는 서버가 본 접속 주소(공인 IP)다 → 참가자는 그 주소로 DirectPlay 접속한다.
+"""
+import argparse
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import logging.handlers
+import os
+import socket
+import sqlite3
+import struct
+import time
+from pathlib import Path
+
+VERSION = "1.0"
+LOG = logging.getLogger("mmyth")
+LOBBY_PORT = 6112
+GAME_VERSION = bytes.fromhex("0d29ce")          # 천년의신화 핸드셰이크 버전
+MAX_FRAME = 4096                                # 게임의 수신 버퍼 크기 — 이보다 큰 패킷은 게임이 영영 못 읽는다
+USER_ENTRY, GAME_ENTRY, ROOM_ENTRY = 50, 27, 21
+MAX_USERS_IN_LIST = (MAX_FRAME - 16) // USER_ENTRY
+DEFAULT_ROOM = "RTS-Arena"
+WIN, LOSE = 1, 2
+IDLE_TIMEOUT = float(os.environ.get("MMYTH_IDLE_TIMEOUT", 12 * 3600))
+KEEPALIVE = (60, 20, 4)
+MATCH_KEEP = 20000
+GAME_TTL = 12 * 3600.0
+RANK_BASE = 0x00100000                          # 63 의 계급 기준값: 0 이면 모든 사람이 가장 낮은 계급으로 보인다
+ROLE_SAME_GAME = 0x0F                           # 76 의 종류: 참가자 목록에 보이는 값 (0x0F·0x10)
+MOTD = "RTS-Arena 천년의신화 서버입니다.\n처음이면 [등록]으로 이름과 비밀번호를 만드세요."
+
+
+def text(raw: bytes) -> str:
+    raw = raw.split(b"\0", 1)[0]
+    try:
+        return raw.decode("euc-kr").strip()
+    except UnicodeDecodeError:
+        return raw.decode("latin-1", "replace").strip()
+
+
+def field(value: str, size: int) -> bytes:
+    """EUC-KR 고정 길이 칸 (마지막 바이트는 항상 0, 한글이 반쪽으로 잘리지 않게)."""
+    raw = b""
+    for ch in value:
+        enc = ch.encode("euc-kr", "replace")
+        if len(raw) + len(enc) > size - 1:
+            break
+        raw += enc
+    return raw.ljust(size, b"\0")
+
+
+def frame(kind: int, payload: bytes = b"") -> bytes:
+    data = bytes([kind]) + payload
+    x = 0
+    for b in data:
+        x ^= b
+    return struct.pack("<H", len(data) + 3) + bytes([x]) + data
+
+
+async def read_frame(reader) -> bytes:
+    """data (종류 바이트 포함). 길이·XOR 이 틀리면 ValueError."""
+    head = await reader.readexactly(3)
+    size = struct.unpack_from("<H", head)[0]
+    if not 4 <= size <= MAX_FRAME:
+        raise ValueError(f"bad frame length {size}")
+    data = await reader.readexactly(size - 3)
+    x = 0
+    for b in data:
+        x ^= b
+    if x != head[2]:
+        raise ValueError("bad checksum")
+    return data
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Accounts:
+    """계정 (이름 → PBKDF2). NAS 공유 폴더는 SQLite 파일 잠금이 풀리지 않아 잠금 없이 연다 (이 프로세스만 쓴다)."""
+
+    def __init__(self, path=None):
+        if path is None:
+            self.db = sqlite3.connect(":memory:")
+        elif os.environ.get("MMYTH_SQLITE_LOCKING") == "1":
+            self.db = sqlite3.connect(path)
+        else:
+            path = Path(path).resolve()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch(exist_ok=True)
+            self.db = sqlite3.connect(f"{path.as_uri()}?nolock=1", uri=True)
+            self.db.execute("PRAGMA journal_mode=MEMORY")
+        self.db.execute("CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY COLLATE NOCASE, shown TEXT, "
+                        "salt BLOB, digest BLOB, created TEXT)")
+        self.db.commit()
+
+    @staticmethod
+    def _digest(password: str, salt: bytes) -> bytes:
+        return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100000)
+
+    def get(self, name):
+        return self.db.execute("SELECT shown, salt, digest FROM accounts WHERE name=?", (name,)).fetchone()
+
+    def create(self, name, password) -> bool:
+        if not valid_name(name) or not password or len(password.encode("euc-kr", "replace")) > 20 or self.get(name):
+            return False
+        salt = os.urandom(16)
+        self.db.execute("INSERT INTO accounts(name, shown, salt, digest, created) VALUES(?,?,?,?,?)",
+                        (name, name, salt, self._digest(password, salt), now()))
+        self.db.commit()
+        return True
+
+    def check(self, name, password) -> bool:
+        row = self.get(name)
+        return bool(row) and hmac.compare_digest(self._digest(password, row[1]), row[2])
+
+    def set_password(self, name, password):
+        salt = os.urandom(16)
+        self.db.execute("UPDATE accounts SET salt=?, digest=? WHERE name=?", (salt, self._digest(password, salt), name))
+        self.db.commit()
+
+
+def valid_name(name: str) -> bool:
+    raw = name.encode("euc-kr", "replace")
+    return 0 < len(raw) <= 20 and name.lower() != "guest" and not any(ord(c) < 33 for c in name)
+
+
+class Matches:
+    """경기 결과 기록 (data/matches.json).
+
+    [{"id", "time"(첫 결과 시각), "started", "room", "map": "", "players": [계정…],
+      "results": {계정: {"code": 1 승 | 2 패, "at", "score"?, "dis"?: true}}}]
+    "dis" = 결과를 보내지 않고 나간 사람 (1:1 에서 상대 결과의 반대로 채움). 무효(03)는 결과로 적지 않는다.
+    """
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.rows = []
+        self.tally = {}                          # 계정(소문자) -> [승, 패, 점수]
+        if self.path:
+            try:
+                rows = json.loads(self.path.read_text(encoding="utf-8"))
+                self.rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+            except (OSError, ValueError):
+                self.rows = []
+        for row in self.rows:
+            for name, res in (row.get("results") or {}).items():
+                if isinstance(res, dict):
+                    self._count(name, res.get("code"), res.get("score", 0))
+
+    def _count(self, name, code, score=0):
+        if code in (WIN, LOSE):
+            t = self.tally.setdefault(name.lower(), [0, 0, 0])
+            t[code - 1] += 1
+            t[2] += max(0, min(int(score or 0), 15))
+
+    def record_of(self, name) -> tuple:
+        return tuple(self.tally.get(name.lower(), (0, 0, 0)))
+
+    def rank_of(self, name) -> int:
+        mine = self.record_of(name)[2]
+        return 1 + sum(1 for t in self.tally.values() if t[2] > mine) if mine else 0
+
+    def save(self):
+        if not self.path:
+            return
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.rows[-MATCH_KEEP:], ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            LOG.warning("matches.json 저장 실패: %s", exc)
+
+    def new(self, room_name) -> dict:
+        return {"id": f"{int(time.time() * 1000)}", "time": "", "started": now(), "room": room_name, "map": "",
+                "players": [], "results": {}, "_saved": False, "_at": time.monotonic()}
+
+    @staticmethod
+    def join(match, name):
+        if name not in match["players"]:
+            match["players"].append(name)
+
+    def _write(self, match):
+        public = {k: v for k, v in match.items() if not k.startswith("_")}
+        if not match["_saved"]:
+            match["_saved"] = True
+            self.rows.append(public)
+        else:
+            for i in range(len(self.rows) - 1, -1, -1):
+                if self.rows[i].get("id") == match["id"]:
+                    self.rows[i] = public
+                    break
+        self.save()
+
+    def report(self, match, name, sub, score=0, dis=False) -> bool:
+        """sub 1 승 · 2 패. 사람이 둘 이상인 경기만, 한 사람에 한 번만."""
+        if match is None or sub not in (WIN, LOSE) or name in match["results"] or len(match["players"]) < 2:
+            return False
+        self.join(match, name)
+        at = now()
+        match["results"][name] = {"code": sub, "at": at, "score": max(0, min(int(score), 15)),
+                                  **({"dis": True} if dis else {})}
+        match["time"] = match["time"] or at
+        self._count(name, sub, score)
+        self._write(match)
+        LOG.info("MATCH result %s = %s score=%s room=%s%s", name, "win" if sub == WIN else "lose", score,
+                 match["room"], " (보고 없이 나감)" if dis else "")
+        return True
+
+    def left(self, match, name) -> bool:
+        """결과를 보내지 않은 채 나갔다. 1:1 이고 상대 결과가 있으면 그 반대로 채운다."""
+        if match is None or name in match["results"] or len(match["players"]) != 2 or name not in match["players"]:
+            return False
+        other = next(n for n in match["players"] if n != name)
+        res = match["results"].get(other)
+        return bool(res) and self.report(match, name, LOSE if res["code"] == WIN else WIN, dis=True)
+
+
+class Game:
+    """방 (경기 대기실). 방 목록 항목 27바이트: 이름 20 + 상태 + 인원 + 방장 IP 4(뒤집어서) + 0x0F."""
+
+    def __init__(self, name, password, capacity, host):
+        self.name, self.password, self.capacity, self.host = name, password, max(1, min(capacity, 8)), host
+        self.members = [host]
+        self.state = 0                           # 0 대기 중, 1 경기 중
+        self.match = None
+
+    def entry(self) -> bytes:
+        try:
+            ip = socket.inet_aton(self.host.ip)[::-1]     # 게임은 이 4바이트를 거꾸로 읽어 접속할 주소를 만든다
+        except OSError:
+            ip = b"\0" * 4
+        return field(self.name, 20)[:20] + bytes([self.state, self.capacity]) + ip + b"\x0f"
+
+
+class Session:
+    def __init__(self, lobby, reader, writer):
+        self.lobby, self.reader, self.writer = lobby, reader, writer
+        self.ip = writer.get_extra_info("peername")[0]
+        self.name = ""
+        self.authed = False
+        self.chat_socket = False                 # 채팅 전용 연결 (핸드셰이크에 버전이 없다)
+        self.peer = None                         # 짝이 된 다른 연결 (로비 ↔ 채팅)
+        self.in_lobby = False                    # 사용자 목록에 올라 있다 (로비 연결만)
+        self.room = ""                           # 대화방
+        self.game = None                         # 들어가 있는 방
+        self.match = None                        # 결과를 보낼 경기 (방을 나가도 남는다)
+        self.playing_at = 0.0
+        self.login_at = 0.0
+
+    def send(self, kind, payload=b""):
+        if not self.writer.is_closing():
+            self.writer.write(frame(kind, payload))
+
+    def chat(self, sender, message, style=0):
+        raw = message.encode("euc-kr", "replace")[:900]
+        self.send(0x02, bytes([style]) + field(sender, 21) + struct.pack(">H", len(raw)) + raw)
+
+    @property
+    def shown(self) -> str:
+        return self.name or (self.peer.name if self.peer else "")
+
+
+class Lobby:
+    def __init__(self, accounts=None, matches=None, motd=MOTD):
+        self.accounts = accounts or Accounts()
+        self.matches = matches or Matches()
+        self.motd = motd
+        self.sessions = set()
+        self.games = {}                          # 이름(소문자) -> Game
+        self.tasks = set()
+        self.started = time.time()
+
+    # ── 목록 ─────────────────────────────────────────
+    def members(self, room=None) -> list:
+        return [s for s in self.sessions if s.in_lobby and s.authed and (room is None or s.room == room)]
+
+    def find(self, name):
+        return next((s for s in self.members() if s.name.lower() == name.lower()), None)
+
+    def user_entry(self, s) -> bytes:
+        wins, losses, score = self.matches.record_of(s.name)
+        return (field(s.name, 21) + bytes(9) + struct.pack(">HHHHIHI", min(wins, 65535), min(losses, 65535), 0,
+                                                           self.matches.rank_of(s.name), score, 0, 0)
+                + bytes([ROLE_SAME_GAME, 0x0F]))
+
+    def user_list(self, viewer) -> bytes:
+        """76 00: 같은 대화방 사람들, 보는 사람 자신은 맨 끝 (게임이 마지막 항목을 자기 전적 칸에 쓴다)."""
+        others = [s for s in self.members(viewer.room) if s is not viewer][:MAX_USERS_IN_LIST - 1]
+        body = b"".join(self.user_entry(s) for s in others) + self.user_entry(viewer)
+        return b"\0" + struct.pack(">H", len(body)) + body
+
+    def room_list(self) -> bytes:
+        names = sorted({s.room for s in self.members() if s.room} | {DEFAULT_ROOM})[:190]
+        body = b"".join(field(n, ROOM_ENTRY) for n in names)
+        return b"\0" + struct.pack(">H", len(body)) + body
+
+    def game_list(self) -> bytes:
+        body = b"".join(g.entry() for g in list(self.games.values())[:(MAX_FRAME - 16) // GAME_ENTRY])
+        return b"\0" + struct.pack(">H", len(body)) + body
+
+    def self_stats(self, s) -> bytes:
+        """63: 내 전적 (승·패·무·순위·점수·주간 순위·주간 점수·이름 20·길드 9·계급 기준)."""
+        wins, losses, score = self.matches.record_of(s.name)
+        return (struct.pack(">HHHHIHI", min(wins, 65535), min(losses, 65535), 0, self.matches.rank_of(s.name), score, 0, 0)
+                + field(s.name, 21)[:20] + bytes(9) + struct.pack(">I", RANK_BASE))
+
+    def broadcast(self, kind, payload, room=None, exclude=None):
+        for s in self.members(room):
+            if s is not exclude:
+                s.send(kind, payload)
+
+    def count_changed(self):
+        self.broadcast(0x08, struct.pack(">HHH", min(len(self.members()), 65535), 0, 0))
+
+    def chat_targets(self, room) -> list:
+        """채팅 연결이 따로 있으면 그쪽으로, 없으면 로비 연결로."""
+        return [s.peer if (s.peer and s.peer.chat_socket) else s for s in self.members(room)]
+
+    # ── 방 ───────────────────────────────────────────
+    def close_game(self, game):
+        if self.games.get(game.name.lower()) is game:
+            del self.games[game.name.lower()]
+            self.broadcast(0x75, b"\x02" + game.entry())
+            LOG.info("ROOM closed %s", game.name)
+        for m in game.members:
+            m.game = None
+        game.members = []
+
+    def leave_game(self, s):
+        game, s.game = s.game, None
+        if game is None:
+            return
+        if game.host is s:
+            self.close_game(game)
+        elif s in game.members:
+            game.members.remove(s)
+
+    def game_changed(self, game):
+        """방 상태가 바뀌었다 — 게임은 '삭제 뒤 추가'로 받아야 목록의 칸을 옮긴다."""
+        self.broadcast(0x75, b"\x02" + game.entry()[:20] + bytes([0, game.capacity]) + game.entry()[22:])
+        self.broadcast(0x75, b"\x01" + game.entry())
+
+    # ── 연결 ─────────────────────────────────────────
+    @staticmethod
+    def keepalive(writer):
+        sock = writer.get_extra_info("socket")
+        if sock is None:
+            return
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for name, value in zip(("TCP_KEEPIDLE", "TCP_KEEPINTVL", "TCP_KEEPCNT"), KEEPALIVE):
+                if hasattr(socket, name):
+                    sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        except OSError:
+            pass
+
+    async def connection(self, reader, writer):
+        task = asyncio.current_task()
+        self.tasks.add(task)
+        s = Session(self, reader, writer)
+        self.keepalive(writer)
+        self.sessions.add(s)
+        try:
+            while True:
+                data = await asyncio.wait_for(read_frame(reader), timeout=IDLE_TIMEOUT)
+                if self.handle(s, data) is False:
+                    break
+                await asyncio.wait_for(writer.drain(), timeout=10)
+        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError, OSError):
+            pass
+        except ValueError as exc:
+            LOG.warning("Rejected client %s: %s", s.ip, exc)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Connection failure")
+        finally:
+            self.gone(s)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except (ConnectionError, OSError):
+                pass
+            self.tasks.discard(task)
+
+    def gone(self, s):
+        self.sessions.discard(s)
+        if s.peer is not None:
+            s.peer.peer, s.peer = None, None
+        if s.chat_socket:
+            return
+        self.leave_game(s)
+        if s.match is not None and s.name:
+            self.matches.left(s.match, s.name)
+            s.match = None
+        if s.in_lobby and s.authed:
+            s.in_lobby = False
+            self.broadcast(0x76, b"\x02" + self.user_entry(s), room=s.room)
+            self.count_changed()
+            LOG.info("LOGOUT %s", s.name)
+
+    # ── 패킷 ─────────────────────────────────────────
+    def handle(self, s, data):
+        kind = data[0]
+        if kind == 0x00:
+            return self.handshake(s, data)
+        if kind == 0x01:
+            return None
+        if kind == 0x07:
+            return False
+        if kind == 0x42:
+            s.send(0x92, b"\0")
+            raw = self.motd.encode("euc-kr", "replace") + b"\0"
+            s.send(0x04, struct.pack(">H", len(raw)) + raw)
+            return None
+        if kind == 0x12:
+            return self.login(s, data)
+        if kind == 0x14 and not s.authed:
+            return self.signup(s, data)
+        if kind == 0x16:
+            return self.change_password(s, data)
+        if not s.authed:
+            LOG.info("ignored 0x%02x before login from %s", kind, s.ip)
+            return None
+        owner = s.peer if (s.chat_socket and s.peer) else s          # 채팅 연결로 온 요청은 로비 연결의 것으로 처리
+        handler = {0x02: self.chat, 0x14: lambda o, d: o.send(0x64, b"\0"), 0x18: self.move_room,
+                   0x19: self.create_game, 0x20: self.join_game, 0x21: self.back_to_lobby, 0x22: self.playing,
+                   0x23: self.result, 0x24: lambda o, d: o.send(0x74, self.room_list()),
+                   0x26: lambda o, d: o.send(0x86, bytes(3)), 0x27: self.resync_games,
+                   0x28: lambda o, d: o.send(0x74, self.room_list()),
+                   0x29: lambda o, d: o.send(0x76, self.user_list(o)), 0x36: lambda o, d: None}.get(kind)
+        if handler is None:
+            LOG.info("unhandled 0x%02x (%d bytes) from %s", kind, len(data), s.shown)
+            return None
+        if kind == 0x02:
+            return self.chat(s, data)
+        return handler(owner, data)
+
+    def handshake(self, s, data):
+        version = data[1:4]
+        s.chat_socket = not version
+        if s.chat_socket:                         # 같은 주소에서 로그인을 마친 로비 연결과 짝짓는다
+            for other in sorted(self.members(), key=lambda o: -o.login_at):
+                if other.ip == s.ip and other.peer is None:
+                    s.peer, other.peer = other, s
+                    s.room = other.room
+                    break
+        elif version != GAME_VERSION:
+            LOG.info("handshake version %s from %s (천년의신화 = %s)", version.hex(), s.ip, GAME_VERSION.hex())
+        s.send(0x06, b"\0")
+
+    def login(self, s, data):
+        name, password = text(data[1:22]), text(data[22:43])
+        if s.chat_socket:                         # 채팅 연결: 이름만 보낸다 — 짝인 로비 연결의 이름과 같아야 한다
+            ok = s.peer is not None and s.peer.authed and s.peer.name.lower() == name.lower()
+            s.authed, s.name = ok, (s.peer.name if ok else "")
+            return s.send(0x62, b"\0" if ok else b"\x03")
+        if s.authed and s.name.lower() != name.lower():
+            return s.send(0x62, b"\x03")
+        row = self.accounts.get(name)
+        if row is None:
+            return s.send(0x62, b"\x02")
+        if not self.accounts.check(name, password):
+            LOG.info("LOGIN bad password %s from %s", name, s.ip)
+            return s.send(0x62, b"\x03")
+        other = self.find(name)
+        if other is not None and other is not s:
+            return s.send(0x62, b"\x05")
+        self.enter(s, row[0])
+        s.send(0x62, b"\0")
+        self.lobby_ui(s)
+
+    def enter(self, s, name):
+        first = not s.in_lobby
+        s.name, s.authed, s.in_lobby = name, True, True
+        s.login_at = time.monotonic()
+        s.room = s.room or DEFAULT_ROOM
+        if first:
+            self.broadcast(0x76, b"\x01" + self.user_entry(s), room=s.room, exclude=s)
+            LOG.info("LOGIN %s from %s (online %d)", name, s.ip, len(self.members()))
+
+    def lobby_ui(self, s):
+        """로그인 뒤 화면 채우기. 63(내 이름·전적)이 76(사용자 목록)보다 먼저 가야 게임이 자기 줄을 알아본다."""
+        s.send(0x63, self.self_stats(s))
+        s.send(0x74, self.room_list())
+        s.send(0x76, self.user_list(s))
+        s.send(0x75, self.game_list())
+        self.count_changed()
+        s.send(0x68, b"\x02" + field(s.room, 21)[:20])
+
+    def signup(self, s, data):
+        name, password = text(data[1:22]), text(data[22:43])
+        if not valid_name(name) or not password:
+            return s.send(0x64, b"\x02")
+        if not self.accounts.create(name, password):
+            return s.send(0x64, b"\x01")
+        LOG.info("SIGNUP %s from %s", name, s.ip)
+        if not s.chat_socket and self.find(name) is None:
+            self.enter(s, name)                   # 가입하면 바로 로그인된 것으로 본다
+        s.send(0x64, b"\0")
+
+    def change_password(self, s, data):
+        name, old, new = text(data[1:22]), text(data[22:43]), text(data[43:63])
+        if self.accounts.get(name) is None:
+            return s.send(0x66, b"\x03")
+        if not new or not self.accounts.check(name, old) or (s.authed and s.name.lower() != name.lower()):
+            return s.send(0x66, b"\x02")
+        self.accounts.set_password(name, new)
+        LOG.info("PASSWORD changed %s", name)
+        s.send(0x66, b"\0")
+
+    def chat(self, s, data):
+        flag = data[3] if len(data) > 3 else 0
+        sender = s.shown
+        room = (s.peer if (s.chat_socket and s.peer) else s).room
+        if flag == 0x03:                          # 귓속말: [받는 사람 21][글]
+            target, message = self.find(text(data[4:25])), text(data[25:])
+            if target is not None and message:
+                (target.peer if (target.peer and target.peer.chat_socket) else target).chat(sender, message, 1)
+            return None
+        message = text(data[4:])
+        if message:
+            for t in self.chat_targets(room):
+                t.chat(sender, message)
+        return None
+
+    def move_room(self, s, data):
+        name = text(data[1:21]) or DEFAULT_ROOM
+        if name != s.room:
+            self.broadcast(0x76, b"\x02" + self.user_entry(s), room=s.room, exclude=s)
+            s.room = name
+            if s.peer is not None:
+                s.peer.room = name
+            self.broadcast(0x76, b"\x01" + self.user_entry(s), room=s.room, exclude=s)
+        s.send(0x68, b"\x02" + field(s.room, 21)[:20])
+        s.send(0x76, self.user_list(s))
+
+    def create_game(self, s, data):
+        name, password, capacity = text(data[1:21]), text(data[21:42]), data[42] if len(data) > 42 else 2
+        self.leave_game(s)
+        if not name or name.lower() in self.games:
+            return s.send(0x69, b"\x01")
+        game = Game(name, password, capacity, s)
+        game.match = self.matches.new(name)
+        self.matches.join(game.match, s.name)
+        self.games[name.lower()] = game
+        self._enter_match(s, game)
+        s.send(0x69, b"\0")
+        self.broadcast(0x75, b"\x01" + game.entry(), exclude=s)
+        LOG.info("ROOM created %s by %s (%s) max=%d", name, s.name, s.ip, game.capacity)
+
+    def _enter_match(self, s, game):
+        if s.match is not None and s.match is not game.match:
+            self.matches.left(s.match, s.name)    # 전 경기 결과를 안 보낸 채 새 방으로
+        s.game, s.match, s.playing_at = game, game.match, 0.0
+
+    def join_game(self, s, data):
+        name, password = text(data[1:21]), text(data[21:42])
+        game = self.games.get(name.lower())
+        if game is None:
+            return s.send(0x70, b"\x03")
+        if game.password and password != game.password:
+            return s.send(0x70, b"\x02")
+        if s not in game.members and len(game.members) >= game.capacity:
+            return s.send(0x70, b"\x01")
+        self.leave_game(s) if s.game is not game else None
+        if s not in game.members:
+            game.members.append(s)
+        self.matches.join(game.match, s.name)
+        self._enter_match(s, game)
+        s.send(0x70, b"\0")
+        LOG.info("ROOM %s joined by %s (%d/%d)", name, s.name, len(game.members), game.capacity)
+
+    def back_to_lobby(self, s, data):
+        """21: 방 취소 또는 경기 뒤 복귀 (돌아올 때까지 3초마다 다시 보낸다) → 73 00 을 받아야 로비로 돌아간다."""
+        self.leave_game(s)
+        s.send(0x73, b"\0")
+
+    def resync_games(self, s, data):
+        self.leave_game(s)
+        s.send(0x74, self.room_list())
+        s.send(0x76, self.user_list(s))
+        s.send(0x75, self.game_list())
+        s.send(0x08, struct.pack(">HHH", min(len(self.members()), 65535), 0, 0))
+        s.send(0x73, b"\0")
+
+    def playing(self, s, data):
+        """22: 경기 화면에 들어가 있는 동안 2초마다 온다 → 방을 '경기 중'으로."""
+        s.playing_at = time.monotonic()
+        game = s.game
+        if game is not None and game.state == 0 and game.host is s:
+            game.state = 1
+            self.game_changed(game)
+            LOG.info("MATCH start room=%s players=%s", game.name, ", ".join(m.name for m in game.members))
+
+    def result(self, s, data):
+        sub = data[1] if len(data) > 1 else 0
+        score = struct.unpack_from(">I", data, 2)[0] if len(data) >= 6 else 0
+        match, s.match = s.match, None
+        if sub in (WIN, LOSE) and self.matches.report(match, s.name, sub, score):
+            self.broadcast(0x76, b"\x02" + self.user_entry(s), room=s.room, exclude=s)     # 승·패 숫자 갱신
+            self.broadcast(0x76, b"\x01" + self.user_entry(s), room=s.room, exclude=s)
+        else:
+            LOG.info("result ignored %s sub=%s score=%s", s.name, sub, score)
+
+
+async def status(lobby, reader, writer):
+    try:
+        request = await asyncio.wait_for(reader.readline(), 5)
+        while (await asyncio.wait_for(reader.readline(), 5)).strip():
+            pass
+        path = request.split()[1].decode("ascii", "replace").split("?")[0] if len(request.split()) > 1 else "/"
+        if path in ("/", "/healthz", "/online"):
+            body = json.dumps({"ok": True, "version": VERSION, "online": len(lobby.members()),
+                               "rooms": len(lobby.games)}).encode()
+            head = "200 OK"
+        elif path == "/matches.json":
+            body, head = json.dumps(lobby.matches.rows, ensure_ascii=False).encode(), "200 OK"
+        else:
+            body, head = b"{}", "404 Not Found"
+        writer.write(f"HTTP/1.1 {head}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                     "Connection: close\r\n\r\n".encode() + body)
+        await writer.drain()
+    except (asyncio.TimeoutError, ConnectionError, OSError, IndexError):
+        pass
+    finally:
+        writer.close()
+
+
+async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=None):
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    lobby = Lobby(Accounts(data_dir / "accounts.sqlite3"), Matches(data_dir / "matches.json"),
+                  os.environ.get("MMYTH_MOTD", MOTD))
+    servers = [await asyncio.start_server(lobby.connection, host, lobby_port, limit=MAX_FRAME * 2)]
+    if http_port is not None:
+        servers.append(await asyncio.start_server(lambda r, w: status(lobby, r, w), host, http_port))
+    ports = {"lobby": servers[0].sockets[0].getsockname()[1],
+             "http": servers[-1].sockets[0].getsockname()[1] if http_port is not None else None}
+    LOG.info("MMyth NAS server %s: HQnet lobby TCP %s, status http %s", VERSION, ports["lobby"], ports["http"])
+    if ready is not None:
+        ready(ports, lobby)
+    try:
+        await asyncio.Future()
+    finally:
+        for srv in servers:
+            srv.close()
+        for s in list(lobby.sessions):
+            s.writer.close()
+        lobby.accounts.db.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--port", type=int, default=LOBBY_PORT)
+    parser.add_argument("--http-port", type=int, default=6113)
+    args = parser.parse_args()
+    args.data.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.StreamHandler(),
+                                  logging.handlers.RotatingFileHandler(args.data / "server.log", maxBytes=2_000_000,
+                                                                       backupCount=3, encoding="utf-8")])
+    try:
+        asyncio.run(serve(args.host, args.data, lobby_port=args.port, http_port=args.http_port))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

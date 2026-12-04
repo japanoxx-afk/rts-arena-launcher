@@ -1,0 +1,51 @@
+# 천년의신화 서버 (HQnet 로비 + 전적 기록) — Portainer 스택 설정
+#
+# 라크무·임팩트 오브 파워 서버와 같은 방식: 이미지 빌드 없음.
+#   공개 이미지 python:3.12-slim 이 NAS 볼륨의 app/mmyth_nas_server.py 를 그대로 실행한다 (표준 라이브러리만 사용).
+#   코드:   game-servers/mmyth-live/app/mmyth_nas_server.py
+#   데이터: game-servers/mmyth-live/data/   (accounts.sqlite3 = 계정, matches.json = 전적, server.log)
+#
+# 포트:
+#   TCP 6112   HQnet 로비·채팅 (게임이 번호를 고정해서 쓴다 — 공유기에서 NAS 로 전달해야 한다)
+#   TCP 6113   상태 JSON /healthz · /matches.json (RTS ARENA 접속자 수용. 공유기에 열 필요 없음)
+#
+# network_mode: host — 서버가 접속자의 실제 공인 IP 를 봐야 한다 (방 목록에 방장 주소로 내보낸다).
+# 포트 매핑(ports:)으로 하면 모두가 도커 게이트웨이 IP 하나로 보여 다른 사람이 방에 들어갈 수 없다.
+
+name: mmyth
+
+services:
+  mmyth-server:
+    image: python:3.12-slim
+    container_name: mmyth-server
+    restart: unless-stopped
+    network_mode: host
+    working_dir: /mnt/game-servers/mmyth-live/app
+    command: ["python", "-u", "mmyth_nas_server.py", "--host", "0.0.0.0", "--port", "6112", "--http-port", "6113",
+              "--data", "/mnt/game-servers/mmyth-live/data"]
+    environment:
+      TZ: Asia/Seoul
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - game_servers_data:/mnt/game-servers
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:6113/healthz', timeout=5).status == 200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+volumes:
+  game_servers_data:
+    external: true

@@ -1,0 +1,324 @@
+"""천년의신화 NAS 서버 (deploy/mmyth-live): HQnet 로비 — 가입·로그인·목록·채팅·방·경기 결과(matches.json)."""
+import asyncio
+import json
+import shutil
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "deploy" / "mmyth-live" / "app"))
+
+import mmyth_nas_server as srv  # noqa: E402
+
+
+class Server:
+    def __init__(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="mmyth_"))
+        self.ready = threading.Event()
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        if not self.ready.wait(10):
+            raise RuntimeError("server did not start")
+
+    def run(self):
+        asyncio.set_event_loop(self.loop)
+
+        def ready(ports, lobby):
+            self.ports, self.lobby = ports, lobby
+            self.ready.set()
+        self.task = self.loop.create_task(srv.serve("127.0.0.1", self.tmp, lobby_port=0, http_port=0, ready=ready))
+        try:
+            self.loop.run_until_complete(self.task)
+        except asyncio.CancelledError:
+            pass
+
+    def close(self):
+        self.loop.call_soon_threadsafe(self.task.cancel)
+        self.thread.join(5)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class Game:
+    """게임 흉내: 실제 게임이 보내는 순서대로 보낸다."""
+
+    def __init__(self, test, port, chat=False):
+        self.t = test
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
+        test.addCleanup(self.s.close)
+        self.send(0x00, b"" if chat else srv.GAME_VERSION)
+        test.assertEqual(self.read(), bytes([0x06, 0]))
+
+    def send(self, kind, payload=b""):
+        self.s.sendall(srv.frame(kind, payload))
+
+    def read(self):
+        head = b""
+        while len(head) < 3:
+            got = self.s.recv(3 - len(head))
+            if not got:
+                raise ConnectionError("closed")
+            head += got
+        size = struct.unpack_from("<H", head)[0]
+        data = b""
+        while len(data) < size - 3:
+            data += self.s.recv(size - 3 - len(data))
+        x = 0
+        for b in data:
+            x ^= b
+        self.t.assertEqual(x, head[2], "XOR")
+        self.t.assertLessEqual(size, srv.MAX_FRAME)
+        return data
+
+    def drain(self, wait=0.3):
+        out = []
+        self.s.settimeout(wait)
+        try:
+            while True:
+                out.append(self.read())
+        except (socket.timeout, TimeoutError):
+            pass
+        self.s.settimeout(5)
+        return out
+
+    def expect(self, kind):
+        for _ in range(40):
+            data = self.read()
+            if data[0] == kind:
+                return data
+        self.t.fail(f"no 0x{kind:02x}")
+
+    @staticmethod
+    def cred(name, password):
+        return srv.field(name, 21) + srv.field(password, 21)
+
+    def join_channel(self):
+        self.send(0x42, bytes(16))
+        self.t.assertEqual(self.read(), bytes([0x92, 0]))
+        self.t.assertEqual(self.read()[0], 0x04)
+
+    def signup_login(self, name, password="pw"):
+        self.join_channel()
+        self.send(0x14, self.cred(name, password))
+        self.t.assertEqual(self.expect(0x64), bytes([0x64, 0]))
+        self.send(0x12, self.cred(name, password))
+        self.t.assertEqual(self.expect(0x62), bytes([0x62, 0]))
+        return self.drain()
+
+
+class LobbyTest(unittest.TestCase):
+    def setUp(self):
+        self.srv = Server()
+        self.addCleanup(self.srv.close)
+        self.port = self.srv.ports["lobby"]
+
+    def game(self, **kw):
+        return Game(self, self.port, **kw)
+
+    def http(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.ports['http']}{path}", timeout=5) as r:
+            return json.load(r)
+
+    def test_wire_format(self):
+        self.assertEqual(srv.frame(0x00, srv.GAME_VERSION), bytes.fromhex("0700ea000d29ce"))   # 실제 게임의 첫 패킷
+        self.assertEqual(srv.frame(0x06, b"\0"), bytes.fromhex("0500060600"))
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(s.close)
+        s.sendall(bytes.fromhex("0700ff000d29ce"))                 # XOR 틀림 → 끊는다
+        self.assertEqual(s.recv(16), b"")
+
+    def test_signup_login_and_lobby_screen(self):
+        a = self.game()
+        a.join_channel()
+        a.send(0x12, a.cred("왕건", "pw"))
+        self.assertEqual(a.expect(0x62), bytes([0x62, 2]))                     # 없는 이름
+        a.send(0x14, a.cred("왕건", "pw"))
+        self.assertEqual(a.expect(0x64), bytes([0x64, 0]))
+        a.send(0x12, a.cred("왕건", "틀림"))
+        self.assertEqual(a.expect(0x62), bytes([0x62, 3]))                     # 비밀번호 다름
+        a.send(0x12, a.cred("왕건", "pw"))
+        self.assertEqual(a.expect(0x62), bytes([0x62, 0]))
+        got = a.drain()
+        kinds = [d[0] for d in got]
+        self.assertLess(kinds.index(0x63), kinds.index(0x76))                  # 내 전적이 사용자 목록보다 먼저
+        for k in (0x74, 0x75, 0x08, 0x68):
+            self.assertIn(k, kinds)
+        me = next(d for d in got if d[0] == 0x63)
+        self.assertEqual(len(me), 52)
+        self.assertEqual(srv.text(me[19:39]), "왕건")
+        self.assertEqual(struct.unpack(">I", me[48:52])[0], srv.RANK_BASE)
+        users = next(d for d in got if d[0] == 0x76)
+        self.assertEqual((users[1], struct.unpack(">H", users[2:4])[0], len(users)), (0, 50, 54))
+        self.assertEqual((srv.text(users[4:25]), users[52], users[53]), ("왕건", 0x0F, 0x0F))
+        # 같은 이름으로 또 로그인 → 사용 중, 가입 중복 → 01
+        b = self.game()
+        b.join_channel()
+        b.send(0x12, b.cred("왕건", "pw"))
+        self.assertEqual(b.expect(0x62), bytes([0x62, 5]))
+        b.send(0x14, b.cred("왕건", "x"))
+        self.assertEqual(b.expect(0x64), bytes([0x64, 1]))
+        self.assertEqual(self.http("/healthz")["online"], 1)
+
+    def test_users_see_each_other_and_chat(self):
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        seen = b.signup_login("bravo")
+        users = next(d for d in seen if d[0] == 0x76 and d[1] == 0)
+        names = [srv.text(users[4 + i:25 + i]) for i in range(0, len(users) - 4, 50)]
+        self.assertEqual(names, ["alpha", "bravo"])                            # 자기 자신이 맨 끝
+        joined = [d for d in a.drain() if d[0] == 0x76 and d[1] == 1]
+        self.assertEqual(srv.text(joined[0][2:23]), "bravo")
+        text = "안녕하세요".encode("euc-kr")
+        a.send(0x02, struct.pack(">H", len(text) + 1) + b"\x02" + text + b"\0")
+        chat = b.expect(0x02)
+        self.assertEqual((srv.text(chat[2:23]), struct.unpack(">H", chat[23:25])[0], chat[25:]), ("alpha", len(text), text))
+        a.send(0x02, struct.pack(">H", 30) + b"\x03" + srv.field("bravo", 21) + b"psst\0")     # 귓속말
+        whisper = b.expect(0x02)
+        self.assertEqual((whisper[1], whisper[25:]), (1, b"psst"))
+        b.s.close()
+        time.sleep(0.3)
+        left = [d for d in a.drain() if d[0] == 0x76 and d[1] == 2]
+        self.assertEqual(srv.text(left[0][2:23]), "bravo")
+        self.assertEqual(self.http("/healthz")["online"], 1)
+
+    def test_chat_socket_pairs_with_the_lobby_socket(self):
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        chat = self.game(chat=True)                                           # 채팅 전용 연결 (버전 없는 핸드셰이크)
+        chat.send(0x12, srv.field("bravo", 21))
+        self.assertEqual(chat.expect(0x62), bytes([0x62, 0]))
+        a.drain(), b.drain()
+        a.send(0x02, struct.pack(">H", 3) + b"\x02hi\0")
+        self.assertEqual(chat.expect(0x02)[25:], b"hi")                        # 채팅은 채팅 연결로 온다
+        self.assertEqual([d for d in b.drain() if d[0] == 0x02], [])
+        self.assertEqual(a.expect(0x02)[25:], b"hi")                           # 보낸 사람에게도 온다 (게임이 서버가 준 글을 그린다)
+        chat.send(0x02, struct.pack(">H", 3) + b"\x00yo\0")
+        got = a.expect(0x02)
+        self.assertEqual((srv.text(got[2:23]), got[25:]), ("bravo", b"yo"))
+
+    def play(self, a, b, room="1:1 초보만"):
+        a.send(0x19, srv.field(room, 21)[:20] + srv.field("", 21) + bytes([2]))
+        self.assertEqual(a.expect(0x69), bytes([0x69, 0]))
+        added = next(d for d in b.drain() if d[0] == 0x75 and d[1] == 1)
+        entry = added[2:]
+        self.assertEqual(len(entry), 27)
+        self.assertEqual((srv.text(entry[:20]), entry[20], entry[21], entry[22:26], entry[26]),
+                         (room, 0, 2, socket.inet_aton("127.0.0.1")[::-1], 0x0F))             # 방장 주소는 뒤집어서
+        b.send(0x20, entry[:20] + srv.field("", 21) + entry[22:26])
+        self.assertEqual(b.expect(0x70), bytes([0x70, 0]))
+        a.send(0x22)                                                          # 방장이 경기 화면에 들어감
+        moved = [d for d in b.drain() if d[0] == 0x75]
+        self.assertEqual([(d[1], d[22]) for d in moved], [(2, 0), (1, 1)])    # 대기 중 칸에서 빼고 경기 중 칸에 넣는다
+        return entry
+
+    def test_room_match_and_results(self):
+        a, b, c = self.game(), self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        c.signup_login("charlie")
+        a.drain(), b.drain()
+        self.play(a, b)
+        c.drain()
+        c.send(0x20, srv.field("1:1 초보만", 21)[:20] + srv.field("", 21) + bytes(4))
+        self.assertEqual(c.expect(0x70), bytes([0x70, 1]))                    # 가득 참
+        c.send(0x20, srv.field("없는 방", 21)[:20] + srv.field("", 21) + bytes(4))
+        self.assertEqual(c.expect(0x70), bytes([0x70, 3]))
+        self.assertEqual(self.http("/matches.json"), [])                      # 결과 전에는 적지 않는다
+        a.send(0x23, bytes([1]) + struct.pack(">I", 12))
+        b.send(0x23, bytes([2]) + struct.pack(">I", 99))
+        a.send(0x21)
+        self.assertEqual(a.expect(0x73), bytes([0x73, 0]))
+        b.send(0x21)
+        b.expect(0x73)
+        time.sleep(0.2)
+        rows = self.http("/matches.json")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["room"], rows[0]["players"]), ("1:1 초보만", ["alpha", "bravo"]))
+        self.assertEqual({n: (r["code"], r["score"]) for n, r in rows[0]["results"].items()},
+                         {"alpha": (1, 12), "bravo": (2, 15)})                 # 점수는 15 까지만
+        self.assertEqual(json.loads((self.srv.tmp / "matches.json").read_text(encoding="utf-8")), rows)
+        self.assertEqual(self.srv.lobby.matches.record_of("ALPHA"), (1, 0, 12))
+        self.assertEqual(self.http("/healthz")["rooms"], 0)                   # 방장이 나가면 방이 없어진다
+        gone = [d for d in c.drain() if d[0] == 0x75 and d[1] == 2]
+        self.assertTrue(gone)
+        a.send(0x23, bytes([1]) + struct.pack(">I", 5))                       # 같은 결과를 또 보내도 한 번만
+        a.drain()
+        self.assertEqual(len(self.http("/matches.json")), 1)
+        # 다시 로그인하면 승·패가 사용자 목록에 보인다
+        c.send(0x29)
+        users = c.expect(0x76)
+        rec = {srv.text(users[4 + i:25 + i]): struct.unpack(">HH", users[34 + i:38 + i]) for i in range(0, len(users) - 4, 50)}
+        self.assertEqual((rec["alpha"], rec["bravo"]), ((1, 0), (0, 1)))
+
+    def test_void_and_solo_games_are_not_recorded(self):
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        a.drain(), b.drain()
+        a.send(0x19, srv.field("혼자", 21)[:20] + srv.field("", 21) + bytes([2]))
+        a.expect(0x69)
+        a.send(0x23, bytes([1]) + struct.pack(">I", 15))                      # 혼자 만든 방의 승리
+        a.send(0x21)
+        a.expect(0x73)
+        b.drain()
+        self.play(a, b, "무효")
+        a.send(0x23, bytes([3]) + bytes(4))                                   # 무효(짧은 경기·관전)
+        b.send(0x23, bytes([3]) + bytes(4))
+        a.drain(), b.drain()
+        self.assertEqual(self.http("/matches.json"), [])
+
+    def test_leaver_gets_the_opposite_result(self):
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        a.drain(), b.drain()
+        self.play(a, b)
+        a.send(0x23, bytes([1]) + struct.pack(">I", 3))
+        a.drain()
+        b.s.close()
+        time.sleep(0.4)
+        res = self.http("/matches.json")[0]["results"]
+        self.assertEqual((res["alpha"]["code"], res["bravo"]["code"], res["bravo"].get("dis")), (1, 2, True))
+
+    def test_password_change_and_rooms(self):
+        a = self.game()
+        a.signup_login("alpha", "old")
+        a.send(0x16, srv.field("alpha", 21) + srv.field("wrong", 21) + srv.field("new", 21))
+        self.assertEqual(a.expect(0x66), bytes([0x66, 2]))
+        a.send(0x16, srv.field("alpha", 21) + srv.field("old", 21) + srv.field("new", 21))
+        self.assertEqual(a.expect(0x66), bytes([0x66, 0]))
+        async def check():
+            return self.srv.lobby.accounts.check("alpha", "new"), self.srv.lobby.accounts.check("alpha", "old")
+        self.assertEqual(asyncio.run_coroutine_threadsafe(check(), self.srv.loop).result(5), (True, False))
+        a.send(0x18, srv.field("고수방", 21)[:20])
+        moved = a.expect(0x68)
+        self.assertEqual((moved[1], srv.text(moved[2:22])), (2, "고수방"))
+        a.send(0x24)
+        rooms = a.expect(0x74)
+        names = [srv.text(rooms[4 + i:25 + i]) for i in range(0, len(rooms) - 4, 21)]
+        self.assertEqual(sorted(names), sorted([srv.DEFAULT_ROOM, "고수방"]))
+
+    def test_accounts_survive_restart_and_names_are_checked(self):
+        acc = srv.Accounts(self.srv.tmp / "a.sqlite3")
+        self.assertTrue(acc.create("궁예", "pw"))
+        self.assertFalse(acc.create("궁예", "pw2"))
+        self.assertFalse(acc.create("guest", "pw"))
+        self.assertFalse(acc.create("a b", "pw"))
+        self.assertFalse(acc.create("가" * 11, "pw"))                          # EUC-KR 22바이트 > 20
+        acc.db.close()
+        again = srv.Accounts(self.srv.tmp / "a.sqlite3")
+        self.assertTrue(again.check("궁예", "pw"))
+        self.assertFalse(again.check("궁예", "x"))
+        again.db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
