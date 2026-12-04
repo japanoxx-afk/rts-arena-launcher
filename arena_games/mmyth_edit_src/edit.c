@@ -15,6 +15,7 @@ typedef unsigned int U;
 #define HID __attribute__((visibility("hidden")))
 
 typedef struct { int l, t, r, b; } RECT;
+typedef struct { U size; RECT window, client; U rest[6]; } WINDOWINFO;   /* 60바이트 */
 typedef struct { int h, w, esc, ori, weight; unsigned char f[8]; char face[32]; } LOGFONT;
 
 /* 게임 import 표 (V1.070KR — 1000year 실행본도 같은 자리) */
@@ -36,7 +37,10 @@ typedef int STD (*fn_delete)(H);
 
 static struct {
     int state;                                   /* 0 = 처음, 1 = 준비됨, -1 = 못 씀 */
-    int STD (*GetClientRect)(H, RECT *);         /* GetProcAddress 로 받은 것 = 실제 크기 */
+    /* 실제 창 크기. GetClientRect 는 쓸 수 없다: 게임이 ddraw.dll 을 직접 import 하면 cnc-ddraw 가 hook=3 으로 바뀌어
+     * GetProcAddress 로 받아도 게임 해상도를 돌려주는 가짜가 온다 (2026-12-05 실제 화면에서 배율이 안 먹음).
+     * GetWindowInfo 는 cnc-ddraw 가 건드리지 않는다. */
+    int STD (*GetWindowInfo)(H, WINDOWINFO *);
     int STD (*SetWindowPos)(H, H, int, int, int, int, U);
     H   STD (*GetPropA)(H, const char *);
     int STD (*SetPropA)(H, const char *, H);
@@ -61,7 +65,7 @@ static int prepare(void)
     H user = GetModuleHandleA("user32.dll"), gdi = GetModuleHandleA("gdi32.dll"),
       kernel = GetModuleHandleA("kernel32.dll");
     if (!user || !gdi || !kernel) return -1;
-    S.GetClientRect = (void *)GetProcAddress(user, "GetClientRect");
+    S.GetWindowInfo = (void *)GetProcAddress(user, "GetWindowInfo");
     S.SetWindowPos = (void *)GetProcAddress(user, "SetWindowPos");
     S.GetPropA = (void *)GetProcAddress(user, "GetPropA");
     S.SetPropA = (void *)GetProcAddress(user, "SetPropA");
@@ -69,7 +73,7 @@ static int prepare(void)
     S.CreateFontIndirectA = (void *)GetProcAddress(gdi, "CreateFontIndirectA");
     S.GetModuleFileNameA = (void *)GetProcAddress(kernel, "GetModuleFileNameA");
     S.GetPrivateProfileStringA = (void *)GetProcAddress(kernel, "GetPrivateProfileStringA");
-    if (!S.GetClientRect || !S.SetWindowPos || !S.GetPropA || !S.SetPropA || !S.GetObjectA ||
+    if (!S.GetWindowInfo || !S.SetWindowPos || !S.GetPropA || !S.SetPropA || !S.GetObjectA ||
         !S.CreateFontIndirectA || !S.GetModuleFileNameA || !S.GetPrivateProfileStringA)
         return -1;
 
@@ -108,10 +112,16 @@ int STD HID hook(char *object, H edit, int x, int y, int w, int h, int repaint)
     if (!S.state) S.state = prepare();
     if (S.state < 0) return MoveWindow(edit, x, y, w, h, repaint);
 
+    WINDOWINFO wi;
     RECT c;
     int gw = GetSystemMetrics(0), gh = GetSystemMetrics(1);
     H original = *(H *)(object + 0x24);
-    if (gw <= 0 || gh <= 0 || !S.GetClientRect(MAIN_HWND, &c) || c.r <= 0 || c.b <= 0 ||
+    wi.size = sizeof wi;
+    wi.client.l = wi.client.r = wi.client.t = wi.client.b = 0;
+    int known = S.GetWindowInfo(MAIN_HWND, &wi);
+    c.r = wi.client.r - wi.client.l;
+    c.b = wi.client.b - wi.client.t;
+    if (gw <= 0 || gh <= 0 || !known || c.r <= 0 || c.b <= 0 ||
         (c.r == gw && c.b == gh)) {
         font(edit, original, 0, 1, 1, 1, 1);
         return MoveWindow(edit, x, y, w, h, repaint);

@@ -108,10 +108,10 @@ STACK = 0x6000_0000
 HEAP = 0x5000_0000
 IAT = {"GetModuleHandleA": 0x4D00FC, "GetProcAddress": 0x4D0124, "LoadLibraryA": 0x4D0128, "SendMessageA": 0x4D01C0,
        "MoveWindow": 0x4D0220, "GetSystemMetrics": 0x4D0244, "DeleteObject": 0x4D003C}
-BY_NAME = ["GetClientRect", "SetWindowPos", "GetPropA", "SetPropA", "GetObjectA", "CreateFontIndirectA",
+BY_NAME = ["GetWindowInfo", "SetWindowPos", "GetPropA", "SetPropA", "GetObjectA", "CreateFontIndirectA",
            "GetModuleFileNameA", "GetPrivateProfileStringA"]
 ARGS = {"GetModuleHandleA": 1, "GetProcAddress": 2, "LoadLibraryA": 1, "SendMessageA": 4, "MoveWindow": 6,
-        "GetSystemMetrics": 1, "DeleteObject": 1, "GetClientRect": 2, "SetWindowPos": 7, "GetPropA": 2, "SetPropA": 3,
+        "GetSystemMetrics": 1, "DeleteObject": 1, "GetWindowInfo": 2, "GetClientRect": 2, "SetWindowPos": 7, "GetPropA": 2, "SetPropA": 3,
         "GetObjectA": 3, "CreateFontIndirectA": 1, "GetModuleFileNameA": 3, "GetPrivateProfileStringA": 6}
 MAIN, EDIT, FONT = 0x1111, 0x2222, 0x3333
 
@@ -168,9 +168,17 @@ class Machine:
     def GetSystemMetrics(self, index):                                 # cnc-ddraw 가 바꿔 준 값 = 게임 해상도
         return self.game[index]
 
-    def GetClientRect(self, hwnd, rect):                               # 실제 창
+    def GetClientRect(self, hwnd, rect):                               # cnc-ddraw (hook=3) 가 바꿔 준 가짜 = 게임 해상도
+        self.mu.mem_write(rect, struct.pack("<4i", 0, 0, *self.game))
+        return 1
+
+    def GetWindowInfo(self, hwnd, info):                               # 실제 창 (화면 좌표, 창이 (300, 200) 에 있다)
         assert hwnd == MAIN
-        self.mu.mem_write(rect, struct.pack("<4i", 0, 0, *self.client))
+        size, = struct.unpack("<I", bytes(self.mu.mem_read(info, 4)))
+        assert size == 60
+        left, top = 300, 200
+        self.mu.mem_write(info + 4, struct.pack("<8i", left - 8, top - 31, left + self.client[0] + 8, top + self.client[1] + 8,
+                                                left, top, left + self.client[0], top + self.client[1]))
         return 1
 
     def GetModuleFileNameA(self, _module, buffer, _size):
