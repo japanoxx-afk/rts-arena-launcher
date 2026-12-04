@@ -11,6 +11,9 @@ hosts 파일을 고치지 않고 (CLAUDE.md '배틀넷 주소') 실행 파일 �
   0x9F9B9   → 0x4E1ECC          4    채팅 이름을 가리키는 주소 → 로비 이름(0x4E1DF8)을 가리키게
             (채팅 이름 칸은 16바이트라 도메인이 들어가지 않는다. 칸 자체는 그대로 둔다)
 
+  0x9E435   push 6112            4    로비 포트 (htons 인자)  ┐ → 서버 포트 (기본 6114)
+  0x9F218   push 6112            4    채팅 포트               ┘   6112 는 같은 NAS 의 태조왕건 서버가 쓴다
+
 위치는 원본과 1000year 런처가 만드는 실행본(MMyth.Wide/HD/SVGA/Portable.exe) 모두 같다 (뒤에 섹션만 붙는다).
 바꾸기 전 글자가 원래 것(또는 우리가 넣은 것)일 때만 손댄다.
 """
@@ -24,7 +27,9 @@ CHAT_IP = (0xE1EBC, 16, b"211.233.83.21")
 CHAT_HOST = (0xE1ECC, 16, b"chat.hqteam.net")
 CHAT_HOST_REF = 0x9F9B9                          # push offset "chat.hqteam.net" 의 4바이트 주소
 LOBBY_HOST_REFS = (0x9E3AD,)
-PORT = 6112
+ORIGINAL_PORT = 6112
+PORT = 6114                                      # 통합런처 서버 포트 (TCP 6112 는 같은 NAS·같은 도메인의 태조왕건 서버가 쓴다)
+PORT_SITES = (0x9E435, 0x9F218)                  # 68 <포트 4바이트>  = push 포트 ; call htons
 
 
 class PatchError(ValueError):
@@ -52,6 +57,8 @@ def supported(data) -> bool:
         return False
     if any(struct.unpack_from("<I", data, r)[0] != IMAGE_BASE + LOBBY_HOST[0] for r in LOBBY_HOST_REFS):
         return False
+    if any(data[o] != 0x68 or data[o + 3:o + 5] != b"\0\0" or data[o + 5] != 0x89 for o in PORT_SITES):
+        return False                             # push imm32 ; mov [reg+..], eax(89) 가 아니면 다른 판
     return all(_clean(_slot(data, s)) for s in (LOBBY_HOST, LOBBY_IP, CHAT_IP))
 
 
@@ -59,11 +66,14 @@ def current(data) -> dict:
     return {"lobby_host": _slot(data, LOBBY_HOST).decode("ascii", "replace"),
             "lobby_ip": _slot(data, LOBBY_IP).decode("ascii", "replace"),
             "chat_ip": _slot(data, CHAT_IP).decode("ascii", "replace"),
-            "chat_uses_lobby_host": struct.unpack_from("<I", data, CHAT_HOST_REF)[0] == IMAGE_BASE + LOBBY_HOST[0]}
+            "chat_uses_lobby_host": struct.unpack_from("<I", data, CHAT_HOST_REF)[0] == IMAGE_BASE + LOBBY_HOST[0],
+            "ports": [struct.unpack_from("<I", data, o + 1)[0] for o in PORT_SITES]}
 
 
-def patched(data: bytes, host: str, ip: str) -> bytes:
-    """host = 게임이 먼저 찾아볼 이름 (도메인 또는 IP), ip = 이름을 못 찾을 때 쓸 IP."""
+def patched(data: bytes, host: str, ip: str, port: int = PORT) -> bytes:
+    """host = 게임이 먼저 찾아볼 이름 (도메인 또는 IP), ip = 이름을 못 찾을 때 쓸 IP, port = 서버 TCP 포트."""
+    if not 1 <= int(port) <= 65535:
+        raise PatchError(f"포트가 올바르지 않습니다: {port}")
     if not supported(data):
         raise PatchError("지원하지 않는 천년의신화 실행 파일입니다 (접속 주소 자리를 찾지 못했습니다).")
     ip = str(ipaddress.IPv4Address(ip))
@@ -74,6 +84,8 @@ def patched(data: bytes, host: str, ip: str) -> bytes:
     for (offset, size, _), value in ((LOBBY_HOST, name), (LOBBY_IP, ip.encode()), (CHAT_IP, ip.encode())):
         out[offset:offset + size] = value.ljust(size, b"\0")
     struct.pack_into("<I", out, CHAT_HOST_REF, IMAGE_BASE + LOBBY_HOST[0])
+    for o in PORT_SITES:
+        struct.pack_into("<I", out, o + 1, int(port))
     return bytes(out)
 
 
@@ -84,4 +96,6 @@ def restored(data: bytes) -> bytes:
     for offset, size, original in (LOBBY_HOST, LOBBY_IP, CHAT_IP):
         out[offset:offset + size] = original.ljust(size, b"\0")
     struct.pack_into("<I", out, CHAT_HOST_REF, IMAGE_BASE + CHAT_HOST[0])
+    for o in PORT_SITES:
+        struct.pack_into("<I", out, o + 1, ORIGINAL_PORT)
     return bytes(out)

@@ -20,6 +20,8 @@ def fake_exe() -> bytes:
     struct.pack_into("<I", data, net.CHAT_HOST_REF, net.IMAGE_BASE + net.CHAT_HOST[0])
     for ref in net.LOBBY_HOST_REFS:
         struct.pack_into("<I", data, ref, net.IMAGE_BASE + net.LOBBY_HOST[0])
+    for o in net.PORT_SITES:
+        data[o:o + 6] = b"\x68" + struct.pack("<I", net.ORIGINAL_PORT) + b"\x89"
     return bytes(data)
 
 
@@ -28,7 +30,10 @@ class PatchTest(unittest.TestCase):
         original = fake_exe()
         out = net.patched(original, "akansas.synology.me", "112.159.73.235")
         self.assertEqual(net.current(out), {"lobby_host": "akansas.synology.me", "lobby_ip": "112.159.73.235",
-                                            "chat_ip": "112.159.73.235", "chat_uses_lobby_host": True})
+                                            "chat_ip": "112.159.73.235", "chat_uses_lobby_host": True,
+                                            "ports": [6114, 6114]})
+        self.assertEqual(net.current(net.patched(original, "a.b", "1.2.3.4", 7000))["ports"], [7000, 7000])
+        self.assertEqual(net.current(original)["ports"], [6112, 6112])
         self.assertEqual(out[net.LOBBY_HOST[0] + 19], 0)                        # 20바이트 칸에 19글자 + 끝 표시
         self.assertEqual(net.patched(out, "akansas.synology.me", "112.159.73.235"), out)       # 다시 해도 같다
         self.assertEqual(net.patched(out, "10.0.0.5", "10.0.0.5")[net.LOBBY_HOST[0]:][:9], b"10.0.0.5\0")
@@ -53,7 +58,8 @@ class PatchTest(unittest.TestCase):
         self.assertTrue(net.supported(data))
         self.assertEqual(data[net.CHAT_HOST_REF - 1], 0x68)                    # push imm32 (gethostbyname 인자)
         out = net.patched(data, "akansas.synology.me", "112.159.73.235")
-        self.assertEqual(sum(a != b for a, b in zip(data, out)) <= 20 + 16 + 16 + 4, True)
+        self.assertEqual(sum(a != b for a, b in zip(data, out)) <= 20 + 16 + 16 + 4 + 4, True)
+        self.assertEqual(net.current(out)["ports"], [net.PORT, net.PORT])
         self.assertEqual(net.restored(out), data)
 
 

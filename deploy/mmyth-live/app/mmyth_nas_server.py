@@ -5,7 +5,8 @@
 규약은 HQnet 프로토콜 분석 문서(Jeongyong-park/hqnet-server docs/protocol.md — 조선의반격·천년의신화 공통, 게임 실행 파일을
 분석해 확정한 내용)를 참고해 새로 썼다. Python 3.11+, 표준 라이브러리만.
 
-  TCP 6112   HQnet 로비·채팅 (게임이 번호를 고정해서 쓴다)
+  TCP 6114   HQnet 로비·채팅 (게임 원래 포트는 6112 인데 같은 NAS 의 태조왕건 서버가 쓴다 →
+             통합런처가 게임 실행 파일의 포트를 6114 로 바꾼다, arena_games/mmyth_net.py)
   TCP 6113   상태 JSON  /healthz {"ok","online","rooms","version"} , /matches.json (전적)
 
 패킷:  [전체 길이 2바이트 LE][XOR 1바이트][data…]   전체 길이 = data 길이 + 3, XOR = data 모든 바이트의 XOR, data[0] = 종류.
@@ -44,9 +45,9 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "1.1"
 LOG = logging.getLogger("mmyth")
-LOBBY_PORT = 6112
+LOBBY_PORT = 6114
 GAME_VERSION = bytes.fromhex("0d29ce")          # 천년의신화 핸드셰이크 버전
 MAX_FRAME = 4096                                # 게임의 수신 버퍼 크기 — 이보다 큰 패킷은 게임이 영영 못 읽는다
 USER_ENTRY, GAME_ENTRY, ROOM_ENTRY = 50, 27, 21

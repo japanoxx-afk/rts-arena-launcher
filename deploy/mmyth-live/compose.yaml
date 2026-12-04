@@ -6,7 +6,7 @@
 #   데이터: game-servers/mmyth-live/data/   (accounts.sqlite3 = 계정, matches.json = 전적, server.log)
 #
 # 포트:
-#   TCP 6112   HQnet 로비·채팅 (게임이 번호를 고정해서 쓴다 — 공유기에서 NAS 로 전달해야 한다)
+#   TCP 6114   HQnet 로비·채팅 (공유기에서 NAS 로 전달해야 한다. 6112 는 태조왕건 서버가 쓰므로 통합런처가 게임의 포트를 6114 로 바꾼다)
 #   TCP 6113   상태 JSON /healthz · /matches.json (RTS ARENA 접속자 수용. 공유기에 열 필요 없음)
 #
 # network_mode: host — 서버가 접속자의 실제 공인 IP 를 봐야 한다 (방 목록에 방장 주소로 내보낸다).
@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
     network_mode: host
     working_dir: /mnt/game-servers/mmyth-live/app
-    command: ["python", "-u", "mmyth_nas_server.py", "--host", "0.0.0.0", "--port", "6112", "--http-port", "6113",
+    command: ["python", "-u", "mmyth_nas_server.py", "--host", "0.0.0.0", "--port", "6114", "--http-port", "6113",
               "--data", "/mnt/game-servers/mmyth-live/data"]
     environment:
       TZ: Asia/Seoul

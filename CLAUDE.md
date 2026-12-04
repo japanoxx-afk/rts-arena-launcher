@@ -205,14 +205,16 @@
 원본 런처 = japanoxx-afk/1000year (C# WinForms + 리플레이 DLL C++ + 패치 레시피 `compat/*.json`, 게임 MMyth.exe V1.070KR
 SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 기능 이식은 다음 단계). 지금까지:
 
-- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.0: HQnet 로비(TCP 6112, 게임 안 '인터넷 대전') + 전적 `data/matches.json`
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.1: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
+  `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
   + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
   새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
   63 → 74 → 76 → 75 → 08 → 68 (63 이 76 보다 먼저), 사용자 목록은 보는 사람 자신이 맨 끝, 패킷은 4096바이트 이하,
   방 목록의 방장 IP 는 4바이트를 뒤집어서. 경기 결과 23 (01 승·02 패·03 무효) → 방 단위로 matches.json.
   시험 `tests/test_mmyth_server.py` (게임 흉내 클라이언트). **실제 게임으로는 아직 확인하지 못했다.**
 - **접속 주소** `arena_games/mmyth_net.py`: 실행 파일의 로비 이름(20바이트 칸 = akansas.synology.me 19글자)·예비 IP 2곳을 바꾸고,
-  채팅 이름(16바이트 칸이라 도메인이 안 들어감)은 그 주소를 쓰는 `push`(0x9F9B9)를 로비 이름으로 돌린다. hosts 를 고치지 않는다.
+  채팅 이름(16바이트 칸이라 도메인이 안 들어감)은 그 주소를 쓰는 `push`(0x9F9B9)를 로비 이름으로 돌린다. 포트는 `push 6112`
+  2곳(0x9E435 로비·0x9F218 채팅)을 6114 로. hosts 를 고치지 않는다.
   원본·1000year 실행본(Wide/HD/SVGA/Portable) 모두 같은 위치. 시험 `tests/test_mmyth_net.py`.
 - **전적 사이트** rtsarena 0.5.0 `arena/games/mmyth.py` (`MMYTH_MATCHES_FILE`, `MMYTH_ONLINE_URL` compose 기본값). 리플레이 업로드는 아직.
 - **경기 연결 = DirectPlay TCP/IP** (방장 PC 로 TCP 47624 + TCP·UDP 2300~2400 직접). 게임은 WSOCK32 로 로비만 직접 쓰고,
