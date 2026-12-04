@@ -107,3 +107,57 @@ class UploadTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IopUploadTest(UploadTest):
+    test_uploads_new_files_once = test_rejected_is_final_server_error_retries = None
+    test_token_error_stops = test_offline_retries = None
+
+    """임팩트 오브 파워 .ioprep: 사람끼리 한 경기만 올린다 (LastReplay 와 Auto 의 같은 파일은 한 번)."""
+
+    @staticmethod
+    def ioprep(mode, kinds, salt=b""):
+        import struct
+        meta = json.dumps({"format": 1, "mode": mode, "players": [
+            {"name": f"p{i}", "type": k} for i, k in enumerate(kinds)]}).encode()
+        return b"IOPREP1\0" + struct.pack("<I", len(meta)) + meta + struct.pack("<I", 0) * 2 + salt
+
+    def test_only_human_matches_are_uploaded(self):
+        from arena_games.iop import ImpactOfPower
+        auto = self.rep / "Auto"
+        auto.mkdir()
+        multi = self.ioprep(2, [4, 4, 6])
+        self.file("LastReplay.ioprep", multi)
+        self.file("Auto/2026-12-04 a vs b.ioprep", multi)                     # 같은 경기 (내용이 같다)
+        self.file("single.ioprep", self.ioprep(1, [4, 1]))
+        self.file("alone_online.ioprep", self.ioprep(2, [4, 1, 6]))
+        self.file("broken.ioprep", b"junk")
+        accept = ImpactOfPower.worth_uploading
+        self.assertTrue(accept(self.rep / "LastReplay.ioprep"))
+        self.assertFalse(accept(self.rep / "single.ioprep"))
+        self.assertFalse(accept(self.rep / "alone_online.ioprep"))
+        self.assertFalse(accept(self.rep / "broken.ioprep"))
+        u = ru.ReplayUploader("iop", lambda: [self.rep, auto], ".ioprep", self.url, lambda: "tok", self.tmp, accept=accept)
+        done = u.run_once()
+        self.assertEqual(len(GOT), 1)                                         # 서버에는 한 번만
+        self.assertEqual(GOT[0]["path"], "/api/iop/replays")
+        self.assertEqual(sorted(r["status"] for _, r in done), ["created", "duplicate"])
+        self.assertEqual(u.run_once(), [])
+        self.assertEqual(len(GOT), 1)
+
+    def test_module_wires_the_uploader_and_site_link(self):
+        from arena_core.settings import Settings
+        from arena_games.iop import ImpactOfPower
+        from arena_games import MODULES
+        cat = {"site_url": self.url, "games": {}}
+        m = ImpactOfPower(Settings(), lambda: cat)
+        up = m.uploader()
+        self.assertEqual((up.endpoint, up.ext), (self.url + "/api/iop/replays", ".ioprep"))
+        self.assertIs(up.accept, ImpactOfPower.worth_uploading)
+        self.assertEqual(m.stats_url(), self.url + "/iop/")
+        # 모든 게임: 전적 사이트 주소 = 사이트 / 게임 키 /
+        urls = {x.id: x.stats_url() for x in (M(Settings(), lambda: cat) for M in MODULES) if x.available}
+        self.assertEqual(urls, {"rhakmu": self.url + "/rakmu/", "wanggeon": self.url + "/wanggun/",
+                                "cheonmyeong2": self.url + "/samchun/", "iop": self.url + "/iop/"})
+        cat["games"] = {"iop": {"stats_url": "https://example.org/x"}}
+        self.assertEqual(m.stats_url(), "https://example.org/x")

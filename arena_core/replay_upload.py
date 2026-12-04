@@ -28,9 +28,12 @@ FINAL = ("created", "merged", "duplicate", "rejected")
 
 
 class ReplayUploader:
-    def __init__(self, game_key, dirs, ext, url, token, state_dir, uploader=lambda: ""):
+    def __init__(self, game_key, dirs, ext, url, token, state_dir, uploader=lambda: "", accept=None):
         """dirs() = 리플레이 폴더 목록, url = 사이트 주소(…/api/<key>/replays 를 붙임) 또는 None,
-        token() = 업로드 토큰, uploader() = 올린 사람 이름 (없으면 빈 값)."""
+        token() = 업로드 토큰, uploader() = 올린 사람 이름 (없으면 빈 값),
+        accept(path) = 올릴 파일인가 (없으면 모두. 혼자 한 경기처럼 서버가 받지 않을 파일을 미리 거른다)."""
+        self.accept = accept
+        self._skipped = {}                    # 경로 -> (크기, 수정 시각): accept 가 거른 파일
         self.key, self.dirs, self.ext = game_key, dirs, ext.lower()
         self.endpoint = url.rstrip("/") + f"/api/{game_key}/replays" if url else ""
         self.token, self.uploader = token, uploader
@@ -80,6 +83,17 @@ class ReplayUploader:
                 done = self.state["files"].get(p.name)
                 if done and done.get("size") == st.st_size and done.get("status") in FINAL:
                     continue
+                if self.accept is not None:
+                    mark = (st.st_size, st.st_mtime)
+                    if self._skipped.get(str(p)) == mark:
+                        continue
+                    try:
+                        ok = self.accept(p)
+                    except Exception:  # noqa: BLE001 — 읽을 수 없는 파일은 올리지 않는다
+                        ok = False
+                    if not ok:
+                        self._skipped[str(p)] = mark
+                        continue
                 out.append(p)
         return sorted(out, key=lambda p: p.stat().st_mtime)
 

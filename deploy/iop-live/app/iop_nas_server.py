@@ -8,7 +8,12 @@ NAS 에서 여러 사람이 공유기 설정 없이 대전할 수 있게 세 가
   TCP 6307            방 접속 중계 — 참가자가 방장 TCP 4801 에 직접 못 붙을 때 서버가 이어 준다
   TCP 6306            게임 파일 목록 (원본 런처가 게임 시작 전에 서버와 비교하는 것. data/manifest.json 이 있으면 그것,
                       없으면 '비교 안 함' 표시 — 통합런처가 알아본다)
-  TCP 6308            상태 JSON  /healthz  {"ok", "online", "rooms", "version"}
+  TCP 6308            상태 JSON  /healthz  {"ok", "online", "rooms", "version"} , /matches.json (전적)
+
+전적 (1.3): 게임은 경기가 끝나면 로비에 결과(kind 13: value 0 = 승리, 1 = 패배)를 보낸다 — 사람끼리 한 경기이고
+3분쯤(2700틱) 넘었을 때만. 원본 서버는 받기만 하고 버렸다. 여기서는 방장이 경기를 시작할 때(kind 12) 방에 있던
+사람들을 기억해 두었다가 결과를 data/matches.json 에 적는다 (라크무·태조왕건 서버와 같은 형식 → 전적 사이트 rtsarena 가 읽음).
+로비 유저 목록의 승·패 숫자도 이 기록에서 센다.
 
 같은 방에 있(었)던 사람끼리만 중개한다. Python 3.11+, 표준 라이브러리만.
 """
@@ -28,7 +33,7 @@ from pathlib import Path
 from iop_server.main import Accounts, Client, Lobby
 from iop_server.protocol import cstring, packet, read_packet
 
-VERSION = "1.2"
+VERSION = "1.3"
 LOG = logging.getLogger("iop")
 LOBBY_PORTS = (6300, 6302, 6305)
 P2P_MAGIC = b"RKP2"
@@ -45,6 +50,137 @@ RELAY_LIMIT_PER_IP = 16
 # 죽은 연결은 TCP keepalive (1분 무소식 뒤 20초 간격 4번) 로 알아낸다.
 IDLE_TIMEOUT = float(os.environ.get("IOP_IDLE_TIMEOUT", 12 * 3600))
 KEEPALIVE = (60, 20, 4)       # 처음 확인까지(초), 간격(초), 횟수
+WIN, LOSE = 1, 2              # matches.json 결과 코드 (3 = 무승부는 게임이 보내지 않는다)
+GAME_TTL = 12 * 3600.0        # 시작만 하고 결과가 안 온 경기를 기억하는 시간
+MATCH_KEEP = 20000            # matches.json 에 남기는 경기 수
+
+
+def _text(raw: bytes) -> str:
+    try:
+        return raw.decode("cp949").strip()
+    except UnicodeDecodeError:
+        return raw.decode("latin-1", "replace").strip()
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Matches:
+    """경기 결과 기록 (data/matches.json).
+
+    [{"id", "time"(첫 결과 시각), "started", "room", "map": "", "players": [계정…],
+      "results": {계정: {"code": 1 승 | 2 패, "at": 시각, "dis"?: true}}}]
+    "dis" = 결과를 보내지 않고 나간 사람 (1:1 에서 상대 결과의 반대로 채움).
+    """
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.rows = []
+        self.tally = {}                         # 계정(소문자) -> [승, 패]
+        self.pending = {}                       # uid -> 진행 중 경기 (같은 dict 를 참가자들이 함께 가리킨다)
+        if self.path:
+            try:
+                rows = json.loads(self.path.read_text(encoding="utf-8"))
+                self.rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+            except (OSError, ValueError):
+                self.rows = []
+        for row in self.rows:
+            for name, res in (row.get("results") or {}).items():
+                self._count(name, res.get("code") if isinstance(res, dict) else None)
+
+    def _count(self, name, code, sign=1):
+        if code in (WIN, LOSE):
+            self.tally.setdefault(name.lower(), [0, 0])[code - 1] += sign
+
+    def record_of(self, name: str):
+        return tuple(self.tally.get(name.lower(), (0, 0)))
+
+    def save(self):
+        if not self.path:
+            return
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.rows[-MATCH_KEEP:], ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError as exc:
+            LOG.warning("matches.json 저장 실패: %s", exc)
+
+    def start(self, room):
+        """방장이 경기를 시작했다. 사람이 둘 이상일 때만 기억한다."""
+        members = [m for m in room.members if m.uid]
+        if len(members) < 2:
+            return None
+        now = time.monotonic()
+        for uid, game in list(self.pending.items()):
+            if now - game["_at"] > GAME_TTL:
+                del self.pending[uid]
+        game = {"id": f"{int(time.time())}-{room.rid}", "time": "", "started": _now(), "room": _text(room.title),
+                "map": "", "players": sorted(_text(m.name) for m in members), "results": {},
+                "_at": now, "_uids": {m.uid: _text(m.name) for m in members}, "_saved": False}
+        for m in members:
+            self.close(m.uid)                   # 전 경기 결과를 안 보낸 채 새 경기를 시작한 사람
+            self.pending[m.uid] = game
+        LOG.info("MATCH start room=%s players=%s", game["room"], ", ".join(game["players"]))
+        return game
+
+    def _set(self, game, name, code, dis=False):
+        if name in game["results"]:
+            return False
+        at = _now()
+        game["results"][name] = {"code": code, "at": at, **({"dis": True} if dis else {})}
+        game["time"] = game["time"] or at
+        self._count(name, code)
+        if not game["_saved"]:
+            game["_saved"] = True
+            self.rows.append({k: v for k, v in game.items() if not k.startswith("_")})
+        self.rows[self._index(game)] = {k: v for k, v in game.items() if not k.startswith("_")}
+        self.save()
+        return True
+
+    def _index(self, game):
+        for i in range(len(self.rows) - 1, -1, -1):
+            if self.rows[i].get("id") == game["id"]:
+                return i
+        self.rows.append({})
+        return len(self.rows) - 1
+
+    def report(self, uid, value):
+        """게임이 보낸 결과. value 0 = 승리, 1 = 패배. 반환: 그 계정 이름 (기록했을 때)."""
+        game = self.pending.pop(uid, None)
+        if game is None or value not in (0, 1):
+            return None
+        name = game["_uids"][uid]
+        if not self._set(game, name, WIN if value == 0 else LOSE):
+            return None
+        LOG.info("MATCH result %s = %s (room=%s)", name, "win" if value == 0 else "lose", game["room"])
+        return name
+
+    def close(self, uid):
+        """결과를 보내지 않은 채 로비를 떠났거나 다른 방으로 갔다. 1:1 이고 상대 결과가 있으면 그 반대로 채운다."""
+        game = self.pending.pop(uid, None)
+        if game is None:
+            return None
+        name = game["_uids"][uid]
+        others = [n for n in game["players"] if n != name]
+        if len(game["players"]) == 2 and others[0] in game["results"]:
+            code = LOSE if game["results"][others[0]]["code"] == WIN else WIN
+            if self._set(game, name, code, dis=True):
+                LOG.info("MATCH result %s = %s (보고 없이 나감, 상대 결과의 반대)", name, "win" if code == WIN else "lose")
+                return name
+        return None
+
+
+class ArenaClient(Client):
+    """원본 Client + 유저 목록에 승·패 숫자 (원본은 0 으로 보낸다)."""
+    stats = None                                # Matches
+
+    def user_record(self, action=0):
+        data = bytearray(super().user_record(action))
+        if self.stats is not None and self.name:
+            wins, losses = self.stats.record_of(_text(self.name))
+            struct.pack_into("<HH", data, 1, min(wins, 65535), min(losses, 65535))
+        return bytes(data)
 
 
 class NasAccounts(Accounts):
@@ -72,9 +208,10 @@ class NasAccounts(Accounts):
 class ArenaLobby(Lobby):
     """원본 로비 + '같은 방이었던 주소 쌍' 기록 (홀펀칭·중계 허용 범위)."""
 
-    def __init__(self, accounts):
+    def __init__(self, accounts, matches=None):
         super().__init__(accounts)
         self.pairs = {}                        # frozenset({ip, ip}) -> 마지막 시각
+        self.matches = matches or Matches()
 
     def remember(self):
         now = time.monotonic()
@@ -88,9 +225,23 @@ class ArenaLobby(Lobby):
     async def handle(self, client, kind, value, body, port):
         if kind == 19 and client.uid:          # 채팅: 원본은 보낸 사람에게도 되돌려 보낸다
             return self.chat(client, value, body)
+        if kind == 13 and client.uid:          # 경기 결과 (원본은 받기만 한다)
+            return self.result(client, value)
+        room = self.rooms.get(client.room) if kind == 12 else None
+        before = room.state if room else 0
         await super().handle(client, kind, value, body, port)
         if kind in (7, 10):                    # 방 만들기·들어가기
             self.remember()
+            if client.room and self.matches.close(client.uid):
+                self.users_update(client)
+        elif room and room.host is client and not before and room.state:
+            self.matches.start(room)           # 방장이 경기를 시작
+
+    def result(self, client, value):
+        if self.matches.report(client.uid, value):
+            self.users_update(client)          # 유저 목록의 승·패 숫자
+        else:
+            LOG.info("Match result ignored uid=%s value=%s (시작 기록 없음)", client.uid, value)
 
     def chat(self, client, value, body):
         """채팅을 보낸 사람을 뺀 모두에게. 게임은 자기가 친 글을 직접 화면에 넣으므로, 서버가 되돌려 보내면
@@ -122,7 +273,8 @@ class ArenaLobby(Lobby):
         (대전 중에는 로비 연결이 조용하다. 600초에 끊으면 그 사람이 목록에서 빠지고, 경기 뒤 로비가 빈 화면이 된다.)"""
         task = asyncio.current_task()
         self.tasks.add(task)
-        client = Client(writer, writer.get_extra_info("peername")[0])
+        client = ArenaClient(writer, writer.get_extra_info("peername")[0])
+        client.stats = self.matches
         if client.ip.startswith("127.") and self.advertised_ip:
             client.ip = self.advertised_ip
         port = writer.get_extra_info("sockname")[1]
@@ -144,6 +296,7 @@ class ArenaLobby(Lobby):
             self.leave(client)
             self.clients.discard(client)
             if client.uid:
+                self.matches.close(client.uid)
                 self.users_update(client, 1)
             writer.close()
             try:
@@ -359,6 +512,8 @@ async def status(lobby, reader, writer):
             body = json.dumps({"ok": True, "version": VERSION, "online": sum(1 for c in lobby.clients if c.uid),
                                "rooms": len(lobby.rooms)}).encode()
             head = "200 OK"
+        elif path.split("?")[0] == "/matches.json":
+            body, head = json.dumps(lobby.matches.rows, ensure_ascii=False).encode(), "200 OK"
         else:
             body, head = b"{}", "404 Not Found"
         writer.write(f"HTTP/1.1 {head}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"
@@ -390,7 +545,7 @@ async def serve(host, data_dir, lobby_ports=LOBBY_PORTS, p2p_port=6307, relay_po
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     accounts = NasAccounts(data_dir / "accounts.sqlite3")
-    lobby = ArenaLobby(accounts)
+    lobby = ArenaLobby(accounts, Matches(data_dir / "matches.json"))
     relay = RoomRelay(lobby)
     loop = asyncio.get_running_loop()
     servers = [await asyncio.start_server(lobby.connection, host, port, limit=4096) for port in lobby_ports]

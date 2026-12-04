@@ -67,6 +67,16 @@ class GameModule:
         """프리서버 접속자 키. arena.json 의 games.<id>.server_key 가 있으면 그것 (배포 없이 바꾸기)."""
         return self.catalog.get("server_key", self.server_key)
 
+    def stats_url(self) -> str:
+        """이 게임의 전적 사이트 주소 (rtsarena /<게임 키>/). arena.json games.<id>.stats_url 이 있으면 그것.
+        게임 키 = server_key (접속자·리플레이 업로드와 같은 키). 키가 없는 게임은 빈 값 → 버튼을 숨긴다."""
+        custom = str(self.catalog.get("stats_url") or "").strip()
+        if custom:
+            return custom
+        key = self.online_key()
+        site = str((self._catalog() or {}).get("site_url") or "https://akansas.synology.me").rstrip("/")
+        return f"{site}/{key}/" if key else ""
+
     # ── 설치 경로 ─────────────────────────────────────────
     def validate(self, path) -> Path | None:
         """폴더 또는 그 안의 실행 파일 경로를 받아 유효한 게임 폴더를 돌려준다."""

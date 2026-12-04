@@ -158,6 +158,7 @@ def window_class():
 
     _lenient_compare()
     _virtual_hosts()
+    _mouse_fix()
     for name, fn in methods.items():
         if name not in vars(IopWindow):
             setattr(IopWindow, name, fn)
@@ -270,6 +271,54 @@ def _virtual_hosts():
         return ip
     hosts_mapping._arena = True
     iop_server_tab.hosts_mapping, iop_server_tab.resolve_server = hosts_mapping, resolve_server
+
+
+MOUSE_FIX = True           # arena.json games.iop.mouse_fix (iop.py 가 채운다). False 면 넣지 않는다
+
+
+def _mouse_fix():
+    """게임(·리플레이 재생)을 띄우는 원본 `iop_diagnostics.launch` 를 감싸, 띄우기 바로 전에 마우스 잠금 누수를 고친
+    실행 파일로 바꾸고 끝나면 되돌린다 (arena_games/iop_mousefix — 게임 안 메뉴를 열면 화면·마우스가 굳던 문제).
+    원본의 실행 파일 검사·A·B 비교·프리베리안 패치는 모두 이보다 먼저 원래 파일로 끝난다."""
+    core()
+    import iop_diagnostics
+    if getattr(iop_diagnostics.launch, "_arena", False):
+        return
+    original = iop_diagnostics.launch
+    from . import iop_mousefix
+
+    def launch(exe, game_dir, on_report=None, on_exit=None):
+        done = 0
+        if MOUSE_FIX:
+            try:
+                done = iop_mousefix.apply(exe)
+                iop_diagnostics.event("arena_mouse_fix", executable=str(exe), changed=done)
+            except Exception:  # noqa: BLE001 — 고치지 못해도 게임은 띄운다
+                done = 0
+
+        def after():
+            try:
+                iop_mousefix.restore(exe)
+            finally:
+                if on_exit:
+                    on_exit()
+        try:
+            return original(exe, game_dir, on_report=on_report, on_exit=after)
+        except BaseException:
+            iop_mousefix.restore(exe)
+            raise
+    launch._arena = True
+    iop_diagnostics.launch = launch
+
+    # 고친 실행 파일이 남아 있어도(게임 실행 중 · 런처가 먼저 꺼짐) 원본의 실행 파일 검사·A·B 비교가 원래 파일로 보게 한다.
+    # 원본의 모든 정규화 경로(iop_assets · iop_sync · iop_network · iop_hotkeys)가 이 함수를 쓸 때마다 불러온다.
+    import iop_stability
+    base = iop_stability.normalize
+
+    def normalize(data):
+        return base(iop_mousefix.patched(data, False) if iop_mousefix.state(data) == "fixed" else data)
+    normalize._arena = True
+    iop_stability.normalize = normalize
 
 
 def create(master, base_dir, game_dir=None):

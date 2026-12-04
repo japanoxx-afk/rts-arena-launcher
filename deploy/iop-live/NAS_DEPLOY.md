@@ -54,3 +54,10 @@
 
 - `sqlite3.OperationalError: database is locked` 로 계속 재시작: 서버 1.0 의 문제 (NAS 공유 폴더의 파일 잠금). 1.1 은 파일 잠금 없이 연다.
   `app/iop_nas_server.py` 를 1.1 로 바꾸고 컨테이너를 재시작한다. `data/accounts.sqlite3-journal` 파일이 남아 있으면 지운다.
+
+## 서버 1.3 — 전적 기록 (2026-12-04)
+
+- 게임이 경기 뒤에 보내는 승·패를 `data/matches.json` 에 적는다 (사람끼리 3분 넘게 한 경기). 전적 사이트(rtsarena 0.4.0)가
+  같은 볼륨의 이 파일을 1분마다 읽는다 (`IOP_MATCHES_FILE`, rtsarena compose 기본값 `/mnt/game-servers/iop-live/data/matches.json`).
+- 올리는 법: `app/iop_nas_server.py` 한 파일만 바꾸고 Portainer 에서 `iop-server` 컨테이너 Restart. 스택 설정은 그대로.
+- 확인: 로그 첫 줄 `IOP NAS server 1.3`, 경기 뒤 `MATCH start …` / `MATCH result …`, `http://<NAS>:6308/matches.json`.

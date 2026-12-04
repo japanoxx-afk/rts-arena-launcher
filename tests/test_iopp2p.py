@@ -292,7 +292,10 @@ class NasServerTest(unittest.TestCase):
     def frame(s):
         head = b""
         while len(head) < 5:
-            head += s.recv(5 - len(head))
+            got = s.recv(5 - len(head))
+            if not got:
+                raise ConnectionError("server closed the lobby connection")
+            head += got
         kind, value, size = struct.unpack("<BHH", head)
         body = b""
         while len(body) < size - 5:
@@ -450,6 +453,81 @@ class NasServerTest(unittest.TestCase):
         again = nas.NasAccounts(path)                                 # 다시 시작해도 계정이 남아 있다
         self.assertEqual(again.authenticate(b"seo", b"pw")[0], 10)
         again.db.close()
+
+    # ── 전적 (서버 1.3) ──
+    def play(self, a, b, title=b"1:1 go"):
+        """a 가 방을 만들고 b 가 들어온 뒤 a 가 경기를 시작한다."""
+        body = bytearray(73)
+        struct.pack_into("<H", body, 1, 4801)
+        body[3:3 + len(title)] = title
+        body[72] = 2
+        a.sendall(struct.pack("<BHH", 7, 0, 5 + len(body)) + bytes(body))
+        made = [f for f in self.frames(a) if f[0] == 8][0]
+        self.assertEqual(made[1], 1)
+        rid = struct.unpack_from("<I", made[2])[0]
+        b.sendall(struct.pack("<BHH", 10, 0, 5 + 52) + struct.pack("<I", rid) + b"\0" * 48)
+        self.assertEqual([f[1] for f in self.frames(b) if f[0] == 11], [1])
+        a.sendall(struct.pack("<BHH", 12, 1, 5))                    # 방장: 경기 시작
+        self.frames(a), self.frames(b)
+
+    def matches(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.ports['http']}/matches.json", timeout=5) as r:
+            return json.load(r)
+
+    def test_match_results_are_recorded(self):
+        """게임이 보내는 결과(kind 13: 0 승리, 1 패배)를 matches.json 에 적는다 — 전적 사이트가 읽는 형식."""
+        a, _ = self.lobby(b"alpha")
+        b, _ = self.lobby(b"bravo")
+        self.frames(a), self.frames(b)
+        self.play(a, b)
+        self.assertEqual(self.matches(), [])                        # 결과가 오기 전에는 적지 않는다
+        a.sendall(struct.pack("<BHH", 13, 0, 5 + 13) + b"\0" * 13)
+        b.sendall(struct.pack("<BHH", 13, 1, 5 + 13) + b"\0" * 13)
+        seen = self.frames(b)
+        rows = self.matches()
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["players"], row["room"]), (["alpha", "bravo"], "1:1 go"))
+        self.assertEqual({n: r["code"] for n, r in row["results"].items()}, {"alpha": 1, "bravo": 2})
+        self.assertTrue(row["time"] and row["started"] and row["id"])
+        self.assertEqual(json.loads((self.srv.tmp / "matches.json").read_text(encoding="utf-8")), rows)
+        # 로비 유저 목록의 승·패 숫자 (원본은 늘 0)
+        users = {rec[7:28].split(b"\0")[0]: struct.unpack_from("<HH", rec, 1) for f in seen if f[0] == 15
+                 for rec in [f[2][i:i + 37] for i in range(0, len(f[2]), 37)]}
+        self.assertEqual(users.get(b"alpha"), (1, 0))
+        # 같은 결과를 또 보내도 한 번만
+        a.sendall(struct.pack("<BHH", 13, 0, 5 + 13) + b"\0" * 13)
+        self.frames(a)
+        self.assertEqual(len(self.matches()), 1)
+        self.assertEqual(self.srv.lobby.matches.record_of("ALPHA"), (1, 0))
+
+    def test_result_of_a_player_who_left_is_filled_in(self):
+        """1:1 에서 한쪽이 결과를 보내지 않고 나가면 상대 결과의 반대로 채운다 (dis)."""
+        a, _ = self.lobby(b"alpha")
+        b, _ = self.lobby(b"bravo")
+        self.frames(a), self.frames(b)
+        self.play(a, b)
+        a.sendall(struct.pack("<BHH", 13, 0, 5 + 13) + b"\0" * 13)
+        self.frames(a)
+        b.close()
+        time.sleep(0.4)
+        res = self.matches()[0]["results"]
+        self.assertEqual((res["alpha"]["code"], res["bravo"]["code"], res["bravo"].get("dis")), (1, 2, True))
+
+    def test_results_survive_a_restart(self):
+        path = self.srv.tmp / "m.json"
+        m = nas.Matches(path)
+
+        class R:
+            rid, title = 3, "방".encode("cp949")
+            members = [Client(None, "1.1.1.1", uid=1, name=b"alpha"), Client(None, "1.1.1.2", uid=2, name=b"bravo")]
+        self.assertIsNotNone(m.start(R))
+        self.assertEqual(m.report(2, 0), "bravo")
+        self.assertIsNone(m.report(2, 0))
+        again = nas.Matches(path)
+        self.assertEqual((again.record_of("bravo"), again.record_of("alpha"), again.rows[0]["room"]), ((1, 0), (0, 0), "방"))
+        R.members = R.members[:1]
+        self.assertIsNone(m.start(R))                               # 혼자 한 경기는 기록하지 않는다
 
     def test_status_json(self):
         self.srv.room("127.0.0.2", "127.0.0.3")

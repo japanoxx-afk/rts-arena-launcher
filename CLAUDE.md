@@ -53,7 +53,7 @@
 
 - **리플레이 자동 업로드**: 태조왕건 런처에는 없던 기능. `arena_core/replay_upload.py` 가 Replays\*.wgr 를
   rtsarena `POST /api/wanggun/replays`(X-Arena-Token = 업로드 토큰)로 올린다 (30초마다 + 게임 끝날 때, 처음엔 최근 3일).
-  서버가 더미서버 경기(같은 사람·끝 시각)에 붙인다. 자체 업로더가 없는 새 게임도 이 모듈을 쓴다.
+  서버가 더미서버 경기(같은 사람·끝 시각)에 붙인다. 자체 업로더가 없는 새 게임도 이 모듈을 쓴다 (임팩트 오브 파워 .ioprep).
 - 경기 결과: 더미서버 2.3+ 는 0x24FF 의 'Results:Win/Lose' 글자로 판단 (첫 바이트는 결과가 아님 — 2026-11-29 실제 확인).
 - 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처
@@ -131,6 +131,23 @@
 - **경기 자동 녹화**: 원본 설정 `replay_record` (IOP 도구 리플레이 탭 체크박스). 꺼져 있으면 원본이 게임 시작 때 녹화 코드를 뺀다
   → 리플레이가 남지 않는다. 통합런처 톱니 메뉴 `경기 자동 녹화` 로 같은 값을 바꾸고, 꺼져 있는데 사용자가 그렇게 정한 기록
   (`recording_off_ok`)이 없으면 게임 시작 때 한 번 묻는다 (`iop._ask_recording`). 진단 리포트에 상태가 들어간다.
+- **전적·리플레이 업로드 (2026-12-04 사용자 지시, 원본 런처에는 없던 기능)**:
+  - 승패: 게임은 경기가 끝나면 브레인넷 로비에 결과를 보낸다 (kind 13, value 0 = 승리 `REPORT VICTORY` · 1 = 패배, 본문 13바이트 —
+    사람끼리 한 경기이고 2700틱(약 3분) 넘었을 때만; iop.exe 0x4184D0 · 0x418570). 원본 `iop_server` 는 받기만 한다 →
+    NAS 서버 1.3 (`deploy/iop-live/app/iop_nas_server.py` `Matches`)이 방장의 경기 시작(kind 12, 방 상태 0 → 0 아님) 때 방에 있던 계정을
+    기억했다가 `data/matches.json` 에 적는다 (라크무·태조왕건 서버와 같은 형식, `/matches.json` 6308 로도 줌). 결과 없이 나간 1:1 상대는
+    반대 결과 + `dis`. 로비 유저 목록의 승·패 숫자도 이 기록 (`ArenaClient.user_record`).
+  - 전적 사이트: rtsarena 0.4.0 `arena/games/iop.py` (`IOP_MATCHES_FILE` = 같은 볼륨 `iop-live/data/matches.json`, compose 기본값).
+  - 리플레이: `arena_core/replay_upload.py` 가 `Replays\LastReplay.ioprep`·`Replays\Auto\*.ioprep` 를 `POST /api/iop/replays` 로 올린다.
+    사람 둘 이상인 멀티(mode 2)만 (`ImpactOfPower.worth_uploading` — `ReplayUploader(accept=)`), 같은 내용은 한 번. 서버가 참가자·끝 시각으로 경기에 붙인다.
+  - 종족: 리플레이 설정 블록의 값(1~3)과 이름의 대응을 확인하지 못해 사이트에서 숨김 (`iop.RACES` 비움).
+- **마우스 잠금 누수 (게임 안 메뉴를 열면 화면·마우스가 굳음, 2026-12-04)**: 게임은 DirectInput 마우스를 별도 스레드(0x4B6220 → 0x4B6720)로
+  읽는다. 버튼 이벤트가 겹치면('눌린 상태에서 또 눌림'·'뗀 상태에서 또 뗌' — cnc-ddraw 가 마우스가 안 잡힌 동안 이벤트를 지우거나
+  DirectInput 버퍼 16개가 넘칠 때) EnterCriticalSection(0x781348) 뒤 Leave 없이 넘어가, 화면 쪽 커서 그리기(0x4B6C80, 25곳에서 부름)가
+  영영 기다린다. `arena_games/iop_mousefix.py` 가 그 건너뛰기 4곳(6바이트)을 잠금 푸는 자리 0x4B69E4 로 보낸다.
+  `iop_engine._mouse_fix` 가 원본 `iop_diagnostics.launch` 를 감싸 **띄우기 직전에 넣고 끝나면 되돌린다** (리플레이 재생 exe 도),
+  `iop_stability.normalize` 도 감싸 원본의 실행 파일 검사·A·B 비교는 원래 파일로 본다. 끄기: arena.json `games.iop.mouse_fix: false`.
+  정적 분석으로 찾은 것 — 실제 게임에서 증상이 사라지는지는 사용자 확인 필요. 시험: `tests/test_iop_mousefix.py`.
 - 설정은 원본과 같은 `%LOCALAPPDATA%\IOPLauncher\config.json`.
 - **공용 NAS 서버 + 홀펀칭 (iopp2p)**: 게임은 WSOCK32 를 직접 쓴다 — 방 = 방장 TCP 4801, 게임 데이터 = 모두가 UDP 4802 로 서로 직접.
   `arena_games/iop_p2p/` = 게임 폴더의 `wsock32.dll` 프록시 (`tools/make_iopp2p.py` 가 rkp2p 엔진 + `glue.c` 로 만듦 — glue.c 만 고친다,
@@ -138,7 +155,7 @@
   서버 방 중계에 등록돼 있으면 서버를 거쳐 접속 (게임에는 서로의 공인 주소로 보이게 getpeername·getsockname·accept 를 맞춤).
   이미 있던 wsock32.dll(IPXWrapper)은 `wsock32_ipx.dll` 로 두고 그쪽으로 넘긴다. `arena_games/iop_holepunch.py` 가 게임 시작 때
   `games.iop.server_ip` 가 공인 주소일 때만 넣고 아니면 원래대로 되돌린다. `p2p_ports = TCP 4801 · UDP 4802`.
-- 서버: `deploy/iop-live/` (`iop_nas_server.py` = 원본 `iop_server` 로비 + RKP2 중개 UDP 6307 + 방 중계 TCP 6307 + 파일 목록 TCP 6306 +
+- 서버: `deploy/iop-live/` (`iop_nas_server.py` 1.3 = 원본 `iop_server` 로비 + 경기 결과 기록(matches.json) + RKP2 중개 UDP 6307 + 방 중계 TCP 6307 + 파일 목록 TCP 6306 +
   `/healthz` 6308). NAS 에는 방장 게임 폴더가 없어 파일 목록 대신 '비교 안 함'(arena_nas)을 주고, `iop_engine._lenient_compare` 가 알아본다.
   시험: `tests/test_iopp2p.py` (서버는 모든 OS, Windows 에서는 시험 게임 둘이 실제 서버 코드를 거쳐 방 접속·UDP).
 - **CD 키**: 인터넷 대전 첫 접속 때 묻는 키는 `BIGBRAIN.DAT`(32바이트: 1 + "IMPACTOFPOWER\0" + 키 16글자 + \0)에 저장된다.
@@ -151,6 +168,11 @@
 - 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2).
   NAS ZIP 을 그 폴더에 풀고(ZIP 이 폴더 하나로 감싸져 있으면 벗김 — `installer.game_target` + `extract(strip=)`)
   설치 경로를 자동으로 지정한다. 설치 창에서 rtsarena 대신 다른 상위 폴더를 고를 수 있다.
+
+## 전적 사이트 링크 (모든 게임 공통, 2026-12-04 사용자 지시)
+
+- 게임 화면 오른쪽 위 `🏆 전적 사이트` = `GameModule.stats_url()` = `arena.json site_url` + `/<server_key>/`
+  (rakmu · wanggun · samchun · iop). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
 
 ## 에러리포트
 

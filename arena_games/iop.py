@@ -75,6 +75,7 @@ class ImpactOfPower(GameModule):
 
     _app = None
     _window = None
+    _uploader = None
 
     @property
     def base_dir(self) -> Path:
@@ -82,6 +83,12 @@ class ImpactOfPower(GameModule):
 
     def attach(self, app):
         self._app = app
+        self.uploader().start()                         # 사람끼리 한 경기 리플레이(.ioprep)를 전적 사이트에 올린다
+        if self.is_installed:
+            try:
+                self._mouse_fix_setting()
+            except Exception:  # noqa: BLE001
+                pass
         if self.is_installed:
             self.restore_ground()                       # 지난번에 되돌리지 못한 것 (런처를 그냥 끈 경우 · v1.0.19 의 .arena-ground)
         if self.is_installed:
@@ -274,6 +281,7 @@ class ImpactOfPower(GameModule):
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         res = resolution if resolution in RES_43 + RES_169 else self.default_resolution
         self._ask_recording()
+        self._mouse_fix_setting()
         self.restore_ground()                          # 원본 준비 과정(exe 검사·패치)은 원래 파일 기준
         self._net_status = self.prepare_network()
         self._check_server(w)
@@ -281,7 +289,18 @@ class ImpactOfPower(GameModule):
         w._game_process = None                         # 지난 실행의 종료 상태를 지운다
         w.play("full" if self.state.get("mode") == "full" else "window",
                "4:3" if res in RES_43 else "16:9", res)
-        return GameHandle(w, on_end=self.restore_ground), True
+        return GameHandle(w, on_end=self._after_game), True
+
+    def _after_game(self):
+        self.restore_ground()
+        self._poke_upload()
+
+    def _mouse_fix_setting(self):
+        """마우스 잠금 고침(iop_mousefix): 지난번에 되돌리지 못한 실행 파일을 원래대로 하고(원본 검사는 원래 파일 기준),
+        arena.json games.iop.mouse_fix 가 false 면 이번 실행에 넣지 않는다 (배포 없이 끄기)."""
+        from . import iop_engine, iop_mousefix
+        iop_engine.MOUSE_FIX = self.catalog.get("mouse_fix", True) is not False
+        return iop_mousefix.restore_all(self.game_dir)
 
     def _check_server(self, w):
         """공용 서버(NAS)로 접속하는 설정이면 로비 포트를 먼저 확인한다. 원본 런처는 서버에 못 붙으면 말없이
@@ -352,6 +371,41 @@ class ImpactOfPower(GameModule):
     def replay_dirs(self) -> list[Path]:
         return [self.game_dir / "Replays"] if self.game_dir else []
 
+    # ── 리플레이 자동 업로드 (원본 런처에는 없던 기능 — 태조왕건처럼 전적 사이트 rtsarena /api/iop/replays) ──
+    def upload_dirs(self) -> list[Path]:
+        """Replays\\LastReplay.ioprep (자동 저장을 꺼도 남는다) 와 Replays\\Auto. 같은 경기는 내용이 같아 한 번만 올라간다."""
+        root = self.game_dir
+        return [root / "Replays", root / "Replays" / "Auto"] if root else []
+
+    @staticmethod
+    def worth_uploading(path) -> bool:
+        """브레인넷·네트워크 경기(mode 2)이고 사람이 둘 이상. 싱글·나 + 컴퓨터는 서버가 받지 않으므로 보내지 않는다.
+        원본 iop_replay.read_meta 와 같은 머리 정보만 읽는다 (엔진을 불러오지 않는다 — 업로드 스레드)."""
+        import struct
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if len(head) < 12 or not head.startswith(b"IOPREP1\0"):
+                return False
+            size = struct.unpack_from("<I", head, 8)[0]
+            if size > 1 << 20:
+                return False
+            meta = json.loads(f.read(size).decode("utf-8"))
+        people = {str(p.get("name", "")).lower() for p in meta.get("players", []) if p.get("type") == 4}
+        return meta.get("mode") == 2 and len(people) >= 2
+
+    def uploader(self):
+        if self._uploader is None:
+            from arena_core import replay_upload, reporter
+            site = (self._catalog() or {}).get("site_url") or "https://akansas.synology.me"
+            self._uploader = replay_upload.ReplayUploader(
+                self.server_key, self.upload_dirs, ".ioprep", site, reporter.upload_token, self.base_dir,
+                accept=self.worth_uploading)
+        return self._uploader
+
+    def _poke_upload(self):
+        if self._uploader is not None:
+            self._uploader.poke()
+
     def list_replays(self) -> list[dict]:
         if not self.game_dir:
             raise NotReady("먼저 임팩트 오브 파워 설치 경로를 지정하세요.")
@@ -396,6 +450,7 @@ class ImpactOfPower(GameModule):
         if w.busy():
             raise NotReady("임팩트 오브 파워가 이미 실행 중이거나 준비 중입니다.")
         from . import iop_engine
+        self._mouse_fix_setting()
         self.restore_ground()
         iop_engine.undo_newer_hooks(self.game_dir)
         self._sync_ground_setting(w)
@@ -482,6 +537,8 @@ class ImpactOfPower(GameModule):
         return None, (f"웹 맵 에디터를 브라우저로 열었습니다: {box.get('url')}" if box.get("url") else "")
 
     def stop_services(self):
+        if self._uploader is not None:
+            self._uploader.stop()
         if self._window is not None:
             self._window.shutdown()
 
@@ -515,6 +572,9 @@ class ImpactOfPower(GameModule):
                 from . import iop_holepunch as hp
                 out.append(self._ground().status(game) + ("" if self.ground_enabled else " (꺼짐)"))
                 out.append("경기 자동 녹화: " + ("켜짐" if self.recording else "꺼짐 (리플레이가 저장되지 않음)"))
+                out.append(self.uploader().describe())
+                from . import iop_mousefix
+                out.append(iop_mousefix.status(game) + ("" if self.catalog.get("mouse_fix", True) is not False else " (꺼짐)"))
                 from . import iop_inmm
                 out.append(iop_inmm.status(game))
                 host = self.catalog.get("server_host")

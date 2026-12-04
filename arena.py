@@ -412,6 +412,12 @@ class ArenaApp(tk.Tk):
             b.pack(side="right", padx=(8, 0))
             b.set_enabled(m.available and not self.busy and (m.is_installed or "업데이트" in text))
             self.action_buttons.append(b)
+        stats = m.stats_url() if m.available else ""
+        if stats.startswith(("https://", "http://")):       # 게임별 전적 사이트 (순위·경기 기록·리플레이)
+            b = FlatButton(actions, text="🏆  전적 사이트", variant="card", size=10,
+                           command=lambda u=stats: webbrowser.open(u))
+            b.pack(side="right", padx=(8, 0))
+            Tooltip(b, f"{m.name} 전적 사이트를 브라우저로 엽니다\n{stats}")
         tk.Label(actions, text=m.name, bg=C["bg"], fg=C["text"], font=font(18, "bold")).pack(side="left")
         self.server_lbl = tk.Label(actions, text="", bg=C["bg"], fg=C["green"], font=font(10, "bold"))
         self.server_lbl.pack(side="left", padx=(14, 0))
