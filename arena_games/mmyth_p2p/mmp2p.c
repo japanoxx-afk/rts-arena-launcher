@@ -449,8 +449,7 @@ static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
     const struct sockaddr_in *to = (const void *)name;
     struct sockaddr_in me;
     char line[200], a[32];
-    int nonblocking = 0, n = sizeof me, r;
-    u_long mode;
+    int nonblocking = 0, n = sizeof me, r, err = 0;
     sock_t *e;
     if (!name || len < (int)sizeof *to || to->sin_family != AF_INET || !relay_on())
         return connect(s, name, len);
@@ -465,19 +464,37 @@ static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
     e = sock_find(s, 0);
     if (e) nonblocking = e->nonblocking;
     LeaveCriticalSection(&g_cs);
-    mode = 0;
-    ioctlsocket(s, FIONBIO, &mode);
+    /* 소켓의 방식(기다림·안 기다림)은 건드리지 않는다: 붙을 때까지 select 로 기다린 뒤 첫 줄을 보낸다 */
     r = connect(s, (struct sockaddr *)&g_relay, sizeof g_relay);
+    err = r ? WSAGetLastError() : 0;
+    if (r && (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY)) {
+        fd_set w, x;
+        struct timeval tv = { 6, 0 };
+        FD_ZERO(&w); FD_SET(s, &w);
+        FD_ZERO(&x); FD_SET(s, &x);
+        r = select(0, NULL, &w, &x, &tv) > 0 && FD_ISSET(s, &w) ? 0 : SOCKET_ERROR;
+        if (r) err = WSAETIMEDOUT;
+        nonblocking = 1;
+    }
     if (!r) {
+        int sent = 0, total, tries = 0;
         memset(&me, 0, sizeof me);
         getsockname(s, (struct sockaddr *)&me, &n);
         wsprintfA(line, "OUT %s %s %u %u\n", g_token, ip_text(to->sin_addr.s_addr, a), ntohs(to->sin_port),
                   ntohs(me.sin_port));
-        r = send_all(s, line, lstrlenA(line));
+        total = lstrlenA(line);
+        while (sent < total && tries < 200) {
+            int k = send(s, line + sent, total - sent, 0);
+            if (k > 0) { sent += k; continue; }
+            err = WSAGetLastError();
+            if (err != WSAEWOULDBLOCK) break;
+            Sleep(10);
+            tries++;
+        }
+        r = sent == total ? 0 : SOCKET_ERROR;
     }
-    say("connect %s:%u → 서버 %s", ip_text(to->sin_addr.s_addr, a), ntohs(to->sin_port), r ? "실패" : "연결");
-    mode = nonblocking;
-    ioctlsocket(s, FIONBIO, &mode);
+    say("connect %s:%u → 서버 %s (오류 %d)", ip_text(to->sin_addr.s_addr, a), ntohs(to->sin_port), r ? "실패" : "연결",
+        r ? err : 0);
     if (r) {
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
