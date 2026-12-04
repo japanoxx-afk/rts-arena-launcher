@@ -161,19 +161,49 @@ class Gateway:
 
 
 # ── 윈도우 방화벽 ───────────────────────────────────────
+def _known_rules_path():
+    from .paths import app_data_dir
+    return app_data_dir() / "firewall_rules.json"
+
+
+def _known_rules() -> set:
+    try:
+        import json
+        return set(json.loads(_known_rules_path().read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _remember_rule(rule):
+    try:
+        import json
+        path = _known_rules_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(sorted(_known_rules() | {rule}), ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def firewall_allow(proto, port, name) -> str:
-    """인바운드 허용 규칙이 없으면 만든다. 결과 문구."""
+    """인바운드 허용 규칙이 없으면 만든다. 결과 문구.
+    한 번 확인·추가한 규칙은 기억해 두고 netsh 를 다시 띄우지 않는다 (게임을 켤 때마다 netsh 로 방화벽을 건드리면
+    백신이 의심한다 — PC 마다 규칙 하나에 한 번만)."""
     if os.name != "nt":
         return "방화벽: 윈도우 아님"
     rule = f"{name} {proto} {port}"
+    if rule in _known_rules():
+        return f"방화벽 {proto} {port}: 허용 규칙 있음 (확인해 둠)"
     try:
         shown = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule}"],
                                capture_output=True, creationflags=NO_WINDOW, timeout=15)
         if shown.returncode == 0:
+            _remember_rule(rule)
             return f"방화벽 {proto} {port}: 허용 규칙 있음"
         made = subprocess.run(["netsh", "advfirewall", "firewall", "add", "rule", f"name={rule}", "dir=in",
                                "action=allow", f"protocol={proto}", f"localport={port}", "profile=any"],
                               capture_output=True, creationflags=NO_WINDOW, timeout=15)
+        if made.returncode == 0:
+            _remember_rule(rule)
         return f"방화벽 {proto} {port}: " + ("허용 규칙 추가" if made.returncode == 0 else "규칙 추가 실패")
     except (OSError, subprocess.SubprocessError) as exc:
         return f"방화벽 {proto} {port}: 확인 실패 ({exc})"

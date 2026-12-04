@@ -60,10 +60,33 @@ def core():
         MemoryHosts.real = launcher.HostsManager
         MemoryHosts.default_ip = launcher.DEFAULT_IP
         launcher.HostsManager = MemoryHosts
+        _native_process_checks()
         RhakMuEngine._core_pin_game_address = launcher.App.__dict__["_pin_game_address"]
         RhakMuEngine._pin_game_address = RhakMuEngine._pin_with_lobby_host
         _LAUNCHER = launcher
     return _LAUNCHER
+
+
+GAME_PROCESSES = ("Rhakmu.exe", "Launcher.exe")
+
+
+def _native_process_checks():
+    """'게임이 켜져 있나' 확인을 Windows API 로 (arena_core.procs). 라크무 코드는 게임을 준비할 때마다 숨긴 PowerShell
+    (minimap_patch: Get-CimInstance Win32_Process)·tasklist(viewport_patch)를 띄웠다 — 백신이 의심하는 동작이라 띄우지 않는다.
+    확인 기준·오류 문구는 원본과 같다."""
+    import minimap_patch
+    import viewport_patch
+    from arena_core import procs
+
+    def minimap_closed(path):
+        if procs.running_in(GAME_PROCESSES, Path(path).resolve().parent):
+            raise RuntimeError("해당 설치 폴더의 게임을 완전히 종료한 뒤 적용하세요.")
+
+    def viewport_closed():
+        if procs.running(GAME_PROCESSES):
+            raise RuntimeError("게임을 종료한 뒤 해상도를 적용하세요.")
+    minimap_patch.ensure_closed = minimap_closed
+    viewport_patch.ensure_closed = viewport_closed
 
 
 class MemoryHosts:

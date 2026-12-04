@@ -300,6 +300,7 @@ class ImpactOfPower(GameModule):
         arena.json games.iop.mouse_fix 가 false 면 이번 실행에 넣지 않는다 (배포 없이 끄기)."""
         from . import iop_engine, iop_mousefix
         iop_engine.MOUSE_FIX = self.catalog.get("mouse_fix", True) is not False
+        iop_engine.POWERSHELL_DIAGNOSTICS = self.catalog.get("powershell_diagnostics") is True
         return iop_mousefix.restore_all(self.game_dir)
 
     def _check_server(self, w):

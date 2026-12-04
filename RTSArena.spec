@@ -125,7 +125,26 @@ a = Analysis(['arena.py'], pathex=[CORE], binaries=[],
              hiddenimports=hidden, hookspath=[], hooksconfig={}, runtime_hooks=[],
              excludes=['numpy'], noarchive=False, optimize=0)
 pyz = PYZ(a.pure)
+
+# 파일 속성(제품 이름·버전·설명). 속성이 비어 있고 압축(UPX)된 실행 파일은 백신이 더 의심한다 → 속성을 넣고 UPX 는 쓰지 않는다.
+import re
+from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+                                                 VarFileInfo, VarStruct, VSVersionInfo)
+_ver = re.search(r'ARENA_VERSION\s*=\s*"([^"]+)"', open(os.path.join('arena_core', '__init__.py'), encoding='utf-8').read()).group(1)
+_nums = tuple(int(x) for x in (re.findall(r'\d+', _ver) + ['0'] * 4)[:4])
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=_nums, prodvers=_nums, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0),
+    kids=[StringFileInfo([StringTable('041204B0', [
+        StringStruct('CompanyName', 'RTS-Arena (github.com/japanoxx-afk)'),
+        StringStruct('FileDescription', 'RTS-Arena 통합런처 (고전 RTS 게임 실행·업데이트)'),
+        StringStruct('FileVersion', _ver),
+        StringStruct('InternalName', 'RTS-Arena'),
+        StringStruct('LegalCopyright', 'https://github.com/japanoxx-afk/rts-arena-launcher'),
+        StringStruct('OriginalFilename', 'RTS-Arena.exe'),
+        StringStruct('ProductName', 'RTS-Arena Launcher'),
+        StringStruct('ProductVersion', _ver)])]),
+          VarFileInfo([VarStruct('Translation', [0x0412, 1200])])])
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name='RTS-Arena',
-          debug=False, bootloader_ignore_signals=False, strip=False, upx=True,
+          debug=False, bootloader_ignore_signals=False, strip=False, upx=False, version=version_info,
           console=False, disable_windowed_traceback=False,
           icon='assets/app.ico', uac_admin=True)

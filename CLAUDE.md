@@ -33,6 +33,24 @@
 - 예전 버전이 hosts 에 적어 둔 줄은 그대로 둔다 (지우려면 hosts 를 또 고쳐야 함; 프록시가 먼저 바꾸므로 쓰이지 않는다).
 - 시험: `tests/test_server_host.py` (Windows 에서는 실제 프록시 DLL 로 옛 주소 → 새 주소 확인), self-test `lobby_host`.
 
+## 백신이 의심하는 동작을 하지 않는다 (2026-12-04 사용자 지시)
+
+해가 없는 프로그램이지만 서명 없는 단일 exe 가 관리자 권한으로 아래 같은 일을 하면 백신(행위 탐지)이 잡는다. 새 코드도 지킨다.
+`tests/test_av_friendly.py` 가 검사한다.
+
+- **숨긴 PowerShell·cmd·tasklist·taskkill·reg·wmic 를 띄우지 않는다** (통합런처 자체 코드). 프로세스 확인은 `arena_core/procs.py`
+  (Toolhelp API). 옮겨 온 원본 코드가 실행 경로에서 띄우는 것은 연결부에서 바꾼다:
+  - 라크무: 게임 준비 때 `minimap_patch.ensure_closed`(PowerShell Get-CimInstance)·`viewport_patch.ensure_closed`(tasklist)
+    → `rhakmu_engine._native_process_checks`.
+  - 임팩트 오브 파워: 게임을 띄울 때 PowerShell 5번 + 게임 중 30초마다(`iop_diagnostics.snapshot`·`launch`), 내려받기 실패 때
+    PowerShell 로 다시 받기(`iop_http.powershell_fetch`) → `iop_engine._no_powershell` (살필 때만 arena.json `games.iop.powershell_diagnostics: true`).
+  - 남은 것(사용자가 직접 누르는 원본 도구 화면): 라크무 통신 진단·Radmin 설정, IOP 도구의 서버 IP 찾기·방화벽 버튼, 에러리포트의 그래픽 카드 이름.
+- **hosts 파일을 고치지 않는다** (아래).
+- **netsh(방화벽 규칙)는 규칙 하나에 한 번만**: `portmap.firewall_allow` 가 확인·추가한 규칙을 `%LOCALAPPDATA%\RTS-Arena\firewall_rules.json` 에 기억한다.
+- **exe**: UPX 를 쓰지 않고(`upx=False`), 파일 속성(회사·제품·설명·버전)을 넣는다 (`RTSArena.spec` `version_info`).
+- 아직 남은 큰 요인 (사용자 결정 필요): 코드 서명 없음, 항상 관리자 권한(`uac_admin=True`), 단일 파일 exe(실행할 때마다 임시 폴더에 풀림),
+  자체 업데이트(실행 파일 바꿔치기), 게임 폴더의 프록시 DLL(wsock32.dll·TG_Net.dll·WG_Net.dll)·게임 exe 패치 — 기능에 필요한 것들.
+
 ## 라크무 구조
 
 | 위치 | 내용 |

@@ -159,6 +159,7 @@ def window_class():
     _lenient_compare()
     _virtual_hosts()
     _mouse_fix()
+    _no_powershell()
     for name, fn in methods.items():
         if name not in vars(IopWindow):
             setattr(IopWindow, name, fn)
@@ -271,6 +272,36 @@ def _virtual_hosts():
         return ip
     hosts_mapping._arena = True
     iop_server_tab.hosts_mapping, iop_server_tab.resolve_server = hosts_mapping, resolve_server
+
+
+POWERSHELL_DIAGNOSTICS = False   # arena.json games.iop.powershell_diagnostics (iop.py 가 채운다)
+
+
+def _no_powershell():
+    """원본은 게임을 띄울 때마다 숨긴 PowerShell 을 5번쯤(그래픽 카드·모니터·프로세스·모듈 목록·Windows 이벤트 기록),
+    게임 중에는 30초마다 한 번씩 띄워 진단 기록에 넣는다 (iop_diagnostics.snapshot·launch). 서명 없는 프로그램이 숨긴
+    PowerShell 로 프로세스·이벤트를 읽는 것은 백신이 정보 수집으로 의심하는 동작이다 → 통합런처에서는 띄우지 않는다
+    (파일 해시·설정·종료 코드·덤프 등 나머지 진단은 그대로). 내려받기가 안 될 때 PowerShell 로 다시 받는 것(iop_http)도 하지 않는다.
+    문제를 살필 때만 arena.json games.iop.powershell_diagnostics: true 로 켠다."""
+    core()
+    import iop_diagnostics
+    import iop_http
+    if getattr(iop_diagnostics.powershell, "_arena", False):
+        return
+    real, real_fetch = iop_diagnostics.powershell, iop_http.powershell_fetch
+
+    def powershell(script):
+        if POWERSHELL_DIAGNOSTICS:
+            return real(script)
+        return {"exit_code": 0, "output": "", "error": "통합런처: PowerShell 진단을 하지 않음"}
+
+    def powershell_fetch(url, timeout=30, runner=None):
+        if POWERSHELL_DIAGNOSTICS:
+            return real_fetch(url, timeout) if runner is None else real_fetch(url, timeout, runner)
+        raise OSError("통합런처는 PowerShell 로 다시 받지 않습니다")
+    powershell._arena = True
+    iop_diagnostics.powershell = powershell
+    iop_http.powershell_fetch = powershell_fetch
 
 
 MOUSE_FIX = True           # arena.json games.iop.mouse_fix (iop.py 가 채운다). False 면 넣지 않는다
