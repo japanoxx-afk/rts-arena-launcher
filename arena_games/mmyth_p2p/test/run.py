@@ -19,6 +19,7 @@ RELAY_PORT = 16116
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir()
     subprocess.run(CC + ["-o", str(OUT / "dptest.exe"), str(HERE / "dptest.c"), "-lole32", "-ldxguid"], check=True)

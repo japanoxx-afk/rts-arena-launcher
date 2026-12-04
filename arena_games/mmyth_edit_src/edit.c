@@ -62,6 +62,14 @@ static int yes(const char *path, const char *key)
 
 static int prepare(void)
 {
+    /* 경기 중계 DLL (arena_games/mmyth_p2p — DirectPlay 연결을 서버로 돌린다). 인터넷 대전 화면에 처음 들어올 때
+     * = DirectPlay 가 소켓을 열기 전. 게임 폴더에 DLL 이 없으면 원래대로 (직접 연결). */
+    H relay = LoadLibraryA("mmp2p.dll");
+    if (relay) {
+        int (*start)(void) = (void *)GetProcAddress(relay, "mmp2p_start");
+        if (start) start();
+    }
+
     H user = GetModuleHandleA("user32.dll"), gdi = GetModuleHandleA("gdi32.dll"),
       kernel = GetModuleHandleA("kernel32.dll");
     if (!user || !gdi || !kernel) return -1;

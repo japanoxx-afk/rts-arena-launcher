@@ -112,15 +112,17 @@ BY_NAME = ["GetWindowInfo", "SetWindowPos", "GetPropA", "SetPropA", "GetObjectA"
            "GetModuleFileNameA", "GetPrivateProfileStringA"]
 ARGS = {"GetModuleHandleA": 1, "GetProcAddress": 2, "LoadLibraryA": 1, "SendMessageA": 4, "MoveWindow": 6,
         "GetSystemMetrics": 1, "DeleteObject": 1, "GetWindowInfo": 2, "GetClientRect": 2, "SetWindowPos": 7, "GetPropA": 2, "SetPropA": 3,
-        "GetObjectA": 3, "CreateFontIndirectA": 1, "GetModuleFileNameA": 3, "GetPrivateProfileStringA": 6}
+        "GetObjectA": 3, "CreateFontIndirectA": 1, "GetModuleFileNameA": 3, "GetPrivateProfileStringA": 6,
+        "mmp2p_start": 0}
 MAIN, EDIT, FONT = 0x1111, 0x2222, 0x3333
 
 
 class Machine:
     """게임 한 프로세스: 게임 해상도 game, 실제 창 크기 client, ddraw.ini 설정 ini."""
 
-    def __init__(self, game=(640, 480), client=(1280, 720), ini=None, missing=()):
+    def __init__(self, game=(640, 480), client=(1280, 720), ini=None, missing=(), relay_dll=True):
         self.game, self.client, self.ini, self.missing = game, client, ini or {}, set(missing)
+        self.relay_dll, self.relay_started = relay_dll, 0
         self.calls, self.props, self.fonts, self.deleted = [], {}, {}, []
         self.next_font = 0x9000
         mu = self.mu = unicorn.Uc(unicorn.UC_ARCH_X86, unicorn.UC_MODE_32)
@@ -159,7 +161,13 @@ class Machine:
     def GetModuleHandleA(self, name):
         return {"user32.dll": 0x10, "gdi32.dll": 0x20, "kernel32.dll": 0x30}[self.text(name)]
 
-    LoadLibraryA = GetModuleHandleA
+    def LoadLibraryA(self, name):                                      # 경기 중계 DLL (게임 폴더에 있을 때만)
+        assert self.text(name) == "mmp2p.dll"
+        return 0x40 if self.relay_dll else 0
+
+    def mmp2p_start(self):
+        self.relay_started += 1
+        return 1
 
     def GetProcAddress(self, _module, name):
         name = self.text(name)
@@ -297,6 +305,15 @@ class CodeTest(unittest.TestCase):
         self.assertIn(("SendMessageA", EDIT, 0x30, FONT, 1), calls)
         self.assertEqual(m.deleted, [first, second])
         self.assertEqual(calls[-1][0], "MoveWindow")
+
+    def test_relay_dll_is_started_once(self):
+        m = Machine(ini={"maintas": "false"})
+        m.frame()
+        m.frame()
+        self.assertEqual(m.relay_started, 1)
+        without = Machine(relay_dll=False)                              # DLL 이 없어도 입력 칸은 그대로 맞춘다
+        self.assertEqual(without.frame()[-1][0], "SetWindowPos")
+        self.assertEqual(without.relay_started, 0)
 
     def test_missing_api_falls_back(self):
         m = Machine(missing={"SetWindowPos"})
