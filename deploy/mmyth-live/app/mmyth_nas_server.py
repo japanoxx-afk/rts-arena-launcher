@@ -7,7 +7,8 @@
 
   TCP 6114   HQnet 로비·채팅 (게임 원래 포트는 6112 인데 같은 NAS 의 태조왕건 서버가 쓴다 →
              통합런처가 게임 실행 파일의 포트를 6114 로 바꾼다, arena_games/mmyth_net.py)
-  TCP 6113   상태 JSON  /healthz {"ok","online","rooms","version"} , /matches.json (전적)
+  TCP 6113   상태 JSON  /healthz {"ok","online","rooms","version","relay"} , /matches.json (전적)
+  TCP·UDP 6116  경기 중계 (아래 '경기 중계')
 
 패킷:  [전체 길이 2바이트 LE][XOR 1바이트][data…]   전체 길이 = data 길이 + 3, XOR = data 모든 바이트의 XOR, data[0] = 종류.
 
@@ -30,6 +31,18 @@
 전적: 23(결과)을 방 단위로 모아 data/matches.json 에 적는다 (라크무·태조왕건·임팩트 오브 파워 서버와 같은 형식 →
 전적 사이트 rtsarena 가 읽는다). 혼자 만든 방·무효(03)만 있는 경기는 적지 않는다.
 방 목록의 방장 주소는 서버가 본 접속 주소(공인 IP)다 → 참가자는 그 주소로 DirectPlay 접속한다.
+
+경기 중계 (Relay, 1.3): DirectPlay 는 참가자마다 TCP 2300~·UDP 2350~ 을 열고 **서로에게** 접속한다 (방장만이 아니라
+모두가 들어오는 연결을 받아야 한다) → 공유기 뒤에서는 포트를 열지 않으면 방에 들어갈 수 없다. 게임 쪽 보조 DLL
+(통합런처 arena_games/mmyth_p2p, DirectPlay 의 소켓 호출을 받는다)이 모든 연결을 이 서버로 돌린다. 게임은 밖으로 나가는
+연결만 쓰므로 공유기 설정이 필요 없다.
+  - 조종 연결 (TCP):  게임 "CTL 1" → 서버 "OK <가상 IP> <토큰> <키> <서버가 본 IP>". 접속자마다 가상 IP(10.207.x.y)를 받고,
+    DirectPlay 는 서로를 그 가상 IP 로 안다.  게임 → "ENUM <방장 공인 IP> <hex>" (방 찾기 요청; 원래 UDP 47624 로 가던 것)
+    → 그 공인 IP 에서 접속한 게임들에게 "ENUM <보낸 사람 가상 IP> <hex>".  "PING" → "PONG".
+  - 연결 (TCP):  보내는 쪽 "OUT <토큰> <상대 가상 IP> <상대 포트> <내 포트>" + 자료  →  서버가 상대의 조종 연결에
+    "IN <번호> <보낸 사람 가상 IP> <포트> <받는 포트>" → 상대가 새 연결로 "ACC <토큰> <번호>" → 둘을 이어 준다.
+  - UDP:  "MMR" + 종류.  01 등록 [키 4][포트 2] → 02 확인.  03 보내기 [키 4][상대 가상 IP 4][상대 포트 2][내 포트 2][자료]
+    → 상대에게 04 [보낸 사람 가상 IP 4][포트 2][받는 포트 2][자료].
 """
 import argparse
 import asyncio
@@ -45,9 +58,11 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.2"
+VERSION = "1.3"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
+RELAY_PORT = 6116
+VIP_NET = (10, 207)                              # 가상 IP 10.207.x.y (보조 DLL 과 같은 값)
 GAME_VERSION = bytes.fromhex("0d29ce")          # 천년의신화 핸드셰이크 버전
 MAX_FRAME = 4096                                # 게임의 수신 버퍼 크기 — 이보다 큰 패킷은 게임이 영영 못 읽는다
 USER_ENTRY, GAME_ENTRY, ROOM_ENTRY = 50, 27, 21
@@ -636,7 +651,167 @@ class Lobby:
             LOG.info("result ignored %s sub=%s score=%s", s.name, sub, score)
 
 
-async def status(lobby, reader, writer):
+class RelayClient:
+    def __init__(self, vip, public_ip, writer):
+        self.vip, self.public_ip, self.writer = vip, public_ip, writer
+        self.token = os.urandom(16).hex()
+        self.key = os.urandom(4)
+        self.udp = {}                            # 게임의 UDP 포트 → 서버가 본 주소
+        self.streams = 0
+
+    def tell(self, line: str):
+        try:
+            self.writer.write(line.encode("ascii") + b"\n")
+        except (ConnectionError, OSError, RuntimeError):
+            pass
+
+
+class Relay(asyncio.DatagramProtocol):
+    """경기 중계: DirectPlay 의 TCP 연결·UDP 를 접속자 사이에 이어 준다 (머리말 참고)."""
+    MAGIC = b"MMR"
+    PENDING_SECONDS = 15.0
+    MAX_CLIENTS = 2000
+
+    def __init__(self):
+        self.clients = {}                        # 가상 IP(글자) → RelayClient
+        self.by_token, self.by_key = {}, {}
+        self.pending = {}                        # 번호 → (받는 사람, Future)
+        self.next_stream = 0
+        self.next_vip = 0
+        self.transport = None
+        self.stats = {"streams": 0, "bytes": 0, "datagrams": 0, "enums": 0}
+
+    # --- 가상 IP ---
+    def _allocate(self) -> str:
+        for _ in range(65000):
+            self.next_vip = self.next_vip % 65000 + 1
+            vip = f"{VIP_NET[0]}.{VIP_NET[1]}.{self.next_vip >> 8}.{self.next_vip & 255}"
+            if vip not in self.clients:
+                return vip
+        raise RuntimeError("가상 IP 가 모자란다")
+
+    # --- TCP ---
+    async def connection(self, reader, writer):
+        peer = writer.get_extra_info("peername") or ("?", 0)
+        try:
+            Lobby.keepalive(writer)
+            line = (await asyncio.wait_for(reader.readline(), 10)).decode("ascii", "replace").split()
+            if not line:
+                return
+            if line[0] == "CTL":
+                await self._control(reader, writer, peer[0])
+            elif line[0] == "OUT" and len(line) >= 5:
+                await self._outgoing(reader, writer, line)
+            elif line[0] == "ACC" and len(line) >= 3:
+                self._accepted(reader, writer, line)
+                writer = None                    # 이어 준 쪽이 닫는다
+        except (asyncio.TimeoutError, ConnectionError, OSError, ValueError, asyncio.LimitOverrunError):
+            pass
+        finally:
+            if writer is not None:
+                writer.close()
+
+    async def _control(self, reader, writer, public_ip):
+        if len(self.clients) >= self.MAX_CLIENTS:
+            return
+        client = RelayClient(self._allocate(), public_ip, writer)
+        self.clients[client.vip] = self.by_token[client.token] = self.by_key[client.key] = client
+        client.tell(f"OK {client.vip} {client.token} {client.key.hex()} {public_ip}")
+        LOG.info("relay: %s = %s", client.vip, public_ip)
+        try:
+            while True:
+                raw = await asyncio.wait_for(reader.readline(), 90)
+                if not raw:
+                    break
+                words = raw.decode("ascii", "replace").split()
+                if not words:
+                    continue
+                if words[0] == "PING":
+                    client.tell("PONG")
+                elif words[0] == "ENUM" and len(words) == 3 and len(words[2]) <= 2048:
+                    self.stats["enums"] += 1
+                    for other in list(self.clients.values()):
+                        if other is not client and other.public_ip == words[1] and other.udp:
+                            other.tell(f"ENUM {client.vip} {words[2]}")
+        finally:
+            for table, key in ((self.clients, client.vip), (self.by_token, client.token), (self.by_key, client.key)):
+                table.pop(key, None)
+            LOG.info("relay: %s 나감 (연결 %d개)", client.vip, client.streams)
+
+    async def _outgoing(self, reader, writer, line):
+        source, target = self.by_token.get(line[1]), self.clients.get(line[2])
+        if source is None or target is None:
+            return
+        self.next_stream += 1
+        number = self.next_stream
+        ready = asyncio.get_running_loop().create_future()
+        self.pending[number] = (target, ready)
+        target.tell(f"IN {number} {source.vip} {int(line[4])} {int(line[3])}")
+        try:
+            far_reader, far_writer = await asyncio.wait_for(ready, self.PENDING_SECONDS)
+        finally:
+            self.pending.pop(number, None)
+        source.streams += 1
+        self.stats["streams"] += 1
+        try:
+            await asyncio.gather(self._pipe(reader, far_writer), self._pipe(far_reader, writer))
+        finally:
+            far_writer.close()
+
+    def _accepted(self, reader, writer, line):
+        client = self.by_token.get(line[1])
+        waiting = self.pending.get(int(line[2]))
+        if client is None or waiting is None or waiting[0] is not client or waiting[1].done():
+            writer.close()
+            return
+        waiting[1].set_result((reader, writer))
+
+    async def _pipe(self, reader, writer):
+        try:
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                self.stats["bytes"] += len(data)
+                writer.write(data)
+                await writer.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            try:
+                writer.close()
+            except (ConnectionError, OSError, RuntimeError):
+                pass
+
+    # --- UDP ---
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def datagram_received(self, data, addr):
+        if len(data) < 10 or data[:3] != self.MAGIC:
+            return
+        kind, client = data[3], self.by_key.get(data[4:8])
+        if client is None:
+            return
+        if kind == 1:
+            port, = struct.unpack_from(">H", data, 8)
+            client.udp[port] = addr
+            self.transport.sendto(self.MAGIC + b"\x02", addr)
+        elif kind == 3 and len(data) >= 16:
+            target = self.clients.get(".".join(str(b) for b in data[8:12]))
+            to_port, from_port = struct.unpack_from(">HH", data, 12)
+            client.udp[from_port] = addr
+            where = target.udp.get(to_port) if target else None
+            if where is not None:
+                self.stats["datagrams"] += 1
+                self.transport.sendto(self.MAGIC + b"\x04" + socket.inet_aton(client.vip)
+                                      + struct.pack(">HH", from_port, to_port) + data[16:], where)
+
+    def summary(self) -> dict:
+        return {"clients": len(self.clients), **self.stats}
+
+
+async def status(lobby, reader, writer, relay=None):
     try:
         request = await asyncio.wait_for(reader.readline(), 5)
         while (await asyncio.wait_for(reader.readline(), 5)).strip():
@@ -644,7 +819,7 @@ async def status(lobby, reader, writer):
         path = request.split()[1].decode("ascii", "replace").split("?")[0] if len(request.split()) > 1 else "/"
         if path in ("/", "/healthz", "/online"):
             body = json.dumps({"ok": True, "version": VERSION, "online": len(lobby.members()),
-                               "rooms": len(lobby.games)}).encode()
+                               "rooms": len(lobby.games), "relay": relay.summary() if relay else None}).encode()
             head = "200 OK"
         elif path == "/matches.json":
             body, head = json.dumps(lobby.matches.rows, ensure_ascii=False).encode(), "200 OK"
@@ -659,7 +834,7 @@ async def status(lobby, reader, writer):
         writer.close()
 
 
-async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=None):
+async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=None, relay_port=RELAY_PORT):
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     lobby = Lobby(Accounts(data_dir / "accounts.sqlite3"), Matches(data_dir / "matches.json"),
@@ -671,11 +846,26 @@ async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=Non
                     LOBBY_PORT, LOBBY_PORT)
         lobby_port = LOBBY_PORT
     servers = [await asyncio.start_server(lobby.connection, host, lobby_port, limit=MAX_FRAME * 2)]
+    relay, relay_udp = None, None
+    ports = {"lobby": servers[0].sockets[0].getsockname()[1], "http": None, "relay": None}
+    if relay_port is not None:
+        relay = Relay()
+        try:
+            relay_tcp = await asyncio.start_server(relay.connection, host, relay_port, limit=8192)
+            ports["relay"] = relay_tcp.sockets[0].getsockname()[1]
+            relay_udp, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: relay, local_addr=(host, ports["relay"]))
+            servers.append(relay_tcp)
+        except OSError as error:                 # 포트를 못 열어도 로비는 띄운다
+            LOG.error("경기 중계 포트 %s 를 열 수 없습니다: %s", relay_port, error)
+            relay = None
     if http_port is not None:
-        servers.append(await asyncio.start_server(lambda r, w: status(lobby, r, w), host, http_port))
-    ports = {"lobby": servers[0].sockets[0].getsockname()[1],
-             "http": servers[-1].sockets[0].getsockname()[1] if http_port is not None else None}
-    LOG.info("MMyth NAS server %s: HQnet lobby TCP %s, status http %s", VERSION, ports["lobby"], ports["http"])
+        http = await asyncio.start_server(lambda r, w: status(lobby, r, w, relay), host, http_port)
+        servers.append(http)
+        ports["http"] = http.sockets[0].getsockname()[1]
+    lobby.relay = relay
+    LOG.info("MMyth NAS server %s: HQnet lobby TCP %s, status http %s, relay TCP+UDP %s", VERSION, ports["lobby"],
+             ports["http"], ports["relay"])
     if ready is not None:
         ready(ports, lobby)
     try:
@@ -683,6 +873,8 @@ async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=Non
     finally:
         for srv in servers:
             srv.close()
+        if relay_udp is not None:
+            relay_udp.close()
         for s in list(lobby.sessions):
             s.writer.close()
         lobby.accounts.db.close()
@@ -694,6 +886,7 @@ def main():
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--port", type=int, default=LOBBY_PORT)
     parser.add_argument("--http-port", type=int, default=6113)
+    parser.add_argument("--relay-port", type=int, default=RELAY_PORT, help="경기 중계 TCP+UDP (0 = 끔)")
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
@@ -701,7 +894,8 @@ def main():
                                   logging.handlers.RotatingFileHandler(args.data / "server.log", maxBytes=2_000_000,
                                                                        backupCount=3, encoding="utf-8")])
     try:
-        asyncio.run(serve(args.host, args.data, lobby_port=args.port, http_port=args.http_port))
+        asyncio.run(serve(args.host, args.data, lobby_port=args.port, http_port=args.http_port,
+                          relay_port=args.relay_port or None))
     except KeyboardInterrupt:
         pass
 

@@ -1,0 +1,691 @@
+/* mmp2p — 천년의신화 경기 연결(DirectPlay TCP/IP)을 통합런처 서버로 중계한다.
+ *
+ * DirectPlay(dpwsockx.dll)는 참가자마다 TCP 2300~ 을 열고 UDP 2350~ 을 묶은 뒤 **서로에게** 접속한다:
+ *   방 찾기   참가자 → 방장:47624 (UDP + TCP, dplaysvr.exe 가 받아 방장 게임의 UDP 소켓으로 넘긴다)
+ *             방장 → 참가자의 TCP 포트로 접속해 답한다
+ *   보장 글   보내는 쪽이 상대의 TCP 포트로 접속한다 (연결 하나는 한 방향만 쓴다)
+ *   비보장 글 서로의 UDP 포트로 직접
+ * 그래서 공유기 뒤에서는 방장뿐 아니라 참가자도 포트를 열어야 했다. 이 DLL 은 dpwsockx 의 Winsock 호출(import 표)을 받아
+ * 모든 연결을 서버(deploy/mmyth-live 의 Relay)로 돌린다 — 게임은 밖으로 나가는 연결만 쓴다.
+ *
+ *   - 시작: 서버에 조종 연결 "CTL 1" → 가상 IP(10.207.x.y)를 받는다. DirectPlay 는 서로를 가상 IP 로 안다
+ *     (주소는 받는 쪽이 '연결해 온 주소'로 채우므로 accept·recvfrom 이 돌려주는 주소만 맞추면 된다).
+ *   - sendto(방장:47624)     → 조종 연결로 "ENUM <방장 공인 IP> <hex>". connect(방장:47624) 는 거절한다 (UDP 쪽으로 충분).
+ *   - 방장이 "ENUM" 을 받으면 → dplaysvr 가 하듯 머리의 주소를 보낸 사람(가상 IP)으로 채워 자기 UDP 소켓으로 넣는다.
+ *   - connect(가상 IP:포트)  → 그 소켓을 서버에 붙이고 "OUT <토큰> <가상 IP> <포트> <내 포트>" 를 먼저 보낸다.
+ *   - 조종 연결의 "IN <번호> <가상 IP> <포트> <받는 포트>" → 서버에 "ACC" 로 붙고 127.0.0.1:<받는 포트>(게임의 listen)에
+ *     접속해 둘을 잇는다. accept·getpeername 은 127.0.0.1 대신 보낸 사람의 가상 IP 를 돌려준다.
+ *   - sendto(가상 IP)        → 서버로 감싸 보낸다. recvfrom 은 서버가 감싼 것을 풀어 보낸 사람의 가상 IP 로 돌려준다.
+ *
+ * 설정: DLL 옆 mmp2p.ini  [mmp2p] server=<이름 또는 IP>  port=6116  log=1
+ * 서버에 못 붙으면 아무것도 바꾸지 않는다 (원래 DirectPlay 그대로).
+ * 불러오기: 게임 실행 파일(.arena 섹션, mmyth_edit_src/edit.c)이 LoadLibrary 뒤 mmp2p_start() 를 부른다.
+ */
+#include <winsock2.h>
+#include <windows.h>
+#include <stdio.h>
+#include <stdarg.h>
+
+#define VIP_NET   0x0ACF0000u                    /* 10.207.0.0 (호스트 순서) */
+#define VIP_MASK  0xFFFF0000u
+#define DPLAY_PORT 47624
+#define MAX_SOCKS 128
+#define MAX_PEERS 64
+
+typedef struct {
+    SOCKET s;
+    int used, stream, nonblocking;
+    u_short udp_port;                            /* 서버에 등록한 UDP 포트 (호스트 순서), 0 = 아님 */
+    struct sockaddr_in peer;                     /* 중계로 이어진 TCP 의 상대 (가상 주소) */
+    int has_peer;
+} sock_t;
+
+static HMODULE g_self;
+static CRITICAL_SECTION g_cs, g_log_cs, g_ctl_cs;
+static int g_inited, g_log_on = 1;
+static char g_dir[MAX_PATH], g_server[128] = "akansas.synology.me";
+static int g_port = 6116;
+static sock_t g_socks[MAX_SOCKS];
+
+static volatile LONG g_active;                   /* 1 = 서버에 붙어 있다 */
+static DWORD g_failed_at;
+static SOCKET g_ctl = INVALID_SOCKET;
+static struct sockaddr_in g_relay;
+static u_long g_vip;                             /* 내 가상 IP (네트워크 순서) */
+static char g_token[64];
+static unsigned char g_key[4];
+
+static struct { u_short local_port; struct sockaddr_in peer; DWORD tick; } g_incoming[MAX_PEERS];
+
+/* ---------- 기록 ---------- */
+static void say(const char *fmt, ...)
+{
+    char path[MAX_PATH + 16];
+    va_list ap;
+    FILE *f;
+    SYSTEMTIME t;
+    if (!g_log_on) return;
+    EnterCriticalSection(&g_log_cs);
+    wsprintfA(path, "%smmp2p.log", g_dir);
+    f = fopen(path, "a");
+    if (f) {
+        GetLocalTime(&t);
+        fprintf(f, "%02d:%02d:%02d.%03d [%lu] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId());
+        va_start(ap, fmt);
+        vfprintf(f, fmt, ap);
+        va_end(ap);
+        fputc('\n', f);
+        fclose(f);
+    }
+    LeaveCriticalSection(&g_log_cs);
+}
+
+static const char *ip_text(u_long nip, char *out)
+{
+    const unsigned char *b = (const unsigned char *)&nip;
+    wsprintfA(out, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    return out;
+}
+
+static int is_vip(u_long nip) { return (ntohl(nip) & VIP_MASK) == VIP_NET; }
+
+/* ---------- 소켓 표 ---------- */
+static sock_t *sock_find(SOCKET s, int create)
+{
+    int i, free_at = -1;
+    for (i = 0; i < MAX_SOCKS; i++) {
+        if (g_socks[i].used && g_socks[i].s == s) return &g_socks[i];
+        if (!g_socks[i].used && free_at < 0) free_at = i;
+    }
+    if (!create || free_at < 0) return NULL;
+    memset(&g_socks[free_at], 0, sizeof g_socks[free_at]);
+    g_socks[free_at].used = 1;
+    g_socks[free_at].s = s;
+    return &g_socks[free_at];
+}
+
+/* ---------- 서버 연결 ---------- */
+static int send_all(SOCKET s, const char *b, int n)
+{
+    while (n > 0) {
+        int r = send(s, b, n, 0);
+        if (r <= 0) return -1;
+        b += r;
+        n -= r;
+    }
+    return 0;
+}
+
+static int read_line(SOCKET s, char *out, int cap, int timeout_ms)
+{
+    int n = 0;
+    while (n < cap - 1) {
+        fd_set r;
+        struct timeval tv;
+        char c;
+        if (timeout_ms >= 0) {
+            FD_ZERO(&r);
+            FD_SET(s, &r);
+            tv.tv_sec = timeout_ms / 1000;
+            tv.tv_usec = (timeout_ms % 1000) * 1000;
+            if (select(0, &r, NULL, NULL, &tv) <= 0) return -1;
+        }
+        if (recv(s, &c, 1, 0) != 1) return -1;
+        if (c == '\n') break;
+        if (c != '\r') out[n++] = c;
+    }
+    out[n] = 0;
+    return n;
+}
+
+static SOCKET tcp_to_relay(int timeout_ms)
+{
+    SOCKET s = socket(AF_INET, SOCK_STREAM, 0);
+    u_long nb = 1;
+    fd_set w, x;
+    struct timeval tv;
+    BOOL on = TRUE;
+    if (s == INVALID_SOCKET) return s;
+    ioctlsocket(s, FIONBIO, &nb);
+    connect(s, (struct sockaddr *)&g_relay, sizeof g_relay);
+    FD_ZERO(&w); FD_SET(s, &w);
+    FD_ZERO(&x); FD_SET(s, &x);
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    if (select(0, NULL, &w, &x, &tv) <= 0 || !FD_ISSET(s, &w)) {
+        closesocket(s);
+        return INVALID_SOCKET;
+    }
+    nb = 0;
+    ioctlsocket(s, FIONBIO, &nb);
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char *)&on, sizeof on);
+    setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, (char *)&on, sizeof on);
+    return s;
+}
+
+static void ctl_send(const char *line)
+{
+    EnterCriticalSection(&g_ctl_cs);
+    if (g_ctl != INVALID_SOCKET) send_all(g_ctl, line, lstrlenA(line));
+    LeaveCriticalSection(&g_ctl_cs);
+}
+
+static void udp_register(SOCKET s, u_short port)
+{
+    char p[10];
+    memcpy(p, "MMR\x01", 4);
+    memcpy(p + 4, g_key, 4);
+    p[8] = (char)(port >> 8);
+    p[9] = (char)port;
+    sendto(s, p, sizeof p, 0, (struct sockaddr *)&g_relay, sizeof g_relay);
+}
+
+typedef struct { int number; struct sockaddr_in from; u_short to_port; } incoming_t;
+
+static DWORD WINAPI bridge_thread(LPVOID arg)
+{
+    incoming_t in = *(incoming_t *)arg;
+    SOCKET far_ = INVALID_SOCKET, local = INVALID_SOCKET;
+    struct sockaddr_in me, to;
+    char line[160], buf[16384], a[32];
+    int len = sizeof me, i, slot = -1;
+    BOOL on = TRUE;
+    HeapFree(GetProcessHeap(), 0, arg);
+
+    far_ = tcp_to_relay(8000);
+    if (far_ == INVALID_SOCKET) { say("IN %d: 서버에 붙지 못함", in.number); return 0; }
+    wsprintfA(line, "ACC %s %d\n", g_token, in.number);
+    if (send_all(far_, line, lstrlenA(line))) goto done;
+
+    local = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&me, 0, sizeof me);
+    me.sin_family = AF_INET;
+    me.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(local, (struct sockaddr *)&me, sizeof me) || getsockname(local, (struct sockaddr *)&me, &len)) goto done;
+    EnterCriticalSection(&g_cs);                 /* 게임의 accept 가 이 포트를 보면 보낸 사람의 가상 주소로 바꾼다 */
+    for (i = 0; i < MAX_PEERS; i++)
+        if (!g_incoming[i].local_port || GetTickCount() - g_incoming[i].tick > 600000) { slot = i; break; }
+    if (slot < 0) slot = 0;
+    g_incoming[slot].local_port = me.sin_port;
+    g_incoming[slot].peer = in.from;
+    g_incoming[slot].tick = GetTickCount();
+    LeaveCriticalSection(&g_cs);
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    to.sin_port = htons(in.to_port);
+    setsockopt(local, IPPROTO_TCP, TCP_NODELAY, (char *)&on, sizeof on);
+    if (connect(local, (struct sockaddr *)&to, sizeof to)) {
+        say("IN %d: 게임의 포트 %u 에 붙지 못함 (err %d)", in.number, in.to_port, WSAGetLastError());
+        goto done;
+    }
+    say("IN %d: %s:%u → 내 포트 %u", in.number, ip_text(in.from.sin_addr.s_addr, a), ntohs(in.from.sin_port), in.to_port);
+    for (;;) {
+        fd_set r;
+        int n;
+        FD_ZERO(&r);
+        FD_SET(far_, &r);
+        FD_SET(local, &r);
+        if (select(0, &r, NULL, NULL, NULL) <= 0) break;
+        if (FD_ISSET(far_, &r)) {
+            n = recv(far_, buf, sizeof buf, 0);
+            if (n <= 0 || send_all(local, buf, n)) break;
+        }
+        if (FD_ISSET(local, &r)) {
+            n = recv(local, buf, sizeof buf, 0);
+            if (n <= 0 || send_all(far_, buf, n)) break;
+        }
+    }
+done:
+    if (far_ != INVALID_SOCKET) closesocket(far_);
+    if (local != INVALID_SOCKET) closesocket(local);
+    return 0;
+}
+
+static int unhex(const char *text, unsigned char *out, int cap)
+{
+    int n = 0;
+    while (text[0] && text[1] && n < cap) {
+        int v, k;
+        for (v = 0, k = 0; k < 2; k++) {
+            char c = text[k];
+            v = v * 16 + (c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+                          c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0);
+        }
+        out[n++] = (unsigned char)v;
+        text += 2;
+    }
+    return n;
+}
+
+/* 방 찾기 요청을 방장 게임의 UDP 소켓으로 넣는다 — dplaysvr.exe 가 47624 로 받은 것을 넘길 때와 같은 모양:
+ * 머리 [길이 2][b0 fa→ca][sockaddr_in: 포트 = 보낸 사람의 TCP 포트, 주소 = 보낸 사람] */
+static void deliver_enum(u_long from_vip, const char *hex)
+{
+    unsigned char p[1024];
+    struct sockaddr_in to;
+    SOCKET s;
+    int n = unhex(hex, p, sizeof p), i, sent = 0;
+    if (n < 20 || p[2] != 0xb0) return;
+    p[3] = 0xca;
+    memcpy(p + 8, &from_vip, 4);
+    s = socket(AF_INET, SOCK_DGRAM, 0);
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET;
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < MAX_SOCKS; i++)
+        if (g_socks[i].used && g_socks[i].udp_port) {
+            to.sin_port = htons(g_socks[i].udp_port);
+            sendto(s, (char *)p, n, 0, (struct sockaddr *)&to, sizeof to);
+            sent++;
+        }
+    LeaveCriticalSection(&g_cs);
+    closesocket(s);
+    if (sent) { char a[32]; say("ENUM ← %s (%d바이트)", ip_text(from_vip, a), n); }
+}
+
+static DWORD WINAPI control_thread(LPVOID arg)
+{
+    SOCKET s = (SOCKET)(ULONG_PTR)arg;
+    char line[4200];
+    while (read_line(s, line, sizeof line, -1) >= 0) {
+        if (!strncmp(line, "IN ", 3)) {
+            int number, from_port, to_port;
+            char ip[64];
+            if (sscanf(line + 3, "%d %63s %d %d", &number, ip, &from_port, &to_port) == 4) {
+                incoming_t *in = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *in);
+                HANDLE t;
+                in->number = number;
+                in->from.sin_family = AF_INET;
+                in->from.sin_addr.s_addr = inet_addr(ip);
+                in->from.sin_port = htons((u_short)from_port);
+                in->to_port = (u_short)to_port;
+                t = CreateThread(NULL, 0, bridge_thread, in, 0, NULL);
+                if (t) CloseHandle(t);
+            }
+        } else if (!strncmp(line, "ENUM ", 5)) {
+            char ip[64];
+            const char *hex = strchr(line + 5, ' ');
+            if (hex && hex - (line + 5) < 60) {
+                memcpy(ip, line + 5, hex - (line + 5));
+                ip[hex - (line + 5)] = 0;
+                deliver_enum(inet_addr(ip), hex + 1);
+            }
+        }
+    }
+    say("서버 연결이 끊김");
+    EnterCriticalSection(&g_ctl_cs);
+    if (g_ctl == s) {
+        g_ctl = INVALID_SOCKET;
+        InterlockedExchange(&g_active, 0);
+        g_failed_at = GetTickCount();
+    }
+    LeaveCriticalSection(&g_ctl_cs);
+    closesocket(s);
+    return 0;
+}
+
+static DWORD WINAPI keepalive_thread(LPVOID arg)
+{
+    (void)arg;
+    for (;;) {
+        int i;
+        Sleep(8000);
+        if (!g_active) continue;
+        ctl_send("PING\n");
+        EnterCriticalSection(&g_cs);
+        for (i = 0; i < MAX_SOCKS; i++)
+            if (g_socks[i].used && g_socks[i].udp_port) udp_register(g_socks[i].s, g_socks[i].udp_port);
+        LeaveCriticalSection(&g_cs);
+    }
+}
+
+/* DirectPlay 가 소켓을 쓰기 시작할 때 부른다. 서버에 붙어 있으면 1 */
+static int relay_on(void)
+{
+    static LONG keepalive_started;
+    char line[256], vip[64], key[32], pub[64];
+    struct hostent *h;
+    SOCKET s;
+    HANDLE t;
+    if (g_active) return 1;
+    EnterCriticalSection(&g_ctl_cs);
+    if (g_active || (g_failed_at && GetTickCount() - g_failed_at < 15000)) {
+        LeaveCriticalSection(&g_ctl_cs);
+        return g_active;
+    }
+    memset(&g_relay, 0, sizeof g_relay);
+    g_relay.sin_family = AF_INET;
+    g_relay.sin_port = htons((u_short)g_port);
+    g_relay.sin_addr.s_addr = inet_addr(g_server);
+    if (g_relay.sin_addr.s_addr == INADDR_NONE) {
+        h = gethostbyname(g_server);
+        if (h && h->h_addr_list[0]) memcpy(&g_relay.sin_addr, h->h_addr_list[0], 4);
+    }
+    s = g_relay.sin_addr.s_addr == INADDR_NONE ? INVALID_SOCKET : tcp_to_relay(4000);
+    if (s != INVALID_SOCKET && !send_all(s, "CTL 1\n", 6) && read_line(s, line, sizeof line, 4000) > 0 &&
+        sscanf(line, "OK %63s %63s %31s %63s", vip, g_token, key, pub) == 4 && lstrlenA(key) == 8) {
+        unhex(key, g_key, 4);
+        g_vip = inet_addr(vip);
+        g_ctl = s;
+        InterlockedExchange(&g_active, 1);
+        g_failed_at = 0;
+        say("서버 %s:%d 연결 — 가상 IP %s (서버가 본 주소 %s)", g_server, g_port, vip, pub);
+        t = CreateThread(NULL, 0, control_thread, (LPVOID)(ULONG_PTR)s, 0, NULL);
+        if (t) CloseHandle(t);
+        if (!InterlockedExchange(&keepalive_started, 1)) {
+            t = CreateThread(NULL, 0, keepalive_thread, NULL, 0, NULL);
+            if (t) CloseHandle(t);
+        }
+    } else {
+        if (s != INVALID_SOCKET) closesocket(s);
+        g_failed_at = GetTickCount() | 1;
+        say("서버 %s:%d 에 붙지 못함 — 중계 없이 원래대로", g_server, g_port);
+    }
+    LeaveCriticalSection(&g_ctl_cs);
+    return g_active;
+}
+
+/* ---------- dpwsockx 가 부르는 Winsock ---------- */
+static SOCKET WINAPI h_socket(int af, int type, int proto)
+{
+    SOCKET s = socket(af, type, proto);
+    if (s != INVALID_SOCKET && af == AF_INET) {
+        sock_t *e;
+        EnterCriticalSection(&g_cs);
+        e = sock_find(s, 1);
+        if (e) e->stream = type == SOCK_STREAM;
+        LeaveCriticalSection(&g_cs);
+    }
+    return s;
+}
+
+static int WINAPI h_closesocket(SOCKET s)
+{
+    sock_t *e;
+    EnterCriticalSection(&g_cs);
+    e = sock_find(s, 0);
+    if (e) e->used = 0;
+    LeaveCriticalSection(&g_cs);
+    return closesocket(s);
+}
+
+static int WINAPI h_ioctlsocket(SOCKET s, long cmd, u_long *arg)
+{
+    int r = ioctlsocket(s, cmd, arg);
+    if (!r && cmd == (long)FIONBIO && arg) {
+        sock_t *e;
+        EnterCriticalSection(&g_cs);
+        e = sock_find(s, 0);
+        if (e) e->nonblocking = *arg != 0;
+        LeaveCriticalSection(&g_cs);
+    }
+    return r;
+}
+
+static int WINAPI h_bind(SOCKET s, const struct sockaddr *addr, int len)
+{
+    const struct sockaddr_in *in = (const void *)addr;
+    int r = bind(s, addr, len), e = WSAGetLastError();
+    if (!r && addr && len >= (int)sizeof *in && in->sin_family == AF_INET && in->sin_port && relay_on()) {
+        sock_t *k;
+        EnterCriticalSection(&g_cs);
+        k = sock_find(s, 0);
+        if (k && !k->stream) {                   /* 게임의 UDP 소켓 (2350~): 서버가 이 소켓으로 보내게 등록 */
+            k->udp_port = ntohs(in->sin_port);
+            udp_register(s, k->udp_port);
+            udp_register(s, k->udp_port);
+            say("UDP 포트 %u 등록", k->udp_port);
+        }
+        LeaveCriticalSection(&g_cs);
+    }
+    WSASetLastError(e);
+    return r;
+}
+
+static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
+{
+    const struct sockaddr_in *to = (const void *)name;
+    struct sockaddr_in me;
+    char line[200], a[32];
+    int nonblocking = 0, n = sizeof me, r;
+    u_long mode;
+    sock_t *e;
+    if (!name || len < (int)sizeof *to || to->sin_family != AF_INET || !relay_on())
+        return connect(s, name, len);
+    if (ntohs(to->sin_port) == DPLAY_PORT && !is_vip(to->sin_addr.s_addr) &&
+        to->sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+        WSASetLastError(WSAECONNREFUSED);        /* 방 찾기의 TCP 쪽: UDP 쪽(sendto)이 서버로 간다 */
+        return SOCKET_ERROR;
+    }
+    if (!is_vip(to->sin_addr.s_addr)) return connect(s, name, len);
+
+    EnterCriticalSection(&g_cs);
+    e = sock_find(s, 0);
+    if (e) nonblocking = e->nonblocking;
+    LeaveCriticalSection(&g_cs);
+    mode = 0;
+    ioctlsocket(s, FIONBIO, &mode);
+    r = connect(s, (struct sockaddr *)&g_relay, sizeof g_relay);
+    if (!r) {
+        memset(&me, 0, sizeof me);
+        getsockname(s, (struct sockaddr *)&me, &n);
+        wsprintfA(line, "OUT %s %s %u %u\n", g_token, ip_text(to->sin_addr.s_addr, a), ntohs(to->sin_port),
+                  ntohs(me.sin_port));
+        r = send_all(s, line, lstrlenA(line));
+    }
+    say("connect %s:%u → 서버 %s", ip_text(to->sin_addr.s_addr, a), ntohs(to->sin_port), r ? "실패" : "연결");
+    mode = nonblocking;
+    ioctlsocket(s, FIONBIO, &mode);
+    if (r) {
+        WSASetLastError(WSAECONNREFUSED);
+        return SOCKET_ERROR;
+    }
+    EnterCriticalSection(&g_cs);
+    e = sock_find(s, 1);
+    if (e) { e->peer = *to; e->has_peer = 1; e->stream = 1; e->nonblocking = nonblocking; }
+    LeaveCriticalSection(&g_cs);
+    if (nonblocking) {                           /* 게임은 '진행 중'을 기다린 뒤 select 로 확인한다 — 이미 이어져 있다 */
+        WSASetLastError(WSAEWOULDBLOCK);
+        return SOCKET_ERROR;
+    }
+    return 0;
+}
+
+static SOCKET WINAPI h_accept(SOCKET s, struct sockaddr *addr, int *len)
+{
+    struct sockaddr_in from;
+    int n = sizeof from, i, e;
+    SOCKET r;
+    memset(&from, 0, sizeof from);
+    r = accept(s, (struct sockaddr *)&from, &n);
+    e = WSAGetLastError();
+    if (r == INVALID_SOCKET) { WSASetLastError(e); return r; }
+    if (from.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+        EnterCriticalSection(&g_cs);
+        for (i = 0; i < MAX_PEERS; i++)
+            if (g_incoming[i].local_port && g_incoming[i].local_port == from.sin_port) {
+                sock_t *k = sock_find(r, 1);
+                from = g_incoming[i].peer;
+                g_incoming[i].local_port = 0;
+                if (k) { k->stream = 1; k->peer = from; k->has_peer = 1; }
+                break;
+            }
+        LeaveCriticalSection(&g_cs);
+    }
+    if (addr && len) {
+        if (*len > (int)sizeof from) *len = sizeof from;
+        memcpy(addr, &from, *len);
+    }
+    return r;
+}
+
+static int WINAPI h_getpeername(SOCKET s, struct sockaddr *name, int *len)
+{
+    sock_t *e;
+    struct sockaddr_in peer;
+    int has = 0;
+    EnterCriticalSection(&g_cs);
+    e = sock_find(s, 0);
+    if (e && e->has_peer) { peer = e->peer; has = 1; }
+    LeaveCriticalSection(&g_cs);
+    if (!has || !name || !len || *len < (int)sizeof peer) return getpeername(s, name, len);
+    memcpy(name, &peer, sizeof peer);
+    *len = sizeof peer;
+    return 0;
+}
+
+static int WINAPI h_sendto(SOCKET s, const char *buf, int n, int flags, const struct sockaddr *to_, int tolen)
+{
+    const struct sockaddr_in *to = (const void *)to_;
+    if (to && tolen >= (int)sizeof *to && to->sin_family == AF_INET && n > 0 && relay_on()) {
+        u_long ip = to->sin_addr.s_addr;
+        if (ntohs(to->sin_port) == DPLAY_PORT && ip != INADDR_BROADCAST && ip != htonl(INADDR_LOOPBACK) && !is_vip(ip)) {
+            static const char HEX[] = "0123456789abcdef";            /* 방 찾기 요청 → 서버가 그 주소의 게임들에게 */
+            char line[2300], a[32];
+            int at, i;
+            if (n > 1000) return n;
+            at = wsprintfA(line, "ENUM %s ", ip_text(ip, a));
+            for (i = 0; i < n; i++) {
+                line[at++] = HEX[(unsigned char)buf[i] >> 4];
+                line[at++] = HEX[buf[i] & 15];
+            }
+            line[at++] = '\n';
+            line[at] = 0;
+            ctl_send(line);
+            say("ENUM → %s (%d바이트)", a, n);
+            return n;
+        }
+        if (is_vip(ip)) {
+            char stack[1600], *p = n + 16 <= (int)sizeof stack ? stack : HeapAlloc(GetProcessHeap(), 0, n + 16);
+            struct sockaddr_in me;
+            int len = sizeof me, r, e;
+            if (!p) { WSASetLastError(WSAENOBUFS); return SOCKET_ERROR; }
+            memset(&me, 0, sizeof me);
+            getsockname(s, (struct sockaddr *)&me, &len);
+            memcpy(p, "MMR\x03", 4);
+            memcpy(p + 4, g_key, 4);
+            memcpy(p + 8, &ip, 4);
+            memcpy(p + 12, &to->sin_port, 2);
+            memcpy(p + 14, &me.sin_port, 2);
+            memcpy(p + 16, buf, n);
+            r = sendto(s, p, n + 16, flags, (struct sockaddr *)&g_relay, sizeof g_relay);
+            e = WSAGetLastError();
+            if (p != stack) HeapFree(GetProcessHeap(), 0, p);
+            WSASetLastError(e);
+            return r < 0 ? r : n;
+        }
+    }
+    return sendto(s, buf, n, flags, to_, tolen);
+}
+
+static int WINAPI h_recvfrom(SOCKET s, char *buf, int n, int flags, struct sockaddr *from_, int *fromlen)
+{
+    char stack[2048], *p;
+    struct sockaddr_in from;
+    int r, e, len;
+    if (!g_active || n <= 0) return recvfrom(s, buf, n, flags, from_, fromlen);
+    p = n + 12 <= (int)sizeof stack ? stack : HeapAlloc(GetProcessHeap(), 0, n + 12);
+    if (!p) return recvfrom(s, buf, n, flags, from_, fromlen);
+    for (;;) {
+        len = sizeof from;
+        memset(&from, 0, sizeof from);
+        r = recvfrom(s, p, n + 12, flags, (struct sockaddr *)&from, &len);
+        e = WSAGetLastError();
+        if (r >= 4 && from.sin_addr.s_addr == g_relay.sin_addr.s_addr && from.sin_port == g_relay.sin_port &&
+            !memcmp(p, "MMR", 3)) {
+            if (p[3] != 4 || r < 12) continue;                         /* 등록 확인 등: 게임에는 보이지 않는다 */
+            memcpy(&from.sin_addr, p + 4, 4);                          /* 보낸 사람의 가상 IP · 포트 */
+            memcpy(&from.sin_port, p + 8, 2);
+            r -= 12;
+            memcpy(buf, p + 12, r);
+        } else if (r > 0) {
+            if (r > n) r = n;
+            memcpy(buf, p, r);
+        }
+        break;
+    }
+    if (r >= 0 && from_ && fromlen) {
+        if (*fromlen > (int)sizeof from) *fromlen = sizeof from;
+        memcpy(from_, &from, *fromlen);
+    }
+    if (p != stack) HeapFree(GetProcessHeap(), 0, p);
+    WSASetLastError(e);
+    return r;
+}
+
+/* ---------- import 표 바꾸기 ---------- */
+static const struct { const char *name; void *hook; } HOOKS[] = {
+    { "socket", h_socket }, { "closesocket", h_closesocket }, { "ioctlsocket", h_ioctlsocket }, { "bind", h_bind },
+    { "connect", h_connect }, { "accept", h_accept }, { "getpeername", h_getpeername }, { "sendto", h_sendto },
+    { "recvfrom", h_recvfrom },
+};
+#define NHOOKS (sizeof HOOKS / sizeof HOOKS[0])
+
+static int patch(const char *module)
+{
+    HMODULE m = LoadLibraryA(module), ws2 = GetModuleHandleA("ws2_32.dll"), ws1 = GetModuleHandleA("wsock32.dll");
+    IMAGE_DOS_HEADER *dos = (void *)m;
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_IMPORT_DESCRIPTOR *imp;
+    void *real[NHOOKS][2];
+    unsigned i;
+    int hooked = 0;
+    if (!m) { say("%s 를 불러올 수 없음 (오류 %lu) — Windows 기능 'DirectPlay' 가 꺼져 있는지 확인", module, GetLastError()); return 0; }
+    for (i = 0; i < NHOOKS; i++) {
+        real[i][0] = ws2 ? (void *)GetProcAddress(ws2, HOOKS[i].name) : NULL;
+        real[i][1] = ws1 ? (void *)GetProcAddress(ws1, HOOKS[i].name) : NULL;
+    }
+    nt = (void *)((char *)m + dos->e_lfanew);
+    imp = (void *)((char *)m + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    if ((void *)imp == (void *)m) return 0;
+    for (; imp->Name; imp++) {
+        void **slot = (void **)((char *)m + imp->FirstThunk);
+        for (; *slot; slot++)
+            for (i = 0; i < NHOOKS; i++)
+                if (*slot == real[i][0] || (real[i][1] && *slot == real[i][1])) {
+                    DWORD old;
+                    if (VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) {
+                        *slot = HOOKS[i].hook;
+                        VirtualProtect(slot, sizeof *slot, old, &old);
+                        hooked++;
+                    }
+                    break;
+                }
+    }
+    say("%s: Winsock 함수 %d개 연결", module, hooked);
+    return hooked;
+}
+
+__declspec(dllexport) int mmp2p_start(void)
+{
+    static LONG once;
+    char ini[MAX_PATH + 16], *slash;
+    WSADATA wsa;
+    if (InterlockedExchange(&once, 1)) return g_inited;
+    InitializeCriticalSection(&g_cs);
+    InitializeCriticalSection(&g_log_cs);
+    InitializeCriticalSection(&g_ctl_cs);
+    GetModuleFileNameA(g_self, g_dir, sizeof g_dir);
+    slash = strrchr(g_dir, '\\');
+    if (slash) slash[1] = 0; else g_dir[0] = 0;
+    wsprintfA(ini, "%smmp2p.ini", g_dir);
+    GetPrivateProfileStringA("mmp2p", "server", g_server, g_server, sizeof g_server, ini);
+    g_port = GetPrivateProfileIntA("mmp2p", "port", g_port, ini);
+    g_log_on = GetPrivateProfileIntA("mmp2p", "log", 1, ini);
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    say("mmp2p 시작 — 서버 %s:%d", g_server, g_port);
+    g_inited = patch("dpwsockx.dll") > 0;
+    return g_inited;
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
+{
+    (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_self = h;
+        DisableThreadLibraryCalls(h);
+    }
+    return TRUE;
+}

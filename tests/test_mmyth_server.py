@@ -34,7 +34,7 @@ class Server:
         def ready(ports, lobby):
             self.ports, self.lobby = ports, lobby
             self.ready.set()
-        self.task = self.loop.create_task(srv.serve("127.0.0.1", self.tmp, lobby_port=0, http_port=0, ready=ready))
+        self.task = self.loop.create_task(srv.serve("127.0.0.1", self.tmp, lobby_port=0, http_port=0, ready=ready, relay_port=0))
         try:
             self.loop.run_until_complete(self.task)
         except asyncio.CancelledError:
@@ -324,6 +324,105 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RelayTest(unittest.TestCase):
+    """경기 중계: 가상 IP, TCP 이어 주기, UDP, 방 찾기 요청."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = Server()
+        cls.port = cls.server.ports["relay"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.close()
+
+    def control(self):
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(sock.close)
+        sock.sendall(b"CTL 1\n")
+        reader = sock.makefile("rb")
+        ok, vip, token, key, public = reader.readline().decode().split()
+        self.assertEqual((ok, public), ("OK", "127.0.0.1"))
+        self.assertTrue(vip.startswith("10.207."))
+        return {"sock": sock, "reader": reader, "vip": vip, "token": token, "key": bytes.fromhex(key)}
+
+    def udp(self, client, port):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(sock.close)
+        sock.settimeout(5)
+        sock.sendto(b"MMR\x01" + client["key"] + struct.pack(">H", port), ("127.0.0.1", self.port))
+        self.assertEqual(sock.recvfrom(100)[0], b"MMR\x02")
+        return sock
+
+    def test_tcp_stream_between_two_players(self):
+        a, b = self.control(), self.control()
+        self.assertNotEqual(a["vip"], b["vip"])
+        out = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(out.close)
+        out.sendall(f"OUT {a['token']} {b['vip']} 2300 61000\n".encode() + b"first bytes")
+        word, number, source, source_port, to_port = b["reader"].readline().decode().split()
+        self.assertEqual((word, source, source_port, to_port), ("IN", a["vip"], "61000", "2300"))
+        acc = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(acc.close)
+        acc.sendall(f"ACC {b['token']} {number}\n".encode())
+        acc.settimeout(5)
+        self.assertEqual(acc.recv(100), b"first bytes")
+        acc.sendall(b"back")
+        out.settimeout(5)
+        self.assertEqual(out.recv(100), b"back")
+        out.close()                                                     # 보낸 쪽이 닫으면 받는 쪽도 닫힌다
+        self.assertEqual(acc.recv(100), b"")
+
+    def test_stream_needs_the_right_player(self):
+        a, b, c = self.control(), self.control(), self.control()
+        out = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(out.close)
+        out.sendall(f"OUT {a['token']} {b['vip']} 2300 61000\n".encode())
+        number = b["reader"].readline().decode().split()[1]
+        thief = socket.create_connection(("127.0.0.1", self.port), timeout=5)   # 다른 사람이 가로채려 함
+        self.addCleanup(thief.close)
+        thief.sendall(f"ACC {c['token']} {number}\n".encode())
+        thief.settimeout(5)
+        self.assertEqual(thief.recv(10), b"")
+        bad = socket.create_connection(("127.0.0.1", self.port), timeout=5)     # 모르는 토큰
+        self.addCleanup(bad.close)
+        bad.sendall(f"OUT {'0' * 32} {b['vip']} 2300 1\n".encode())
+        bad.settimeout(5)
+        self.assertEqual(bad.recv(10), b"")
+
+    def test_udp_between_two_players(self):
+        a, b = self.control(), self.control()
+        ua, ub = self.udp(a, 2350), self.udp(b, 2351)
+        ua.sendto(b"MMR\x03" + a["key"] + socket.inet_aton(b["vip"]) + struct.pack(">HH", 2351, 2350) + b"payload",
+                  ("127.0.0.1", self.port))
+        self.assertEqual(ub.recvfrom(100)[0],
+                         b"MMR\x04" + socket.inet_aton(a["vip"]) + struct.pack(">HH", 2350, 2351) + b"payload")
+        ub.sendto(b"MMR\x03" + b["key"] + socket.inet_aton(a["vip"]) + struct.pack(">HH", 2350, 2351) + b"answer",
+                  ("127.0.0.1", self.port))
+        self.assertEqual(ua.recvfrom(100)[0][12:], b"answer")
+        ua.sendto(b"MMR\x03" + b"\0\0\0\0" + socket.inet_aton(b["vip"]) + struct.pack(">HH", 2351, 2350) + b"x",
+                  ("127.0.0.1", self.port))                             # 모르는 키는 버린다
+        ub.settimeout(0.3)
+        with self.assertRaises(socket.timeout):
+            ub.recvfrom(100)
+
+    def test_enum_goes_to_players_at_that_address(self):
+        host, joiner = self.control(), self.control()
+        self.udp(host, 2350)                                            # DirectPlay 를 연 게임만 받는다
+        joiner["sock"].sendall(b"ENUM 127.0.0.1 3400b0fa\n")
+        self.assertEqual(host["reader"].readline().decode().split(), ["ENUM", joiner["vip"], "3400b0fa"])
+        joiner["sock"].sendall(b"ENUM 9.9.9.9 3400b0fa\nPING\n")       # 그 주소에 아무도 없으면 아무에게도 안 간다
+        self.assertEqual(joiner["reader"].readline().strip(), b"PONG")
+        host["sock"].sendall(b"PING\n")
+        self.assertEqual(host["reader"].readline().strip(), b"PONG")
+
+    def test_status_shows_relay(self):
+        self.control()
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.server.ports['http']}/healthz", timeout=5) as r:
+            body = json.loads(r.read())
+        self.assertGreaterEqual(body["relay"]["clients"], 1)
+
+
 class PortTest(unittest.TestCase):
     def test_old_stack_setting_does_not_take_the_wanggun_port(self):
         """스택에 예전 --port 6112 가 남아 있어도 6114 로 뜬다 (6112 = 같은 NAS 의 태조왕건 서버)."""
@@ -331,7 +430,8 @@ class PortTest(unittest.TestCase):
 
         async def run():
             task = asyncio.ensure_future(srv.serve("127.0.0.1", tempfile.mkdtemp(prefix="mmyth_"), lobby_port=6112,
-                                                   http_port=None, ready=lambda ports, lobby: seen.update(ports)))
+                                                   http_port=None, relay_port=None,
+                                                   ready=lambda ports, lobby: seen.update(ports)))
             for _ in range(50):
                 if seen:
                     break

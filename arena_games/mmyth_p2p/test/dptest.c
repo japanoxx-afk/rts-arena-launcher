@@ -1,7 +1,8 @@
 /* 천년의신화 중계(mmp2p) 시험용 DirectPlay 프로그램 — 게임과 같은 방식으로 방을 열고 들어간다.
  *
  *   dptest host                 방을 열고(IDirectPlay4A, TCP/IP, DPSESSION_MIGRATEHOST|KEEPALIVE = 게임과 같음) 받은 글에 답한다
- *   dptest join <방장 주소>      방을 찾아 들어가 보장(TCP)·비보장(UDP) 글을 보내고 답을 기다린다 → 둘 다 오면 종료 코드 0
+ *   dptest join <방장 주소> [초]  방을 찾아 들어가 보장(TCP)·비보장(UDP) 글을 모두에게 보내고 방장의 답을 기다린다
+ *                               → 둘 다 왔으면 종료 코드 0 (정한 시간 동안 방에 남아 다른 참가자의 글도 찍는다)
  *
  * 환경 변수 MMP2P_DLL 이 있으면 그 DLL 을 먼저 불러온다 (게임에서는 실행 파일이 불러온다).
  */
@@ -88,8 +89,10 @@ int main(int argc, char **argv)
     if (argc < 2 || (!host && argc < 3)) { printf("dptest host | join <address>\n"); return 2; }
     if (dll && *dll) {
         HMODULE m = LoadLibraryA(dll);
+        int (*begin)(void) = m ? (void *)GetProcAddress(m, "mmp2p_start") : NULL;
         say("%s: %s", dll, m ? "loaded" : "NOT loaded");
         if (!m) return 3;
+        if (begin) say("mmp2p_start = %d", begin());
     }
     CoInitialize(NULL);
     dp = connect_tcpip(host ? "" : argv[2]);
@@ -148,15 +151,9 @@ int main(int argc, char **argv)
                 wsprintfA(reply, "%c:reply", data[0]);
                 hr = IDirectPlayX_Send(dp, me, from, flags, reply, lstrlenA(reply) + 1);
                 say("reply (%s) %08lx", flags ? "guaranteed" : "unguaranteed", hr);
-                if (!strcmp(data, "x:bye")) { Sleep(500); break; }
-            } else {
-                if (data[0] == 'g') got_g = 1;
-                if (data[0] == 'u') got_u = 1;
-                if (got_g && got_u) {
-                    IDirectPlayX_Send(dp, me, DPID_ALLPLAYERS, DPSEND_GUARANTEED, "x:bye", 6);
-                    Sleep(500);
-                    break;
-                }
+            } else {                                                   /* 답(reply)만 센다 — 다른 참가자의 hello 도 온다 */
+                if (!strcmp(data, "g:reply")) got_g = 1;
+                if (!strcmp(data, "u:reply")) got_u = 1;
             }
             continue;
         }
