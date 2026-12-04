@@ -1,10 +1,15 @@
 name: mmyth-p2p (DirectPlay 시험)
 
-# 천년의신화 경기 중계(mmp2p)를 실제 DirectPlay 로 시험한다. mmyth-p2p 브랜치에 올릴 때와 직접 실행할 때만.
+# 천년의신화 경기 중계(mmp2p)를 실제 DirectPlay 로 시험한다 (방장 1 + 참가자 2 가 진짜 서버 코드의 중계를 거쳐 방 찾기·
+# 들어가기·TCP·UDP). Windows 기능 DirectPlay 를 켜는 데 3분쯤 걸려 보통 테스트와 따로 돈다: 관련 파일이 바뀔 때만.
 on:
   workflow_dispatch:
   push:
-    branches: [mmyth-p2p]
+    branches: [main, mmyth-p2p]
+    paths:
+      - "arena_games/mmyth_p2p/**"
+      - "deploy/mmyth-live/app/**"
+      - ".github/workflows/mmyth-p2p.yml"
 
 permissions:
   contents: read

@@ -26,3 +26,5 @@ arena_games/iop_p2p/test/*.exe
 arena_games/iop_secret.py
 arena_games/samchun_bin/
 arena_games/samchun_core/assets/dgvoodoo/*.dll
+arena_games/mmyth_p2p/mmp2p.dll
+arena_games/mmyth_p2p/test/out/

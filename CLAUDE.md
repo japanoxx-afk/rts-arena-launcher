@@ -205,7 +205,7 @@
 원본 런처 = japanoxx-afk/1000year (C# WinForms + 리플레이 DLL C++ + 패치 레시피 `compat/*.json`, 게임 MMyth.exe V1.070KR
 SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 기능 이식은 다음 단계). 지금까지:
 
-- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.1: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.3: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
   `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
   + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
   새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
@@ -220,18 +220,36 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
   게임은 이름·암호·채팅을 진짜 Win32 `Edit` 자식 창으로 받고 매 프레임 `MoveWindow` 로 게임 좌표에 놓는다 (0x4A4EA0).
   cnc-ddraw 아래에서는 ① 게임 창에 WS_CLIPCHILDREN 이 없어 렌더러가 Edit 를 덮어 그리고 ② 화면을 늘려도 Edit 는 원래 좌표·크기다
   (cnc-ddraw 는 "Edit" 를 자식 창 처리에서 빼고 AoE2 용으로 하나만 맞춘다). → 게임 창 스타일 `push`(0x71599)에 WS_CLIPCHILDREN,
-  `call [MoveWindow]`(0xA4EC0)를 새 섹션 `.arena` 의 코드로: 실제 창 크기(GetProcAddress 로 받은 GetClientRect) / 게임 해상도
+  `call [MoveWindow]`(0xA4EC0)를 새 섹션 `.arena` 의 코드로: 실제 창 크기(GetWindowInfo — GetClientRect 는 cnc-ddraw 가 hook=3 으로 바뀌어 GetProcAddress 로 받아도 가짜다) / 게임 해상도
   (게임 import 의 GetSystemMetrics = cnc-ddraw 가 바꿔 준 값) 비율로 위치·크기·글꼴을 맞춘다 (ddraw.ini `maintas`·`boxing` 이면 검은 띠만큼 밀기).
   배율 1 이면 원래 MoveWindow. 코드 = `arena_games/mmyth_edit_src/edit.c` → `python tools/make_mmyth_edit.py` (zig, 위치 무관 코드)
   → `mmyth_edit_blob.py` (**직접 고치지 않음**). 시험 `tests/test_mmyth_edit.py` (Unicorn 으로 기계어 실행, Windows API 는 흉내).
-  **실제 게임 화면으로는 아직 확인하지 못했다.**
+  입력 칸이 보이는 것은 실제 화면에서 확인(2026-12-05), 배율 맞춤은 GetWindowInfo 로 고친 뒤 아직 확인 전.
 - **전적 사이트** rtsarena 0.5.0 `arena/games/mmyth.py` (`MMYTH_MATCHES_FILE`, `MMYTH_ONLINE_URL` compose 기본값). 리플레이 업로드는 아직.
-- **경기 연결 = DirectPlay TCP/IP** (방장 PC 로 TCP 47624 + TCP·UDP 2300~2400 직접). 게임은 WSOCK32 로 로비만 직접 쓰고,
-  경기는 시스템의 dplayx/dpwsockx 가 한다 → 라크무·임팩트 오브 파워처럼 게임 폴더에 프록시 DLL 을 두는 방식으로는 잡히지 않는다.
-  **홀펀칭·중계는 아직 없다** (설계 필요: 프록시가 dpwsockx 의 소켓 호출을 가로채거나, 서버 중계). 우선은 `p2p_ports` + UPnP.
+- **경기 연결 = DirectPlay TCP/IP → 서버 중계 (mmp2p, 2026-12-05 사용자 지시 "공유기 사용자도 플레이 가능하도록")**:
+  DirectPlay(dpwsockx.dll)는 참가자마다 TCP 2300~ 을 열고 UDP 2350~ 을 묶어 **서로에게** 접속한다 (방 찾기 = 방장:47624 로
+  UDP+TCP → dplaysvr.exe 가 방장 게임의 UDP 소켓으로 넘김 → 방장이 참가자의 TCP 포트로 접속해 답함; 보장 글 = 보내는 쪽이
+  상대 TCP 포트로 접속(연결 하나는 한 방향); 비보장 글 = UDP 직접 — CI 에서 실제 dpwsockx 의 Winsock 호출을 기록해 확인).
+  방장뿐 아니라 참가자도 들어오는 연결이 필요하고 TCP 위주라 라크무식 UDP 홀펀칭으로는 안 된다 → **모두 서버로 중계**한다.
+  - `arena_games/mmyth_p2p/mmp2p.c` (→ `build.py` → mmp2p.dll, 게임 폴더에 `mmp2p.ini` [mmp2p] server·port·log 와 함께):
+    dpwsockx 의 import 표에서 Winsock 9개(socket·bind·connect·accept·getpeername·sendto·recvfrom·ioctlsocket·closesocket)를 받는다.
+    서버에 조종 연결 → **가상 IP 10.207.x.y** 를 받고 DirectPlay 는 서로를 가상 IP 로만 안다 (주소는 받는 쪽이 '연결해 온 주소'로
+    채우므로 accept·recvfrom 이 돌려주는 주소만 맞추면 된다). sendto(방장:47624) → 서버 `ENUM`, 방장 쪽은 dplaysvr 처럼
+    머리(b0fa→b0ca, 주소 = 보낸 사람 가상 IP)를 고쳐 자기 UDP 소켓에 넣는다. connect(가상 IP) → 그 소켓을 서버에 붙이고 `OUT`,
+    받는 쪽은 `IN` 을 받아 `ACC` 연결 + 127.0.0.1:<게임 listen 포트> 를 잇는다. UDP 는 서버가 감싸 전달.
+    서버에 못 붙으면 아무것도 바꾸지 않는다 (원래 DirectPlay). 기록 = 게임 폴더 `mmp2p.log`.
+  - 불러오기: 게임 실행 파일의 `.arena` 코드(`mmyth_edit_src/edit.c` prepare — 인터넷 대전 화면에 처음 들어올 때)가
+    `LoadLibrary("mmp2p.dll")` + `mmp2p_start()`. DLL 이 없으면 원래대로.
+  - 서버: `mmyth_nas_server.py` 1.3 `Relay` — **TCP+UDP 6116** (공유기에서 NAS 로 전달). `/healthz` 의 `relay`.
+  - 방장 주소: 로비 서버가 본 접속 주소 = 중계 서버가 본 주소 (같은 PC·같은 서버라 같다) → `ENUM <그 주소>` 를 그 주소에서
+    붙은 게임 모두에게 준다 (같은 공유기 뒤에 여럿이면 방장만 답한다).
+  - 시험: `python arena_games/mmyth_p2p/test/run.py` — **실제 DirectPlay** 로 방장 1 + 참가자 2 (`test/dptest.c`, 게임과 같은
+    IDirectPlay4A·세션 플래그)가 진짜 서버 코드를 거쳐 방 찾기·들어가기·TCP·UDP·참가자끼리. `.github/workflows/mmyth-p2p.yml`
+    (windows-latest 에서 `dism /enable-feature DirectPlay`, 관련 파일이 바뀔 때만). 서버 쪽 규약은 `tests/test_mmyth_server.py` RelayTest.
+  - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - 설치본: NAS https://akansas.synology.me:5001/sharing/DwoKa400W (게임 모듈을 만들 때 arena.json `games.mmyth.setup_url`).
-- 남은 일: 게임 모듈(C# 이식: 해상도 실행본 만들기·cnc-ddraw·리플레이·맵 에디터·단축키), 리플레이 DLL 빌드(MSVC x86),
-  홀펀칭, 리플레이 업로드, 서버를 실제 게임으로 확인.
+- 남은 일: 게임 모듈(C# 이식: 해상도 실행본 만들기·cnc-ddraw·리플레이·맵 에디터·단축키 + mmp2p.dll·ini 넣기), 리플레이 DLL 빌드(MSVC x86),
+  리플레이 업로드, 서버·중계를 실제 게임으로 확인.
 
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
