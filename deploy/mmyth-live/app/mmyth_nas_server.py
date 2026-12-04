@@ -45,7 +45,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.1"
+VERSION = "1.2"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 GAME_VERSION = bytes.fromhex("0d29ce")          # 천년의신화 핸드셰이크 버전
@@ -664,6 +664,12 @@ async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=Non
     data_dir.mkdir(parents=True, exist_ok=True)
     lobby = Lobby(Accounts(data_dir / "accounts.sqlite3"), Matches(data_dir / "matches.json"),
                   os.environ.get("MMYTH_MOTD", MOTD))
+    if lobby_port == 6112:
+        # 스택 설정(compose)에 예전 값 --port 6112 가 남아 있는 경우: 6112 는 같은 NAS 의 태조왕건 서버가 쓰고,
+        # 통합런처는 게임을 6114 로 접속시킨다 → 6112 로는 띄우지 않는다.
+        LOG.warning("--port 6112 는 태조왕건 서버가 쓰는 포트입니다. %d 로 띄웁니다 (스택의 --port 값을 %d 로 바꾸세요).",
+                    LOBBY_PORT, LOBBY_PORT)
+        lobby_port = LOBBY_PORT
     servers = [await asyncio.start_server(lobby.connection, host, lobby_port, limit=MAX_FRAME * 2)]
     if http_port is not None:
         servers.append(await asyncio.start_server(lambda r, w: status(lobby, r, w), host, http_port))

@@ -322,3 +322,28 @@ class LobbyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PortTest(unittest.TestCase):
+    def test_old_stack_setting_does_not_take_the_wanggun_port(self):
+        """스택에 예전 --port 6112 가 남아 있어도 6114 로 뜬다 (6112 = 같은 NAS 의 태조왕건 서버)."""
+        seen = {}
+
+        async def run():
+            task = asyncio.ensure_future(srv.serve("127.0.0.1", tempfile.mkdtemp(prefix="mmyth_"), lobby_port=6112,
+                                                   http_port=None, ready=lambda ports, lobby: seen.update(ports)))
+            for _ in range(50):
+                if seen:
+                    break
+                await asyncio.sleep(0.05)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        try:
+            asyncio.run(run())
+        except OSError as exc:                                               # 이 PC 에서 6114 를 이미 쓰는 경우
+            self.skipTest(str(exc))
+        self.assertEqual(seen.get("lobby"), srv.LOBBY_PORT)
+        self.assertEqual(srv.LOBBY_PORT, 6114)

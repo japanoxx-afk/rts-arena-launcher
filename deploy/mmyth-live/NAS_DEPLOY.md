@@ -3,7 +3,7 @@
 1. NAS 공유 폴더 `game-servers/mmyth-live/app/` 에 `mmyth_nas_server.py` 를 올린다. `game-servers/mmyth-live/data/` 폴더를 만든다.
 2. Portainer → Stacks → Add stack → 이름 `mmyth`, `compose.yaml` 내용 붙여넣기 → Deploy.
 3. 공유기에서 **TCP 6114** 를 NAS 로 전달한다 (게임이 접속하는 포트 — 원래 6112 인데 태조왕건 서버와 겹쳐 통합런처가 게임 쪽을 6114 로 바꾼다). 6113 은 열지 않는다.
-4. 확인: 컨테이너 로그 첫 줄 `MMyth NAS server 1.1: HQnet lobby TCP 6114 …`, NAS 안에서 `http://127.0.0.1:6113/healthz`.
+4. 확인: 컨테이너 로그 첫 줄 `MMyth NAS server 1.2: HQnet lobby TCP 6114 …`, NAS 안에서 `http://127.0.0.1:6113/healthz`.
 
 - 계정은 게임 안 [등록] 화면에서 만든다 (`data/accounts.sqlite3`). 비밀번호는 PBKDF2 로만 저장한다.
 - 전적: 경기 결과가 오면 `data/matches.json` 에 적는다. 전적 사이트(rtsarena)가 같은 볼륨의 이 파일을 읽는다
