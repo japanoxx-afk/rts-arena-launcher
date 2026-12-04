@@ -216,6 +216,15 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
   채팅 이름(16바이트 칸이라 도메인이 안 들어감)은 그 주소를 쓰는 `push`(0x9F9B9)를 로비 이름으로 돌린다. 포트는 `push 6112`
   2곳(0x9E435 로비·0x9F218 채팅)을 6114 로. hosts 를 고치지 않는다.
   원본·1000year 실행본(Wide/HD/SVGA/Portable) 모두 같은 위치. 시험 `tests/test_mmyth_net.py`.
+- **입력 칸** `arena_games/mmyth_edit.py` (2026-12-05 — 인터넷 대전 화면에서 이름·암호 칸이 어두운 상자로만 보이고 글자가 안 보임):
+  게임은 이름·암호·채팅을 진짜 Win32 `Edit` 자식 창으로 받고 매 프레임 `MoveWindow` 로 게임 좌표에 놓는다 (0x4A4EA0).
+  cnc-ddraw 아래에서는 ① 게임 창에 WS_CLIPCHILDREN 이 없어 렌더러가 Edit 를 덮어 그리고 ② 화면을 늘려도 Edit 는 원래 좌표·크기다
+  (cnc-ddraw 는 "Edit" 를 자식 창 처리에서 빼고 AoE2 용으로 하나만 맞춘다). → 게임 창 스타일 `push`(0x71599)에 WS_CLIPCHILDREN,
+  `call [MoveWindow]`(0xA4EC0)를 새 섹션 `.arena` 의 코드로: 실제 창 크기(GetProcAddress 로 받은 GetClientRect) / 게임 해상도
+  (게임 import 의 GetSystemMetrics = cnc-ddraw 가 바꿔 준 값) 비율로 위치·크기·글꼴을 맞춘다 (ddraw.ini `maintas`·`boxing` 이면 검은 띠만큼 밀기).
+  배율 1 이면 원래 MoveWindow. 코드 = `arena_games/mmyth_edit_src/edit.c` → `python tools/make_mmyth_edit.py` (zig, 위치 무관 코드)
+  → `mmyth_edit_blob.py` (**직접 고치지 않음**). 시험 `tests/test_mmyth_edit.py` (Unicorn 으로 기계어 실행, Windows API 는 흉내).
+  **실제 게임 화면으로는 아직 확인하지 못했다.**
 - **전적 사이트** rtsarena 0.5.0 `arena/games/mmyth.py` (`MMYTH_MATCHES_FILE`, `MMYTH_ONLINE_URL` compose 기본값). 리플레이 업로드는 아직.
 - **경기 연결 = DirectPlay TCP/IP** (방장 PC 로 TCP 47624 + TCP·UDP 2300~2400 직접). 게임은 WSOCK32 로 로비만 직접 쓰고,
   경기는 시스템의 dplayx/dpwsockx 가 한다 → 라크무·임팩트 오브 파워처럼 게임 폴더에 프록시 DLL 을 두는 방식으로는 잡히지 않는다.

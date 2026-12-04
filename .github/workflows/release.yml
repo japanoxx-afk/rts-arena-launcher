@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install build tools
-        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil
+        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil unicorn
 
       - name: Build rkp2p (hole punching TG_Net.dll)
         run: python arena_games/rhakmu_p2p/build.py
