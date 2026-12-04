@@ -1,0 +1,32 @@
+name: mmyth-p2p (DirectPlay 시험)
+
+# 천년의신화 경기 중계(mmp2p)를 실제 DirectPlay 로 시험한다. mmyth-p2p 브랜치에 올릴 때와 직접 실행할 때만.
+on:
+  workflow_dispatch:
+  push:
+    branches: [mmyth-p2p]
+
+permissions:
+  contents: read
+
+jobs:
+  directplay:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip ziglang
+      - name: DirectPlay 켜기
+        shell: pwsh
+        run: |
+          dism /online /get-features /format:table | Select-String -Pattern "Play|Legacy"
+          dism /online /enable-feature /featurename:LegacyComponents /all /norestart
+          dism /online /enable-feature /featurename:DirectPlay /all /norestart
+          Get-ChildItem C:\Windows\SysWOW64\dp*.dll, C:\Windows\SysWOW64\dplaysvr.exe -ErrorAction SilentlyContinue | Format-Table Name, Length
+          exit 0
+      - name: 시험
+        shell: pwsh
+        run: python arena_games/mmyth_p2p/test/run.py
