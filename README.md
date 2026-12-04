@@ -1,9 +1,9 @@
 # RTS-Arena Launcher (통합 RTS 런처)
 
-> **다운로드: [최신 RTS-Arena.exe](https://github.com/japanoxx-afk/rts-arena-launcher/releases/latest/download/RTS-Arena.exe)**
+> **다운로드: [RTS-Arena 설치 프로그램](https://github.com/japanoxx-afk/rts-arena-launcher/releases/latest/download/RTS-Arena-Setup.exe)** — 실행하면 `%LOCALAPPDATA%\Programs\RTS-Arena` 에 설치하고 바탕화면·시작 메뉴에 바로가기를 만든다 (v1.0.26~ 설치형).
 >
 > 전적 웹 사이트([rtsarena](https://github.com/japanoxx-afk/rtsarena))와 별개 저장소. 버전을 올려 main 에 push 하면
-> GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 테스트·빌드하고 `v<버전>` Release 에 `RTS-Arena.exe` 를 올린다.
+> GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 테스트·빌드하고 `v<버전>` Release 에 `RTS-Arena-Setup.exe` 를 올린다.
 
 라크무 · 태조왕건 · 삼국지 천명2 런처를 하나로 묶는 배틀넷 스타일 통합런처입니다.
 **라크무**와 **태조왕건**을 지원하고, 삼국지 천명2는 상단 게임 바에 '준비 중'으로 표시됩니다.
@@ -55,7 +55,7 @@ new-rakum (라크무 런처 소스)
    ▼
 rts-arena-launcher: ARENA_VERSION +1 → (병합 또는 자동) → Release (release.yml) + arena.json 갱신
    ▼
-사용자 RTS-Arena.exe: 시작할 때 / '통합런처 업데이트' 버튼 → 새 exe 로 교체
+사용자 통합런처: 시작할 때 / '통합런처 업데이트' 버튼 → 새 설치 프로그램을 받아 조용히 실행 → 다시 시작
 ```
 
 라크무·태조왕건 런처 exe 는 실행하지 않습니다. 각 런처의 소스가 통합런처 안에 들어 있고
@@ -68,7 +68,7 @@ rts-arena-launcher: ARENA_VERSION +1 → (병합 또는 자동) → Release (rel
 
 ```
 run.bat              # 빌드 없이 Python 으로 바로 실행
-build.bat            # 테스트 → PyInstaller → dist\RTS-Arena.exe (로컬 빌드)
+build.bat            # 테스트 → PyInstaller → dist\RTS-Arena\ (폴더) → Inno Setup(installer\RTSArena.iss) → dist\RTS-Arena-Setup.exe
 ```
 
 ## 배포 (새 버전)

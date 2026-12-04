@@ -49,10 +49,9 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done: dist\RTS-Arena.exe
-certutil -hashfile "dist\RTS-Arena.exe" SHA256
-for %%A in ("dist\RTS-Arena.exe") do echo Size: %%~zA bytes
-echo [3/3] Self-test (engine and data inside the exe)...
-start /wait "" "dist\RTS-Arena.exe" --self-test "%CD%\selftest.json"
+echo Done: dist\RTS-Arena\RTS-Arena.exe (app folder)
+echo [3/3] Self-test (engine and data inside the app folder)...
+start /wait "" "dist\RTS-Arena\RTS-Arena.exe" --self-test "%CD%\selftest.json"
+echo Installer: "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=x.y.z /DKorean installer\RTSArena.iss  -^> dist\RTS-Arena-Setup.exe
 type selftest.json
 pause

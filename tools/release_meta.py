@@ -29,9 +29,11 @@ def bump() -> str:
 
 
 def catalog(ver: str, size: int, sha: str):
+    """arena_url = 설치 프로그램 (v1.0.26~). 예전 단일 exe 런처도 이 주소의 파일을 받아 자기 exe 자리에 놓고 실행한다
+    → 설치 화면이 뜨고 설치형으로 넘어간다."""
     data = json.loads(CATALOG.read_text(encoding="utf-8"))
     data.update(arena_version=ver,
-                arena_url=f"https://github.com/{REPO}/releases/download/v{ver}/RTS-Arena.exe",
+                arena_url=f"https://github.com/{REPO}/releases/download/v{ver}/RTS-Arena-Setup.exe",
                 arena_size=int(size), arena_sha256=sha.lower())
     CATALOG.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

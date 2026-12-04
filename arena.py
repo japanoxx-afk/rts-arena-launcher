@@ -871,7 +871,7 @@ class ArenaApp(tk.Tk):
                       lambda p, c: updater.apply_arena_update(self.catalog, p),
                       lambda r: self.destroy(),
                       window={"title": f"통합런처 v{latest} 업데이트",
-                              "subtitle": "받기가 끝나면 통합런처가 다시 시작됩니다."})
+                              "subtitle": "받기가 끝나면 설치 프로그램이 새 버전으로 바꾸고 통합런처를 다시 시작합니다."})
 
     def on_replay(self):
         m = self.current
@@ -1599,7 +1599,14 @@ def main():
         return
     reporter.setup_logging()
     reporter.log.info("RTS-Arena %s start (frozen=%s)", ARENA_VERSION, getattr(sys, "frozen", False))
+    updater.hold_running_mutex()          # 설치 프로그램(자체 업데이트)이 런처가 꺼지기를 기다리는 신호
     updater.cleanup_old_binaries()
+    if "--installed-from" in sys.argv[1:-1]:      # 설치 프로그램이 방금 설치·업데이트하고 띄움
+        source = sys.argv[sys.argv.index("--installed-from") + 1]
+        reporter.log.info("installed from %s", source)
+        threading.Thread(target=lambda: reporter.log.info("retired old launcher files: %s",
+                                                          [str(p) for p in updater.retire_single_exe(source)]),
+                         name="retire-single-exe", daemon=True).start()
     ArenaApp().mainloop()
 
 

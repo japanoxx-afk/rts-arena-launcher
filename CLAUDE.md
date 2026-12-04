@@ -47,9 +47,28 @@
   - 남은 것(사용자가 직접 누르는 원본 도구 화면): 라크무 통신 진단·Radmin 설정, IOP 도구의 서버 IP 찾기·방화벽 버튼, 에러리포트의 그래픽 카드 이름.
 - **hosts 파일을 고치지 않는다** (아래).
 - **netsh(방화벽 규칙)는 규칙 하나에 한 번만**: `portmap.firewall_allow` 가 확인·추가한 규칙을 `%LOCALAPPDATA%\RTS-Arena\firewall_rules.json` 에 기억한다.
-- **exe**: UPX 를 쓰지 않고(`upx=False`), 파일 속성(회사·제품·설명·버전)을 넣는다 (`RTSArena.spec` `version_info`).
-- 아직 남은 큰 요인 (사용자 결정 필요): 코드 서명 없음, 항상 관리자 권한(`uac_admin=True`), 단일 파일 exe(실행할 때마다 임시 폴더에 풀림),
-  자체 업데이트(실행 파일 바꿔치기), 게임 폴더의 프록시 DLL(wsock32.dll·TG_Net.dll·WG_Net.dll)·게임 exe 패치 — 기능에 필요한 것들.
+- **exe**: UPX 를 쓰지 않고(`upx=False`), 파일 속성(회사·제품·설명·버전)을 넣는다 (`RTSArena.spec` `version_info`, 설치 프로그램도 `VersionInfo*`).
+- **설치형** (아래 '설치형 배포'): 단일 파일 exe 는 실행할 때마다 임시 폴더(_MEI…)에 DLL 을 풀어 실행해 악성 설치 프로그램처럼 보였다.
+- 아직 남은 큰 요인 (사용자 결정 필요): 코드 서명 없음, 항상 관리자 권한(`uac_admin=True`),
+  게임 폴더의 프록시 DLL(wsock32.dll·TG_Net.dll·WG_Net.dll)·게임 exe 패치 — 기능에 필요한 것들.
+
+## 설치형 배포 (v1.0.26~, 2026-12-05 사용자 지시)
+
+- 빌드: PyInstaller **폴더형** `dist\RTS-Arena\` (RTS-Arena.exe + `_internal\`, `sys._MEIPASS` = `_internal`) →
+  Inno Setup `installer/RTSArena.iss` (UTF-8 BOM) → `dist\RTS-Arena-Setup.exe`. Release 에는 같은 파일을 `RTS-Arena.exe` 이름으로도 올린다
+  (예전 다운로드 주소용).
+- 설치 위치: `%LOCALAPPDATA%\Programs\RTS-Arena` (관리자 권한 없이 설치, 바탕화면·시작 메뉴 바로가기, 제어판에서 제거).
+  설정·게임 모듈·로그는 예전 그대로 `%LOCALAPPDATA%\RTS-Arena` — 설치 폴더에 사용자 자료를 두지 않는다
+  (업데이트 때 `_internal` 을 비우고 새로 넣는다).
+- 자체 업데이트 (`arena_core/updater.py`): arena.json `arena_url`(= 설치 프로그램)·`arena_sha256` → `%LOCALAPPDATA%\RTS-Arena\update\` 에 받아
+  확인한 뒤 `/SILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<지금 설치 폴더>` 로 실행하고 런처를 끝낸다. 설치 프로그램은 런처가 쥔
+  뮤텍스 `RTSArenaLauncher`(`updater.hold_running_mutex`)가 없어질 때까지 기다렸다가(조용한 모드 60초) 파일을 바꾸고
+  `RTS-Arena.exe --installed-from <설치 프로그램 경로>` 로 다시 띄운다.
+- **예전 단일 exe (v1.0.25 까지) 에서 넘어오기**: 예전 런처의 업데이트는 받은 파일을 자기 exe 자리에 놓고 실행한다 → 그 자리에
+  설치 프로그램이 놓여 설치 화면이 뜬다 (한 번). 새 런처는 `--installed-from` 이 `RTS-Arena.exe` 이고 옆에 `RTS-Arena.exe.old` 가
+  있으면 그 둘을 지운다 (`updater.retire_single_exe` — '설치 프로그램이 된 옛 런처'가 바탕화면에 남지 않게).
+- 빌드 검사 (release.yml): 조용히 설치 → 그 위에 다시 설치(옛 파일이 지워지는지) → 설치된 exe 의 `--self-test` → 제거 프로그램 확인,
+  켜진 런처의 뮤텍스. `/NOLAUNCH` = 설치 뒤 런처를 띄우지 않는 검사용 옵션. 시험: `tests/test_installer.py`.
 
 ## 라크무 구조
 

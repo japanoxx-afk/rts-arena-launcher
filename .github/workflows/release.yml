@@ -83,13 +83,13 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           "tag=v$v" >> $env:GITHUB_OUTPUT
 
-      - name: Build exe
+      - name: Build app folder (dist/RTS-Arena = RTS-Arena.exe + _internal)
         run: python -m PyInstaller --noconfirm --clean RTSArena.spec
 
       - name: Self-test exe (RhakMu / TaejoWanggeon engines and data inside the package)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--self-test', "$PWD\selftest.json" -PassThru -Wait
+          $p = Start-Process -FilePath dist/RTS-Arena/RTS-Arena.exe -ArgumentList '--self-test', "$PWD\selftest.json" -PassThru -Wait
           Get-Content selftest.json
           if ($p.ExitCode -ne 0) { throw "self-test failed" }
 
@@ -101,7 +101,7 @@ jobs:
           $s = Join-Path $env:RUNNER_TEMP "wg-session"
           New-Item -ItemType Directory -Force $s | Out-Null
           @{ session = $s; exe = (Join-Path $s "missing.exe"); engine = @{}; action = "play" } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $s "request.json")
-          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--replay-worker', (Join-Path $s "request.json") -PassThru -Wait
+          $p = Start-Process -FilePath dist/RTS-Arena/RTS-Arena.exe -ArgumentList '--replay-worker', (Join-Path $s "request.json") -PassThru -Wait
           $st = Get-Content (Join-Path $s "status.json") -Raw | ConvertFrom-Json
           $st | ConvertTo-Json
           if ($st.state -ne 'failed') { throw "replay worker did not run" }
@@ -113,27 +113,64 @@ jobs:
           $w = Join-Path $env:RUNNER_TEMP "sc-work"
           $f = Join-Path $env:RUNNER_TEMP "broken.screplay"
           Set-Content -Path $f -Value "not a replay"
-          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--samchun-replay', 'validate', '--file', $f, '--work', $w -PassThru -Wait
+          $p = Start-Process -FilePath dist/RTS-Arena/RTS-Arena.exe -ArgumentList '--samchun-replay', 'validate', '--file', $f, '--work', $w -PassThru -Wait
           if ($p.ExitCode -eq 0) { throw "broken replay was accepted" }
           if (-not (Test-Path (Join-Path $w "error.log"))) { throw "replay engine did not run (no error.log)" }
           Get-Content (Join-Path $w "error.log") -Tail 3
-          $p = Start-Process -FilePath dist/RTS-Arena.exe -ArgumentList '--patch-replay-network', $f, '1.2.3.4' -PassThru -Wait
+          $p = Start-Process -FilePath dist/RTS-Arena/RTS-Arena.exe -ArgumentList '--patch-replay-network', $f, '1.2.3.4' -PassThru -Wait
           if ($p.ExitCode -ne 1) { throw "network helper should reject a non-game file" }
 
       - name: Smoke-start exe
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist/RTS-Arena.exe -PassThru
+          $p = Start-Process -FilePath dist/RTS-Arena/RTS-Arena.exe -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "RTS-Arena.exe exited early with code $($p.ExitCode)" }
+          # 설치 프로그램(자체 업데이트)이 '런처가 켜져 있다' 를 아는 신호
+          $m = [System.Threading.Mutex]::OpenExisting('RTSArenaLauncher')
+          $m.Dispose()
           Stop-Process -Id $p.Id -Force
           "RTS-Arena.exe stayed up"
+
+      - name: Build installer (Inno Setup -> dist/RTS-Arena-Setup.exe)
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $defs = @("/DAppVersion=${{ steps.ver.outputs.version }}")
+          if (Test-Path (Join-Path (Split-Path $iscc) "Languages\Korean.isl")) { $defs += "/DKorean" } else { "Korean.isl not found: English installer text" }
+          & $iscc @defs installer\RTSArena.iss
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+          Get-Item dist/RTS-Arena-Setup.exe | Select-Object Name, Length
+
+      - name: Install test (silent install, self-test of the installed copy, update over it)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "RTS-Arena-installed"
+          $log = Join-Path $env:RUNNER_TEMP "setup.log"
+          foreach ($round in 1, 2) {
+            # 2번째 = 설치된 위에 다시 (자체 업데이트와 같은 명령). /NOLAUNCH = 설치 뒤 런처를 띄우지 않음
+            $p = Start-Process -FilePath dist/RTS-Arena-Setup.exe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOLAUNCH', "/DIR=$d", "/LOG=$log" -PassThru -Wait
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "setup failed (round $round, code $($p.ExitCode))" }
+            if (-not (Test-Path "$d\RTS-Arena.exe") -or -not (Test-Path "$d\_internal")) { throw "installed files missing" }
+            if ($round -eq 1) { Set-Content -Path "$d\_internal\stale-from-old-version.txt" -Value "x" }
+          }
+          if (Test-Path "$d\_internal\stale-from-old-version.txt") { throw "old program files were not removed on update" }
+          $p = Start-Process -FilePath "$d\RTS-Arena.exe" -ArgumentList '--self-test', "$PWD\selftest-installed.json" -PassThru -Wait
+          Get-Content selftest-installed.json
+          if ($p.ExitCode -ne 0) { throw "self-test of the installed copy failed" }
+          if (-not (Get-ChildItem "$d\unins*.exe")) { throw "uninstaller missing" }
 
       - name: Hash
         id: hash
         shell: pwsh
         run: |
-          $f = Get-Item dist/RTS-Arena.exe
+          # 예전 단일 exe 런처·예전 다운로드 주소(…/RTS-Arena.exe)용으로 같은 설치 프로그램을 그 이름으로도 올린다
+          Copy-Item dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe
+          $f = Get-Item dist/RTS-Arena-Setup.exe
           $sha = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
           "size=$($f.Length)" >> $env:GITHUB_OUTPUT
           "sha=$sha" >> $env:GITHUB_OUTPUT
@@ -141,8 +178,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RTS-Arena
-          path: dist/RTS-Arena.exe
+          name: RTS-Arena-Setup
+          path: dist/RTS-Arena-Setup.exe
 
       - name: Publish release and catalog (new version only)
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
@@ -164,10 +201,11 @@ jobs:
 
           - 라크무 엔진: 라크무 런처 v$engine 소스 내장
           - 태조왕건 엔진: 태조왕건 런처 v$wg 소스 내장
+          - 설치 프로그램: RTS-Arena-Setup.exe (RTS-Arena.exe 는 같은 파일 — 예전 런처의 자동 업데이트·예전 주소용)
           - 크기: ${{ steps.hash.outputs.size }} bytes
           - SHA256: ${{ steps.hash.outputs.sha }}
           "@
-          gh release create $env:TAG dist/RTS-Arena.exe --target $(git rev-parse HEAD) --title "RTS-Arena Launcher $env:TAG" --notes $notes
+          gh release create $env:TAG dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe --target $(git rev-parse HEAD) --title "RTS-Arena Launcher $env:TAG" --notes $notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 사용자 런처가 읽는 arena.json 을 새 Release 로 (Release 가 생긴 뒤에 바꿔야 404 가 없다)
           git fetch origin main

@@ -1,5 +1,5 @@
 # PyInstaller 빌드 설정 — build.bat / GitHub Actions 가 실행
-# 결과: dist\RTS-Arena.exe (단일 파일, 관리자 권한 자동 요청)
+# 결과: dist\RTS-Arena\ (폴더형: RTS-Arena.exe + _internal, 관리자 권한 자동 요청) → installer\RTSArena.iss 가 설치 프로그램으로 묶는다
 #
 # 라크무 엔진: arena_games/rhakmu_core 의 라크무 런처 소스를 최상위 모듈(launcher, minimap_patch …)로 넣는다.
 # 라크무 모듈들은 데이터 파일을 sys._MEIPASS 기준으로 찾으므로, 라크무 런처 exe 와 같은 상대 위치에 둔다.
@@ -144,7 +144,11 @@ version_info = VSVersionInfo(
         StringStruct('ProductName', 'RTS-Arena Launcher'),
         StringStruct('ProductVersion', _ver)])]),
           VarFileInfo([VarStruct('Translation', [0x0412, 1200])])])
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name='RTS-Arena',
+# 폴더형(onedir): dist\RTS-Arena\RTS-Arena.exe + _internal\ — 설치 프로그램(installer\RTSArena.iss)이 이 폴더를 설치한다.
+# 단일 파일 exe 는 실행할 때마다 자기 안의 DLL·데이터를 임시 폴더(_MEI…)에 풀어 실행하는데, 백신이 악성 설치 프로그램과
+# 같은 동작으로 본다 (2026-12-05 사용자 지시로 설치형). 코드에서 sys._MEIPASS 는 그대로 _internal 폴더를 가리킨다.
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='RTS-Arena',
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False, version=version_info,
           console=False, disable_windowed_traceback=False,
           icon='assets/app.ico', uac_admin=True)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='RTS-Arena')
