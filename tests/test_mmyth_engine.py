@@ -534,7 +534,11 @@ class LaunchTest(Home, unittest.TestCase):
     def test_custom_ports_and_running_game(self):
         m = module({"game_dir": str(self.game)}, {"lobby_port": 7000, "relay_port": 7001})
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "203.0.113.9")):
-            # 기본 = 직접 연결: 중계 주소를 넘기지 않고(엔진이 중계를 켜지 않는다) 게임 포트를 연다
+            # 기본 = 서버 중계 (공유기 설정 없이)
+            self.assertEqual(m.link(), "relay")
+            self.assertEqual(m.p2p_ports, [])
+            # 직접 연결: 중계 주소를 넘기지 않고(엔진이 중계를 켜지 않는다) 게임 포트를 연다
+            m.state["link"] = "direct"
             self.assertEqual(m.online(), {"host": "203.0.113.9", "ip": "203.0.113.9", "port": 7000})
             self.assertIn(("TCP", 2560), m.p2p_ports)
             self.assertIn(("UDP", 2560), m.p2p_ports)

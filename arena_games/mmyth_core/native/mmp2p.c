@@ -844,6 +844,125 @@ static int WINAPI h_recvfrom(SOCKET s, char *buf, int n, int flags, struct socka
     return r;
 }
 
+/* ---------- WSASendTo (2026-12-06) ----------
+ * 게임(MMyth.exe 0x4B5120)은 자기 글을 IDirectPlay4::SendEx 로 보낸다. dpwsockx 는 SendEx 의 UDP 를 sendto 가 아니라
+ * ws2_32 의 WSASendTo(겹친 입출력)로 내보낸다 (CI 의 실제 DirectPlay 로 확인) → 위 h_sendto 를 거치지 않아
+ * 가상 IP(10.207.x.y)로 그대로 나가 사라졌다. DirectPlay 자체의 글(참가 절차·핑 = Send → sendto)은 중계로 오가는데
+ * 게임의 글(방 참여자 표 0x10B 등)만 한 번도 도착하지 않던 까닭이다 — '방에 들어갔는데 참여자가 안 보임'.
+ * ws2_32!WSASendTo 의 첫 5바이트(mov edi,edi / push ebp / mov ebp,esp)를 이 함수로 가는 jmp 로 바꾼다. */
+typedef int (WINAPI *wsasendto_t)(SOCKET, WSABUF *, DWORD, DWORD *, DWORD, const struct sockaddr *, int, WSAOVERLAPPED *,
+                                  LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+static wsasendto_t g_real_wsasendto;             /* 원래 함수 (첫 5바이트 + 되돌아가는 jmp) */
+
+typedef struct {
+    WSAOVERLAPPED ov;                            /* 맨 앞: 완료 때 이 구조체를 되찾는다 */
+    WSAOVERLAPPED *user_ov;
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE user_done;
+    DWORD size;                                  /* 게임이 보낸 크기 (중계 머리 16바이트 제외) */
+    char data[1];
+} wsend_t;
+
+static void CALLBACK wsend_done(DWORD error, DWORD moved, WSAOVERLAPPED *ov, DWORD flags)
+{
+    wsend_t *w = (wsend_t *)ov;
+    (void)moved;
+    if (w->user_ov) {
+        w->user_ov->Internal = ov->Internal;
+        w->user_ov->InternalHigh = w->size;
+    }
+    w->user_done(error, error ? 0 : w->size, w->user_ov, flags);
+    HeapFree(GetProcessHeap(), 0, w);
+}
+
+static int WINAPI h_WSASendTo(SOCKET s, WSABUF *bufs, DWORD count, DWORD *sent, DWORD flags, const struct sockaddr *to_,
+                              int tolen, WSAOVERLAPPED *ov, LPWSAOVERLAPPED_COMPLETION_ROUTINE done)
+{
+    const struct sockaddr_in *to = (const void *)to_;
+    static volatile LONG told;
+    u_long ip;
+    DWORD i, n = 0;
+    if (!to || tolen < (int)sizeof *to || to->sin_family != AF_INET || !bufs || !count || !relay_on())
+        return g_real_wsasendto(s, bufs, count, sent, flags, to_, tolen, ov, done);
+    ip = to->sin_addr.s_addr;
+    if (!is_vip(ip) && g_enum_ip && ip == g_enum_ip && g_enum_state == 1 && g_enum_vip) ip = g_enum_vip;
+    if (!is_vip(ip)) {
+        if (g_active) outside("UDP(WSASendTo)", ip, to->sin_port);
+        return g_real_wsasendto(s, bufs, count, sent, flags, to_, tolen, ov, done);
+    }
+    for (i = 0; i < count; i++) n += bufs[i].len;
+    {
+        wsend_t *w = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *w + 16 + n);
+        struct sockaddr_in me;
+        WSABUF one;
+        DWORD moved = 0, at = 16;
+        int len = sizeof me, r, e;
+        char *p;
+        if (!w) { WSASetLastError(WSAENOBUFS); return SOCKET_ERROR; }
+        p = w->data;
+        memset(&me, 0, sizeof me);
+        getsockname(s, (struct sockaddr *)&me, &len);
+        memcpy(p, "MMR\x03", 4);
+        memcpy(p + 4, g_key, 4);
+        memcpy(p + 8, &ip, 4);
+        memcpy(p + 12, &to->sin_port, 2);
+        memcpy(p + 14, &me.sin_port, 2);
+        for (i = 0; i < count; i++) { memcpy(p + at, bufs[i].buf, bufs[i].len); at += bufs[i].len; }
+        one.buf = p;
+        one.len = at;
+        w->size = n;
+        w->user_ov = ov;
+        w->user_done = done;
+        if (InterlockedIncrement(&told) == 1) say("게임의 글(SendEx → WSASendTo)도 중계로 보냄");
+        udp_first(1, ip, to->sin_port);
+        trace("UDP ⇒", ip, to->sin_port, p + 16, (int)n);
+        if (done) {                              /* 완료 함수: 게임이 보낸 크기로 고쳐 넘기고 버퍼를 푼다 */
+            if (ov) w->ov.hEvent = ov->hEvent;
+            r = g_real_wsasendto(s, &one, 1, &moved, flags, (struct sockaddr *)&g_relay, sizeof g_relay, &w->ov, wsend_done);
+            e = WSAGetLastError();
+            if (r == SOCKET_ERROR && e != WSA_IO_PENDING) HeapFree(GetProcessHeap(), 0, w);   /* 완료 함수는 불리지 않는다 */
+        } else {
+            /* 완료 함수 없이 겹친 입출력이면 게임의 OVERLAPPED 를 그대로 쓴다. UDP 보내기는 바로 끝나므로(자료는 커널이 복사)
+             * 돌아온 뒤 버퍼를 풀어도 된다 — 아주 드물게 미뤄지면(WSA_IO_PENDING) 버퍼를 남겨 둔다. */
+            r = g_real_wsasendto(s, &one, 1, &moved, flags, (struct sockaddr *)&g_relay, sizeof g_relay, ov, NULL);
+            e = WSAGetLastError();
+            if (ov && r == 0) ov->InternalHigh = n;
+            if (!(r == SOCKET_ERROR && e == WSA_IO_PENDING)) HeapFree(GetProcessHeap(), 0, w);
+        }
+        if (sent && r == 0) *sent = n;
+        WSASetLastError(e);
+        return r;
+    }
+}
+
+static void hook_wsasendto(void)
+{
+    static const unsigned char PROLOGUE[5] = { 0x8B, 0xFF, 0x55, 0x8B, 0xEC };
+    HMODULE ws2 = LoadLibraryA("ws2_32.dll");
+    unsigned char *f = ws2 ? (unsigned char *)GetProcAddress(ws2, "WSASendTo") : NULL, *t;
+    DWORD old;
+    LONG rel;
+    if (g_real_wsasendto) return;
+    if (!f || memcmp(f, PROLOGUE, 5)) {
+        say("WSASendTo 를 받지 못함 (%s) — 게임의 글이 중계로 가지 않을 수 있음",
+            f ? "함수 머리가 예상과 다름" : "ws2_32 에 없음");
+        return;
+    }
+    t = VirtualAlloc(NULL, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!t) return;
+    memcpy(t, f, 5);
+    t[5] = 0xE9;
+    rel = (LONG)((f + 5) - (t + 10));
+    memcpy(t + 6, &rel, 4);
+    if (!VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &old)) { say("WSASendTo 를 받지 못함 (쓰기 불가 %lu)", GetLastError()); return; }
+    g_real_wsasendto = (wsasendto_t)t;
+    rel = (LONG)((unsigned char *)h_WSASendTo - (f + 5));
+    f[0] = 0xE9;
+    memcpy(f + 1, &rel, 4);
+    VirtualProtect(f, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), f, 5);
+    say("WSASendTo 연결 (게임의 SendEx 글)");
+}
+
 /* ---------- import 표 바꾸기 ---------- */
 static const struct { const char *name; void *hook; } HOOKS[] = {
     { "socket", h_socket }, { "closesocket", h_closesocket }, { "ioctlsocket", h_ioctlsocket }, { "bind", h_bind },
@@ -936,6 +1055,7 @@ int mmp2p_start_with(const char *directory, const char *server, int port, int lo
     say("mmp2p 시작 — 서버 %s:%d", g_server, g_port);
     g_inited = patch("dpwsockx.dll") > 0;
     if (g_inited) {
+        hook_wsasendto();
         HANDLE t = CreateThread(NULL, 0, connector_thread, NULL, 0, NULL);
         if (t) CloseHandle(t);
     }

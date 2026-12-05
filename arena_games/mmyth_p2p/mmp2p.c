@@ -845,7 +845,7 @@ static int WINAPI h_recvfrom(SOCKET s, char *buf, int n, int flags, struct socka
 
 /* ---------- WSASendTo (2026-12-06) ----------
  * 게임(MMyth.exe 0x4B5120)은 자기 글을 IDirectPlay4::SendEx 로 보낸다. dpwsockx 는 SendEx 의 UDP 를 sendto 가 아니라
- * ws2_32 의 WSASendTo(겹친 입출력)로 내보내고, 그 함수는 import 표에 없다(GetProcAddress) → 위 h_sendto 를 거치지 않아
+ * ws2_32 의 WSASendTo(겹친 입출력)로 내보낸다 (CI 의 실제 DirectPlay 로 확인) → 위 h_sendto 를 거치지 않아
  * 가상 IP(10.207.x.y)로 그대로 나가 사라졌다. DirectPlay 자체의 글(참가 절차·핑 = Send → sendto)은 중계로 오가는데
  * 게임의 글(방 참여자 표 0x10B 등)만 한 번도 도착하지 않던 까닭이다 — '방에 들어갔는데 참여자가 안 보임'.
  * ws2_32!WSASendTo 의 첫 5바이트(mov edi,edi / push ebp / mov ebp,esp)를 이 함수로 가는 jmp 로 바꾼다. */

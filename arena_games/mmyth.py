@@ -85,7 +85,7 @@ class Millennium(GameModule):
             {"type": "check", "label": "인터넷 대전을 커뮤니티 서버로 연결",
              "value": s.get("community", True), "set": lambda v: self._set("community", v)},
             {"type": "choice", "label": "경기 연결 방식 (방장·참가자 모두 같게)", "value": self.link(),
-             "choices": [("direct", "직접 연결 — 공유기 포트 자동 열기 (권장)"), ("relay", "서버 중계 (시험 중)")],
+             "choices": [("relay", "서버 중계 — 공유기 설정 필요 없음 (기본)"), ("direct", "직접 연결 — 공유기 포트를 열어야 함")],
              "set": lambda v: self._set("link", v)},
             {"type": "choice", "label": "전장 배경음악 음량", "value": self._volume(),
              "choices": [(v, "음소거" if v == 0 else f"{v}%") for v in VOLUMES], "set": self._set_volume},
@@ -155,7 +155,8 @@ class Millennium(GameModule):
     # ── 경기 연결 방식 ───────────────────────────────────
     # direct = DirectPlay 원래 방식: 서로의 PC 로 바로 접속한다 → 공유기에서 게임 포트(TCP·UDP 2560)를 열어야 한다
     #          (통합런처가 UPnP 로 자동으로 연다 — arena_core/portmap, 태조왕건과 같은 방식). 실제 게임에서 확인된 방식.
-    # relay  = 서버 중계 (mmp2p): 포트를 열지 않아도 되지만 참가 뒤 참여자가 보이지 않는 문제가 남아 있다 (시험 중).
+    # relay  = 서버 중계 (mmp2p, 기본 — 2026-12-06 사용자 지시 '공유기 설정 없이'): 포트를 열지 않아도 된다. 참가 뒤 참여자가 안 보이던
+    #          원인(게임의 SendEx 글이 WSASendTo 로 나가 중계를 못 탐)을 고쳤다 — CI 의 실제 DirectPlay 로 확인, 실제 게임은 확인 전.
     # 방장과 참가자가 같은 방식이어야 한다.
     DIRECT_PORTS = [("TCP", 2560), ("UDP", 2560), ("TCP", 47624), ("UDP", 47624)]
     @property
@@ -169,8 +170,8 @@ class Millennium(GameModule):
                 "방 만들기·참가가 됩니다 (공유기가 없으면 무시)")
 
     def link(self) -> str:
-        value = self.state.get("link") or self.catalog.get("link") or "direct"
-        return value if value in ("direct", "relay") else "direct"
+        value = self.state.get("link") or self.catalog.get("link") or "relay"
+        return value if value in ("direct", "relay") else "relay"
 
     @property
     def p2p_ports(self) -> list:

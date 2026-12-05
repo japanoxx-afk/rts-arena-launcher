@@ -348,6 +348,13 @@
     `portmap._open_outer`: 안쪽 공유기 바깥 주소가 사설 IP 면 바깥 공유기(같은 대역 .1/.254)에 SSDP 를 **직접** 보내(멀티캐스트는 못 넘음) 같은 포트를
     '안쪽 공유기 주소로' 전달 건다 (바깥에서 보면 요청자 = 안쪽 공유기라 UPnP 가 받아 준다). 안 되면 상태 줄·리포트에 '바깥 공유기(주소)에서 … 로 열기' 안내
     (`Mmyth.portmap_failed_note` — result `outer`). 실제 두 겹 공유기에서는 확인 전. 같은 PC 의 IOP·태조왕건 포트 열기도 이 때문에 늘 '실패'였다.
+  - **참여자가 안 보이던 원인을 찾음 (2026-12-06 03시, 사용자 지시 '공유기 설정 없이 되게') → 기본을 다시 서버 중계로**: MMyth.exe 를 읽어 보니
+    게임은 자기 글을 `IDirectPlay4::SendEx` 로 보낸다 (0x4B5120 — idTo 0 = 모두, flags 0 = 비보장; 방장은 DPSYS_CREATEPLAYERORGROUP 을 받으면
+    (0x487FA0) 참여자 표 0x10B(0x170바이트)를 그렇게 보낸다). dpwsockx 는 SendEx 의 UDP 를 `sendto` 가 아니라 ws2_32 `WSASendTo` 로 내보내 mmp2p 의
+    import 표 hook 을 거치지 않았다 → 가상 IP 로 그대로 나가 사라짐. DirectPlay 자체의 글(참가 절차·핑)만 중계를 탔던 까닭. 시험 프로그램은 `Send` 만 써서 못 잡았다.
+    고침: mmp2p `hook_wsasendto` — ws2_32!WSASendTo 첫 5바이트를 jmp 로 (`h_WSASendTo`, 완료 함수·OVERLAPPED 는 게임이 보낸 크기로 맞춰 넘김).
+    기록 'WSASendTo 연결', '게임의 글(SendEx → WSASendTo)도 중계로 보냄', `UDP ⇒`. `test/dptest.c` 방장이 게임처럼 SendEx — CI 에서 고치기 전 실패(sendex=0)·고친 뒤 통과 확인.
+    `Mmyth.link()` 기본 = relay (직접 연결은 톱니 메뉴 선택). 실제 게임 두 대로는 확인 전. 받는 쪽(recvfrom)은 핑이 오간 것으로 보아 그대로 됨.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다
