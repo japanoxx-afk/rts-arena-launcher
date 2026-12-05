@@ -338,7 +338,8 @@ class Millennium(GameModule):
             return "mmp2p.log 없음 — 이 PC 에서 통합런처로 띄운 천년의신화가 아직 경기 연결(DirectPlay)을 만들지 않았습니다."
         out = []
         for mtime, session, f in sorted(logs, reverse=True)[:self.RELAY_LOGS]:
-            text = fold_repeats(f.read_text(encoding="utf-8", errors="replace"))
+            raw = f.read_text(encoding="utf-8", errors="replace")
+            text = relay_summary(raw) + "\n" + fold_repeats(raw)
             budget = self.RELAY_LOG_CHARS // self.RELAY_LOGS
             if len(text) > budget:
                 text = text[:budget // 2] + "\n… (가운데 생략) …\n" + text[-budget // 2:]
@@ -407,26 +408,46 @@ class Millennium(GameModule):
         return {"key": key, "label": f"천년의신화 {game_map} · {', '.join(players)}"}, "\n".join(text)
 
 
-def fold_repeats(text: str) -> str:
-    """'12:00:00.000 [123] 내용' 줄들에서 시각·스레드만 다르고 내용(숫자 포함)이 같은 줄이 이어지면 하나로 접는다."""
-    out, last, count, first = [], None, 0, ""
-
-    def flush():
-        if last is None:
-            return
-        out.append(first + (f"   (… {count}번 되풀이, 마지막 {stamp})" if count > 1 else ""))
-
-    stamp = ""
+def fold_repeats(text: str, window: int = 4) -> str:
+    """mmp2p.log 접기: '시각 [스레드] 내용' 에서 내용이 바로 앞 몇 줄(window) 안에 이미 나온 줄은 빼고 개수만 적는다.
+    방 찾기는 'ENUM →' / 'ENUM …: 없음' 두 줄이 번갈아 수백 번 나오므로 한 줄씩 같은지만 보면 접히지 않는다."""
+    out, recent, skipped, last = [], [], 0, ""
     for line in text.splitlines():
         body = re.sub(r"^\S+ \[\d+\] ", "", line)
-        if body == last:
-            count += 1
-            stamp = line.split(" ", 1)[0]
+        if body in recent:
+            skipped += 1
+            last = line.split(" ", 1)[0]
             continue
-        flush()
-        last, count, first, stamp = body, 1, line, ""
-    flush()
+        if skipped:
+            out.append(f"   (… 위 줄들이 {skipped}줄 더 되풀이, 마지막 {last})")
+            skipped = 0
+        out.append(line)
+        recent = (recent + [body])[-window:]
+    if skipped:
+        out.append(f"   (… 위 줄들이 {skipped}줄 더 되풀이, 마지막 {last})")
     return "\n".join(out)
+
+
+def relay_summary(text: str) -> str:
+    """mmp2p.log 한 판의 요약 한 줄 — 방 입장 문제를 볼 때 먼저 읽는다."""
+    started = "mmp2p 시작" in text
+    hooked = re.search(r"Winsock 함수 (\d+)개", text)
+    connected = re.findall(r"연결 — 가상 IP (\S+) \(서버가 본 주소 ([^)]+)\)", text)
+    failed = re.findall(r"붙지 못함 — ([^(\n]+)", text)
+    udp = len(re.findall(r"UDP 포트 \d+ 등록", text))
+    enum_out = len(re.findall(r"ENUM → ", text))
+    enum_miss = re.findall(r"ENUM (\S+): 중계를 쓰는 게임 없음", text)
+    enum_in = len(re.findall(r"ENUM ← ", text))
+    streams = len(re.findall(r"(?:OUT|IN \d+):", text))
+    parts = ["시작함" if started else "시작 안 함",
+             f"DirectPlay 연결 {hooked.group(1)}개" if hooked else "DirectPlay 연결 없음 (dpwsockx 못 찾음?)",
+             f"중계 서버 연결 {len(connected)}번 (가상 IP {connected[-1][0]}, 서버가 본 주소 {connected[-1][1]})"
+             if connected else "중계 서버 연결 안 됨",
+             f"실패 {len(failed)}번 ({failed[-1].strip()})" if failed else "",
+             f"게임 UDP 등록 {udp}번", f"방 찾기 보냄 {enum_out}번" if enum_out else "",
+             f"상대가 중계에 없음 {len(enum_miss)}번 ({', '.join(sorted(set(enum_miss)))})" if enum_miss else "",
+             f"방 찾기 받음 {enum_in}번 (내가 방장)" if enum_in else "", f"경기 연결 {streams}개" if streams else ""]
+    return "요약: " + " · ".join(p for p in parts if p)
 
 
 class ReplayControls:

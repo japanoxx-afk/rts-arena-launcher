@@ -1531,12 +1531,45 @@ class ReportDialog:
             self.app.last_error = None
             more = ("\n\n같은 경기를 한 상대에게도 에러리포트(같은 경기 리플레이 첨부)를 보내 달라고 하면 "
                     "두 PC 기록을 자동으로 비교합니다.") if kind in ("desync", "join") and replay else ""
-            alert(self.app, "에러리포트를 보냈습니다",
-                  f"리포트 번호: {rid}\n(클립보드에 복사했습니다)\n\n디스코드에 이 번호와 함께 상황을 알려 주시면 "
-                  f"빠르게 확인할 수 있습니다.{more}", "ok")
+            report_sent(self.app, rid, more)
         self.app.run_task("에러리포트 만드는 중… (진단 정보·리플레이 수집)",
                           lambda p, c: reporter.send(reporter.build(module, kind, description, error, replay), url),
                           done, show_progress=False)
+
+
+def report_sent(app, rid, more=""):
+    """리포트를 보낸 뒤: 번호와 [번호 복사] 단추 (누르면 클립보드에 리포트 번호)."""
+    d = Dialog(app, "에러리포트를 보냈습니다")
+    tk.Label(d.body, text="에러리포트를 보냈습니다", bg=C["panel"], fg=C["green"], font=font(13, "bold"),
+             anchor="w").pack(fill="x")
+    row = tk.Frame(d.body, bg=C["panel"])
+    row.pack(fill="x", pady=(8, 0))
+    tk.Label(row, text="리포트 번호:", bg=C["panel"], fg=C["text"], font=font(10)).pack(side="left")
+    number = tk.Entry(row, font=font(10, "bold"), bg=C["card"], fg=C["gold"], relief="flat", bd=4,
+                      readonlybackground=C["card"], width=len(rid) + 2)
+    number.insert(0, rid)
+    number.config(state="readonly")
+    number.pack(side="left", padx=(6, 0))
+    hint = tk.Label(d.body, text="(클립보드에 복사했습니다)", bg=C["panel"], fg=C["muted"], font=font(9), anchor="w")
+    hint.pack(fill="x")
+
+    def copy():
+        try:
+            app.clipboard_clear()
+            app.clipboard_append(rid)
+            app.update()                                  # 창을 닫아도 클립보드에 남게
+            hint.config(text="리포트 번호를 복사했습니다 — 디스코드 등에 붙여 넣으세요 (Ctrl+V)", fg=C["green"])
+        except tk.TclError:
+            hint.config(text="복사하지 못했습니다 — 번호를 직접 선택해 복사하세요", fg=C["red"])
+
+    tk.Label(d.body, text=f"디스코드에 이 번호와 함께 상황을 알려 주시면 빠르게 확인할 수 있습니다.{more}", bg=C["panel"],
+             fg=C["text"], font=font(10), justify="left", anchor="w", wraplength=410).pack(fill="x", pady=(8, 0))
+    d.add_button("확인", lambda: d.done(True), "primary")
+    d.copy_button = d.add_button("번호 복사", copy)
+    d.bind("<Return>", lambda e: d.done(True))
+    copy()
+    hint.config(text="(클립보드에 복사했습니다)", fg=C["muted"])
+    return d.run()
 
 
 def self_test(out_path):
