@@ -315,7 +315,36 @@ class Millennium(GameModule):
     _last_session = None
 
     def report_sections(self) -> list:
-        return [{"name": f"천년의신화 진단 리포트 (엔진 v{self.module_version()})", "text": self._diagnostics()}]
+        return [{"name": f"천년의신화 진단 리포트 (엔진 v{self.module_version()})", "text": self._diagnostics()},
+                {"name": "천년의신화 경기 중계 기록 (mmp2p.log)", "text": self._relay_logs()}]
+
+    RELAY_LOGS, RELAY_LOG_CHARS = 5, 60_000
+
+    def _relay_logs(self) -> str:
+        """최근 게임들의 경기 중계 기록 (세션 폴더 mmp2p.log) — 방에 못 들어갈 때 원인이 여기 있다.
+        같은 줄이 수백 번 되풀이되므로(방 찾기) 이어진 같은 줄은 '(n번 되풀이)' 로 접고, 시작 부분(연결·실패 까닭)은 꼭 남긴다."""
+        from . import mmyth_engine as E
+        root = E.user_home() / "R"
+        logs = []
+        if root.is_dir():
+            for session in root.iterdir():
+                f = session / "mmp2p.log"
+                try:
+                    if f.is_file():
+                        logs.append((f.stat().st_mtime, session, f))
+                except OSError:
+                    pass
+        if not logs:
+            return "mmp2p.log 없음 — 이 PC 에서 통합런처로 띄운 천년의신화가 아직 경기 연결(DirectPlay)을 만들지 않았습니다."
+        out = []
+        for mtime, session, f in sorted(logs, reverse=True)[:self.RELAY_LOGS]:
+            text = fold_repeats(f.read_text(encoding="utf-8", errors="replace"))
+            budget = self.RELAY_LOG_CHARS // self.RELAY_LOGS
+            if len(text) > budget:
+                text = text[:budget // 2] + "\n… (가운데 생략) …\n" + text[-budget // 2:]
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime))
+            out.append(f"[세션 {session.name} — 마지막 기록 {stamp}]\n{text}")
+        return "\n\n".join(out)
 
     def _diagnostics(self) -> str:
         from . import mmyth_engine as E
@@ -351,7 +380,7 @@ class Millennium(GameModule):
         recent = sorted((p for p in sessions.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[-3:] \
             if sessions.is_dir() else []
         for session in recent:
-            for name in ("engine.txt", "status.txt", "mmp2p.log"):
+            for name in ("engine.txt", "status.txt"):                       # mmp2p.log 는 따로 ('경기 중계 기록')
                 f = session / name
                 if f.is_file():
                     out.append(f"[세션 {session.name} {name}]\n" + f.read_text(encoding="utf-8", errors="replace")[-3000:])
@@ -376,6 +405,28 @@ class Millennium(GameModule):
                 f"화면 모드: {info['Mode']} · 실행 파일 {info['PatchSHA256'][:16]} · 엔진 {info['EngineSHA256'][:16]}",
                 f"기록 시각: {info['RecordedAt']}"]
         return {"key": key, "label": f"천년의신화 {game_map} · {', '.join(players)}"}, "\n".join(text)
+
+
+def fold_repeats(text: str) -> str:
+    """'12:00:00.000 [123] 내용' 줄들에서 시각·스레드만 다르고 내용(숫자 포함)이 같은 줄이 이어지면 하나로 접는다."""
+    out, last, count, first = [], None, 0, ""
+
+    def flush():
+        if last is None:
+            return
+        out.append(first + (f"   (… {count}번 되풀이, 마지막 {stamp})" if count > 1 else ""))
+
+    stamp = ""
+    for line in text.splitlines():
+        body = re.sub(r"^\S+ \[\d+\] ", "", line)
+        if body == last:
+            count += 1
+            stamp = line.split(" ", 1)[0]
+            continue
+        flush()
+        last, count, first, stamp = body, 1, line, ""
+    flush()
+    return "\n".join(out)
 
 
 class ReplayControls:

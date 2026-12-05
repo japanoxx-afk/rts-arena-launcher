@@ -650,6 +650,29 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertNotIn("**", notes)
         self.assertEqual(m.module_version(), E.launcher_version())
 
+    def test_report_has_the_relay_logs(self):
+        m = module({"game_dir": str(self.game)})
+        with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):
+            sections = m.report_sections()
+        self.assertIn("mmp2p.log 없음", sections[1]["text"])
+        old, new = E.new_session(), E.new_session()
+        lines = ["16:06:34.352 [30908] mmp2p 시작 — 서버 203.0.113.9:6116",
+                 "16:06:34.360 [30908] 서버 203.0.113.9:6116 에 붙지 못함 — TCP 연결 안 됨 (203.0.113.9, 오류 10060)"]
+        lines += [f"16:07:{i:02d}.000 [{8000 + i}] ENUM 58.29.97.183: 중계를 쓰는 게임 없음 → 직접" for i in range(40)]
+        lines += ["16:08:00.000 [30908] 서버 203.0.113.9:6116 연결 — 가상 IP 10.207.0.1 (서버가 본 주소 1.2.3.4)"]
+        (new / "mmp2p.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (old / "mmp2p.log").write_text("15:00:00.000 [1] mmp2p 시작\n", encoding="utf-8")
+        os.utime(old / "mmp2p.log", (time.time() - 100, time.time() - 100))
+        with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):
+            name, text = m.report_sections()[1]["name"], m.report_sections()[1]["text"]
+        self.assertIn("mmp2p.log", name)
+        self.assertLess(text.index(new.name), text.index(old.name))             # 최근 것부터
+        self.assertIn("붙지 못함 — TCP 연결 안 됨", text)                          # 시작 부분(실패 까닭)이 남는다
+        self.assertEqual(text.count("중계를 쓰는 게임 없음"), 1)
+        self.assertIn("40번 되풀이, 마지막 16:07:39.000", text)
+        self.assertIn("가상 IP 10.207.0.1", text)
+        self.assertNotIn("mmp2p.log]", m.report_sections()[0]["text"])            # 진단 리포트에 두 번 넣지 않는다
+
     def test_map_editor(self):
         m = module({"game_dir": str(self.game)})
         editor = self.game / "MapEditor.exe"
