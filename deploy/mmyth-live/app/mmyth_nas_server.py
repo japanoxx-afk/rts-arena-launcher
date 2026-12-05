@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.10"
+VERSION = "1.11"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -82,16 +82,16 @@ MOTD = "RTS-Arena 천년의신화 서버입니다.\n처음이면 [등록]으로 
 def text(raw: bytes) -> str:
     raw = raw.split(b"\0", 1)[0]
     try:
-        return raw.decode("euc-kr").strip()
+        return raw.decode("cp949").strip()
     except UnicodeDecodeError:
         return raw.decode("latin-1", "replace").strip()
 
 
 def field(value: str, size: int) -> bytes:
-    """EUC-KR 고정 길이 칸 (마지막 바이트는 항상 0, 한글이 반쪽으로 잘리지 않게)."""
+    """CP949(EUC-KR 확장) 고정 길이 칸 (마지막 바이트는 항상 0, 한글이 반쪽으로 잘리지 않게)."""
     raw = b""
     for ch in value:
-        enc = ch.encode("euc-kr", "replace")
+        enc = ch.encode("cp949", "replace")
         if len(raw) + len(enc) > size - 1:
             break
         raw += enc
@@ -151,7 +151,7 @@ class Accounts:
         return self.db.execute("SELECT shown, salt, digest FROM accounts WHERE name=?", (name,)).fetchone()
 
     def create(self, name, password) -> bool:
-        if not valid_name(name) or not password or len(password.encode("euc-kr", "replace")) > 20 or self.get(name):
+        if not valid_name(name) or not password or len(password.encode("cp949", "replace")) > 20 or self.get(name):
             return False
         salt = os.urandom(16)
         self.db.execute("INSERT INTO accounts(name, shown, salt, digest, created) VALUES(?,?,?,?,?)",
@@ -170,7 +170,7 @@ class Accounts:
 
 
 def valid_name(name: str) -> bool:
-    raw = name.encode("euc-kr", "replace")
+    raw = name.encode("cp949", "replace")
     return 0 < len(raw) <= 20 and name.lower() != "guest" and not any(ord(c) < 33 for c in name)
 
 
@@ -315,7 +315,7 @@ class Session:
             self.writer.write(frame(kind, payload))
 
     def chat(self, sender, message, style=0):
-        raw = message.encode("euc-kr", "replace")[:900]
+        raw = message.encode("cp949", "replace")[:900]
         self.send(0x02, bytes([style]) + field(sender, 21) + struct.pack(">H", len(raw)) + raw)
 
     @property
@@ -477,7 +477,7 @@ class Lobby:
             return False
         if kind == 0x42:
             s.send(0x92, b"\0")
-            raw = self.motd.encode("euc-kr", "replace") + b"\0"
+            raw = self.motd.encode("cp949", "replace") + b"\0"
             s.send(0x04, struct.pack(">H", len(raw)) + raw)
             return None
         if kind == 0x12:

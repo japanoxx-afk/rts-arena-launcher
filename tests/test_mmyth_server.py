@@ -134,6 +134,21 @@ class LobbyTest(unittest.TestCase):
         s.sendall(bytes.fromhex("0700ff000d29ce"))                 # XOR 틀림 → 끊는다
         self.assertEqual(s.recv(16), b"")
 
+    def test_extended_hangul_name(self):
+        """게임(Windows 한국어 = CP949)은 EUC-KR 밖의 한글(똠·햏 등)도 보낸다. 서버도 CP949 로 읽고 써야 한다 (1.11)."""
+        name = "똠방햏자"
+        raw = name.encode("cp949")
+        with self.assertRaises(UnicodeDecodeError):                            # 1.10 까지: 읽지 못해 깨진 이름
+            raw.decode("euc-kr")
+        a = self.game()
+        a.join_channel()
+        a.send(0x14, raw.ljust(21, b"\0") + srv.field("pw", 21))
+        self.assertEqual(a.expect(0x64), bytes([0x64, 0]))
+        a.send(0x12, raw.ljust(21, b"\0") + srv.field("pw", 21))
+        self.assertEqual(a.expect(0x62), bytes([0x62, 0]))
+        self.assertEqual(srv.text(raw), name)
+        self.assertEqual(srv.field(name, 21)[:len(raw)], raw)
+
     def test_signup_login_and_lobby_screen(self):
         a = self.game()
         a.join_channel()
