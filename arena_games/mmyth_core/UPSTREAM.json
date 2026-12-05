@@ -1,9 +1,9 @@
 {
   "repo": "japanoxx-afk/1000year",
-  "source": "japanoxx-afk/1000year@1fad49e026e9b62217f28ef035d0fb009bdb6eab",
-  "commit": "1fad49e026e9b62217f28ef035d0fb009bdb6eab",
+  "source": "japanoxx-afk/1000year@fd6edecc5276e096ab5b02dc1f5c5695c227881f",
+  "commit": "fd6edecc5276e096ab5b02dc1f5c5695c227881f",
   "launcher_version": "0.7.5",
-  "synced_at": "2026-12-05T21:52:09+0900",
+  "synced_at": "2026-12-05T22:24:07+0900",
   "files": {
     "src/Core.cs": "5b1011a28d96817457eb89b928cb62b15e098d2d1a3ba3aebc22ad7f1ee604a4",
     "src/Launcher.cs": "990e07b7eb65e6d07bddc6db2cc70122500c78533d907374217a431180f44221",
@@ -14,7 +14,7 @@
     "native/battle_music.h": "04d0cc325648e6d9de0aec06e9e7699cd10f349f761f60748335e8d796bbcf57",
     "native/build-replay.cmd": "9973e677ebfd5047cfbf09f756dc48aedfd033742a21da193465a1a8bfe8ffad",
     "native/local_ui.h": "e844843418a2400964a3588395694d502fc672a8f33aa4e90e1031f1f2f1edbd",
-    "native/mmp2p.c": "dbf73c8ed629be6357ace40bc7168453bcbe92acf225ffd8f044d4f360c5e90d",
+    "native/mmp2p.c": "d806ca7df451e45f50734a8c74952907bb275eea54e67cb1a9fa9e3af54f3992",
     "native/online.h": "db935b68f0fc40f9af7d9948e68b50c3680dc6348964cde60c9f5d21b7022507",
     "native/render_profile.h": "9f371266ce52e7b6bf8ccbea94ef8bb0c881c3d6bbd8587b073bc837979b6d4c",
     "native/replay.cpp": "8d124e99443984659cc9ad17105b82a70b0b23ca438ecdeeba350476e9d7f3c3",

@@ -248,7 +248,7 @@
 
 ### 천년의신화 서버·중계 (2026-12-05 사용자 지시: 서버·멀티부터)
 
-- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.7: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.8: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
   `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
   + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
   새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
@@ -320,6 +320,11 @@
     중계에는 붙어도 방장 UDP 를 등록하지 못한다 → 참가자 쪽은 '중계를 쓰는 게임 없음'. 고침 두 겹: mmp2p `load_system` 이 Windows 의
     dpwsockx.dll 을 먼저 불러 둔다(이미 올라온 같은 이름을 DirectPlay 가 씀), 통합런처는 중계를 켠 경기 동안 게임 폴더 것을
     `dpwsockx.dll.arena-off` 로 치웠다가 게임이 끝나면 되돌린다(`mmyth_engine.set_aside_dpwsockx`/`restore_dpwsockx`). 일부만 잡히면 '일부만 연결 — 못 잡은 함수: …' 기록.
+  - **방에는 들어갔는데 'Host를 기다리고 있습니다' · 이름 안 보임 · 방장 화면엔 입장 안 함 (2026-12-05 22:14, 상대 IPXWrapper 없는 폴더로 옮긴 뒤)**:
+    방 찾기·참가 요청(TCP)은 중계로 오갔다. DirectPlay 는 참가 요청을 보낸 **뒤에** UDP 를 묶어(로그상 35 ms 뒤) 등록이 늦고, 그 사이 온 방장의 UDP 는
+    서버가 버렸다 → 서버 1.8: 등록 안 된 포트로 온 UDP 를 5초(64개까지) 맡아 두었다가 등록 즉시 넘김 (`RelayClient.early`, `/healthz` relay 의
+    `datagrams_early`·`datagrams_dropped`·`streams_unanswered`, 연결마다 LOG). mmp2p 는 'IN n 받음'·'IN n 닫힘 (받음·보냄 바이트)'·'UDP →/← 상대 (중계, 처음)' 기록.
+    그 판에 방장이 연 TCP 15개쯤 중 참가자 쪽 IN 은 2개뿐이었다 — 원인 미확인, 다음 기록으로 확인.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다

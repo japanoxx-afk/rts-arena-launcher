@@ -212,19 +212,23 @@ static DWORD WINAPI bridge_thread(LPVOID arg)
     struct sockaddr_in me, to;
     char line[160], buf[16384], a[32];
     int len = sizeof me, i, slot = -1;
+    long got_in = 0, got_out = 0;
     BOOL on = TRUE;
     HeapFree(GetProcessHeap(), 0, arg);
 
     far_ = tcp_to_relay(8000);
     if (far_ == INVALID_SOCKET) { say("IN %d: 서버에 붙지 못함", in.number); return 0; }
     wsprintfA(line, "ACC %s %d\n", g_token, in.number);
-    if (send_all(far_, line, lstrlenA(line))) goto done;
+    if (send_all(far_, line, lstrlenA(line))) { say("IN %d: ACC 를 보내지 못함", in.number); goto done; }
 
     local = socket(AF_INET, SOCK_STREAM, 0);
     memset(&me, 0, sizeof me);
     me.sin_family = AF_INET;
     me.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(local, (struct sockaddr *)&me, sizeof me) || getsockname(local, (struct sockaddr *)&me, &len)) goto done;
+    if (bind(local, (struct sockaddr *)&me, sizeof me) || getsockname(local, (struct sockaddr *)&me, &len)) {
+        say("IN %d: 내부 소켓 준비 실패 (오류 %d)", in.number, WSAGetLastError());
+        goto done;
+    }
     EnterCriticalSection(&g_cs);                 /* 게임의 accept 가 이 포트를 보면 보낸 사람의 가상 주소로 바꾼다 */
     for (i = 0; i < MAX_PEERS; i++)
         if (!g_incoming[i].local_port || GetTickCount() - g_incoming[i].tick > 600000) { slot = i; break; }
@@ -253,12 +257,15 @@ static DWORD WINAPI bridge_thread(LPVOID arg)
         if (FD_ISSET(far_, &r)) {
             n = recv(far_, buf, sizeof buf, 0);
             if (n <= 0 || send_all(local, buf, n)) break;
+            got_in += n;
         }
         if (FD_ISSET(local, &r)) {
             n = recv(local, buf, sizeof buf, 0);
             if (n <= 0 || send_all(far_, buf, n)) break;
+            got_out += n;
         }
     }
+    say("IN %d 닫힘 (받음 %ld · 보냄 %ld바이트)", in.number, got_in, got_out);
 done:
     if (far_ != INVALID_SOCKET) closesocket(far_);
     if (local != INVALID_SOCKET) closesocket(local);
@@ -324,6 +331,7 @@ static DWORD WINAPI control_thread(LPVOID arg)
                 in->from.sin_addr.s_addr = inet_addr(ip);
                 in->from.sin_port = htons((u_short)from_port);
                 in->to_port = (u_short)to_port;
+                say("IN %d 받음: %s:%d → 내 포트 %d", number, ip, from_port, to_port);
                 t = CreateThread(NULL, 0, bridge_thread, in, 0, NULL);
                 if (t) CloseHandle(t);
             }
@@ -472,6 +480,24 @@ static DWORD WINAPI connector_thread(LPVOID arg)
         if (!g_active) relay_on();
         Sleep(5000);
     }
+}
+
+/* 중계 UDP 를 처음 주고받은 상대만 기록한다 (경기 중에는 초당 수십 개라 다 적지 않는다) */
+static void udp_first(int sending, u_long vip, u_short port)
+{
+    static struct { u_long vip; u_short port; char dir; } seen[64];
+    static int count;
+    char a[32];
+    int i;
+    EnterCriticalSection(&g_log_cs);
+    for (i = 0; i < count; i++)
+        if (seen[i].vip == vip && seen[i].port == port && seen[i].dir == (char)sending) {
+            LeaveCriticalSection(&g_log_cs);
+            return;
+        }
+    if (count < 64) { seen[count].vip = vip; seen[count].port = port; seen[count].dir = (char)sending; count++; }
+    LeaveCriticalSection(&g_log_cs);
+    say("UDP %s %s:%u (중계, 처음)", sending ? "→" : "←", ip_text(vip, a), ntohs(port));
 }
 
 /* ---------- dpwsockx 가 부르는 Winsock ---------- */
@@ -693,6 +719,7 @@ static int WINAPI h_sendto(SOCKET s, const char *buf, int n, int flags, const st
             memcpy(p + 16, buf, n);
             r = sendto(s, p, n + 16, flags, (struct sockaddr *)&g_relay, sizeof g_relay);
             e = WSAGetLastError();
+            udp_first(1, ip, to->sin_port);
             if (p != stack) HeapFree(GetProcessHeap(), 0, p);
             WSASetLastError(e);
             return r < 0 ? r : n;
@@ -719,6 +746,7 @@ static int WINAPI h_recvfrom(SOCKET s, char *buf, int n, int flags, struct socka
             if (p[3] != 4 || r < 12) continue;                         /* 등록 확인 등: 게임에는 보이지 않는다 */
             memcpy(&from.sin_addr, p + 4, 4);                          /* 보낸 사람의 가상 IP · 포트 */
             memcpy(&from.sin_port, p + 8, 2);
+            udp_first(0, from.sin_addr.s_addr, from.sin_port);
             r -= 12;
             memcpy(buf, p + 12, r);
         } else if (r > 0) {

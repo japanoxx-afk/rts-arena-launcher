@@ -482,6 +482,16 @@ class RelayTest(unittest.TestCase):
         with self.assertRaises(socket.timeout):
             ub.recvfrom(100)
 
+    def test_udp_waits_for_the_port_to_be_registered(self):
+        """방장의 답(UDP)이 참가자의 UDP 등록보다 먼저 오면 맡아 두었다가 등록되는 즉시 넘긴다 (참가 직후 경합, 2026-12-05)."""
+        a, b = self.control(), self.control()
+        ua = self.udp(a, 2350)
+        ua.sendto(b"MMR\x03" + a["key"] + socket.inet_aton(b["vip"]) + struct.pack(">HH", 2560, 2350) + b"early",
+                  ("127.0.0.1", self.port))
+        time.sleep(0.2)
+        ub = self.udp(b, 2560)                                           # 이제 등록 → 맡아 둔 것이 온다
+        self.assertEqual(ub.recvfrom(100)[0][12:], b"early")
+
     def test_enum_goes_to_players_at_that_address(self):
         host, joiner = self.control(), self.control()
         self.udp(host, 2350)                                            # DirectPlay 를 연 게임만 받는다

@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.7"
+VERSION = "1.8"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -705,6 +705,7 @@ class RelayClient:
         self.token = os.urandom(16).hex()
         self.key = os.urandom(4)
         self.udp = {}                            # 게임의 UDP 포트 → 서버가 본 주소
+        self.early = {}                          # 아직 등록 안 된 UDP 포트로 온 것 → [(시각, 자료)] (등록되면 넘긴다)
         self.streams = 0
 
     def tell(self, line: str):
@@ -728,7 +729,8 @@ class Relay(asyncio.DatagramProtocol):
         self.next_vip = 0
         self.transport = None
         self.lobby = None                        # 로비 (방장 주소 ↔ 중계 접속 대조용)
-        self.stats = {"streams": 0, "bytes": 0, "datagrams": 0, "enums": 0, "enum_misses": 0, "enum_orphans": 0}
+        self.stats = {"streams": 0, "bytes": 0, "datagrams": 0, "enums": 0, "enum_misses": 0, "enum_orphans": 0,
+                      "streams_unanswered": 0, "datagrams_early": 0, "datagrams_dropped": 0}
 
     # --- 가상 IP ---
     def _allocate(self) -> str:
@@ -825,8 +827,13 @@ class Relay(asyncio.DatagramProtocol):
         ready = asyncio.get_running_loop().create_future()
         self.pending[number] = (target, ready)
         target.tell(f"IN {number} {source.vip} {int(line[4])} {int(line[3])}")
+        LOG.info("relay: 연결 %d %s → %s:%s", number, source.vip, target.vip, line[3])
         try:
             far_reader, far_writer = await asyncio.wait_for(ready, self.PENDING_SECONDS)
+        except asyncio.TimeoutError:
+            self.stats["streams_unanswered"] += 1
+            LOG.info("relay: 연결 %d — %s 가 받지 않음 (%.0f초)", number, target.vip, self.PENDING_SECONDS)
+            raise
         finally:
             self.pending.pop(number, None)
         source.streams += 1
@@ -875,15 +882,48 @@ class Relay(asyncio.DatagramProtocol):
             port, = struct.unpack_from(">H", data, 8)
             client.udp[port] = addr
             self.transport.sendto(self.MAGIC + b"\x02", addr)
+            self._flush_early(client, port)
         elif kind == 3 and len(data) >= 16:
             target = self.clients.get(".".join(str(b) for b in data[8:12]))
             to_port, from_port = struct.unpack_from(">HH", data, 12)
+            if from_port not in client.udp:
+                client.udp[from_port] = addr
+                self._flush_early(client, from_port)
             client.udp[from_port] = addr
-            where = target.udp.get(to_port) if target else None
+            if target is None:
+                self.stats["datagrams_dropped"] += 1
+                return
+            packet = (self.MAGIC + b"\x04" + socket.inet_aton(client.vip)
+                      + struct.pack(">HH", from_port, to_port) + data[16:])
+            where = target.udp.get(to_port)
             if where is not None:
                 self.stats["datagrams"] += 1
-                self.transport.sendto(self.MAGIC + b"\x04" + socket.inet_aton(client.vip)
-                                      + struct.pack(">HH", from_port, to_port) + data[16:], where)
+                self.transport.sendto(packet, where)
+            else:
+                # 받는 쪽 게임이 그 UDP 포트를 아직 등록하지 않았다: DirectPlay 는 참가 요청(TCP)을 보낸 **뒤에** UDP 를 묶는다
+                # → 방장의 답이 등록보다 먼저 오면 버려져 참가자가 'Host를 기다리고 있습니다' 에서 멈췄다 (2026-12-05).
+                # 잠깐 맡아 두었다가 등록되는 즉시 넘긴다.
+                now = time.monotonic()
+                queue = [x for x in target.early.get(to_port, []) if now - x[0] < self.EARLY_SECONDS]
+                if len(queue) < self.EARLY_MAX:
+                    queue.append((now, packet))
+                    self.stats["datagrams_early"] += 1
+                else:
+                    self.stats["datagrams_dropped"] += 1
+                target.early[to_port] = queue
+
+    EARLY_SECONDS, EARLY_MAX = 5.0, 64
+
+    def _flush_early(self, client, port):
+        queue = client.early.pop(port, None)
+        where = client.udp.get(port)
+        if not queue or where is None:
+            return
+        now = time.monotonic()
+        for at, packet in queue:
+            if now - at < self.EARLY_SECONDS:
+                self.stats["datagrams"] += 1
+                self.transport.sendto(packet, where)
 
     def summary(self) -> dict:
         return {"clients": len(self.clients), "addresses": len({c.public_ip for c in self.clients.values()}), **self.stats}

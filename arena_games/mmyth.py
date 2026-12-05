@@ -440,7 +440,11 @@ def relay_summary(text: str) -> str:
     enum_out = len(re.findall(r"ENUM → ", text))
     enum_miss = re.findall(r"ENUM (\S+): 중계를 쓰는 게임 없음", text)
     enum_in = len(re.findall(r"ENUM ← ", text))
-    streams = len(re.findall(r"(?:OUT|IN \d+):", text))
+    streams = len(re.findall(r"(?:OUT|IN \d+): \d", text))
+    asked = len(re.findall(r"IN \d+ 받음", text))
+    outgoing = len(re.findall(r"connect \S+ → 서버 연결", text))
+    missing = re.search(r"못 잡은 함수: ([^(\n]+)", text)
+    udp_peers = sorted(set(re.findall(r"UDP [→←] (\S+) \(중계", text)))
     parts = ["시작함" if started else "시작 안 함",
              f"DirectPlay 연결 {hooked.group(1)}개" if hooked else "DirectPlay 연결 없음 (dpwsockx 못 찾음?)",
              f"중계 서버 연결 {len(connected)}번 (가상 IP {connected[-1][0]}, 서버가 본 주소 {connected[-1][1]})"
@@ -448,7 +452,11 @@ def relay_summary(text: str) -> str:
              f"실패 {len(failed)}번 ({failed[-1].strip()})" if failed else "",
              f"게임 UDP 등록 {udp}번", f"방 찾기 보냄 {enum_out}번" if enum_out else "",
              f"상대가 중계에 없음 {len(enum_miss)}번 ({', '.join(sorted(set(enum_miss)))})" if enum_miss else "",
-             f"방 찾기 받음 {enum_in}번 (내가 방장)" if enum_in else "", f"경기 연결 {streams}개" if streams else ""]
+             f"방 찾기 받음 {enum_in}번 (내가 방장)" if enum_in else "",
+             f"상대에게 연결 {outgoing}번" if outgoing else "",
+             f"상대가 연결해 옴 {asked}번 (이어진 것 {streams}개)" if asked else (f"경기 연결 {streams}개" if streams else ""),
+             f"중계 UDP: {', '.join(udp_peers)}" if udp_peers else "",
+             f"못 잡은 함수: {missing.group(1).strip()}" if missing else ""]
     return "요약: " + " · ".join(p for p in parts if p)
 
 
