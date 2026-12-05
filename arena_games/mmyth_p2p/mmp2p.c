@@ -23,6 +23,11 @@
  * 서버에 못 붙으면 아무것도 바꾸지 않는다 (원래 DirectPlay 그대로).
  * 불러오기: 게임 실행 파일(.arena 섹션, mmyth_edit_src/edit.c)이 LoadLibrary 뒤 mmp2p_start() 를 부른다.
  */
+#ifdef _MSC_VER
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#pragma warning(disable: 4100 4127 4133 4152 4204 4221 4244 4267 4306 4311 4312 4996)
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <stdio.h>
