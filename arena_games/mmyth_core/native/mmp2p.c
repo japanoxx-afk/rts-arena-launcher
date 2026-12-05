@@ -500,6 +500,46 @@ static void udp_first(int sending, u_long vip, u_short port)
     say("UDP %s %s:%u (중계, 처음)", sending ? "→" : "←", ip_text(vip, a), ntohs(port));
 }
 
+/* 중계 밖(가상 IP 가 아닌 곳)으로 가는 연결·UDP — 공유기 뒤에서는 닿지 않는다. 처음 몇 번만 기록. */
+static void outside(const char *what, u_long ip, u_short port)
+{
+    static volatile LONG count;
+    char a[32];
+    if (ip == g_relay.sin_addr.s_addr || ip == htonl(INADDR_LOOPBACK) || ip == INADDR_BROADCAST || ip == 0) return;
+    if (InterlockedIncrement(&count) > 20) return;
+    say("%s %s:%u — 중계 밖 주소 (직접)", what, ip_text(ip, a), ntohs(port));
+}
+
+/* DirectPlay 는 자기 주소를 gethostname + gethostbyname 으로 알아내 방장·참가자에게 알린다 (DirectPlay 가 공유기와 안 맞는
+ * 까닭). 서로 '내 주소' 로 알려 준 공유기 안쪽 주소(192.168.x.x)는 상대가 닿을 수 없다 → 중계에 붙어 있으면 가상 IP 로 답한다.
+ * (2026-12-05: 방에 들어갔는데 참여자가 안 보임 — 참가 요청·답은 오갔지만 그 뒤가 끊김) */
+static struct hostent *WINAPI h_gethostbyname(const char *name)
+{
+    static struct hostent fake;
+    static char *list[2];
+    static u_long addr;
+    static char host[256];
+    static volatile LONG told;
+    struct hostent *r = gethostbyname(name);
+    int mine;
+    if (!g_active || !r || r->h_addrtype != AF_INET) return r;
+    mine = !name || !*name;
+    if (!mine && !gethostname(host, sizeof host)) mine = !lstrcmpiA(name, host);
+    if (!mine && !lstrcmpiA(name, "localhost")) return r;
+    if (!mine) return r;
+    addr = g_vip;
+    list[0] = (char *)&addr;
+    list[1] = NULL;
+    fake = *r;
+    fake.h_addr_list = list;
+    fake.h_length = 4;
+    if (!InterlockedExchange(&told, 1)) {
+        char a[32];
+        say("내 주소 묻기(gethostbyname %s) → 가상 IP %s 로 답함", name ? name : "(없음)", ip_text(g_vip, a));
+    }
+    return &fake;
+}
+
 /* ---------- dpwsockx 가 부르는 Winsock ---------- */
 static SOCKET WINAPI h_socket(int af, int type, int proto)
 {
@@ -581,7 +621,10 @@ static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
-    if (!is_vip(to->sin_addr.s_addr)) return connect(s, name, len);
+    if (!is_vip(to->sin_addr.s_addr)) {
+        outside("connect", to->sin_addr.s_addr, to->sin_port);
+        return connect(s, name, len);
+    }
 
     EnterCriticalSection(&g_cs);
     e = sock_find(s, 0);
@@ -725,6 +768,7 @@ static int WINAPI h_sendto(SOCKET s, const char *buf, int n, int flags, const st
             return r < 0 ? r : n;
         }
     }
+    if (to && tolen >= (int)sizeof *to && to->sin_family == AF_INET && g_active) outside("UDP", to->sin_addr.s_addr, to->sin_port);
     return sendto(s, buf, n, flags, to_, tolen);
 }
 
@@ -768,8 +812,9 @@ static int WINAPI h_recvfrom(SOCKET s, char *buf, int n, int flags, struct socka
 static const struct { const char *name; void *hook; } HOOKS[] = {
     { "socket", h_socket }, { "closesocket", h_closesocket }, { "ioctlsocket", h_ioctlsocket }, { "bind", h_bind },
     { "connect", h_connect }, { "accept", h_accept }, { "getpeername", h_getpeername }, { "sendto", h_sendto },
-    { "recvfrom", h_recvfrom },
+    { "recvfrom", h_recvfrom }, { "gethostbyname", h_gethostbyname },
 };
+#define NCORE 9                                  /* 앞의 9개는 꼭 잡아야 한다 (gethostbyname 은 쓰지 않는 판도 있다) */
 #define NHOOKS (sizeof HOOKS / sizeof HOOKS[0])
 
 /* Windows 의 것을 먼저 불러 둔다: 게임 폴더에 대체 dpwsockx.dll (IPXWrapper 등) 이 있어도, 이름이 같은 DLL 이 이미
@@ -826,7 +871,7 @@ static int patch(const char *module)
     if (!GetModuleFileNameA(m, path, sizeof path)) lstrcpyA(path, module);
     say("%s: Winsock 함수 %d개 연결 (%s)", module, hooked, path);
     missing[0] = 0;
-    for (i = 0; i < NHOOKS; i++)
+    for (i = 0; i < NCORE; i++)
         if (!got[i] && lstrlenA(missing) + lstrlenA(HOOKS[i].name) + 3 < (int)sizeof missing) {
             if (missing[0]) lstrcatA(missing, ", ");
             lstrcatA(missing, HOOKS[i].name);

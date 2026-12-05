@@ -325,6 +325,10 @@
     서버가 버렸다 → 서버 1.8: 등록 안 된 포트로 온 UDP 를 5초(64개까지) 맡아 두었다가 등록 즉시 넘김 (`RelayClient.early`, `/healthz` relay 의
     `datagrams_early`·`datagrams_dropped`·`streams_unanswered`, 연결마다 LOG). mmp2p 는 'IN n 받음'·'IN n 닫힘 (받음·보냄 바이트)'·'UDP →/← 상대 (중계, 처음)' 기록.
     그 판에 방장이 연 TCP 15개쯤 중 참가자 쪽 IN 은 2개뿐이었다 — 원인 미확인, 다음 기록으로 확인.
+  - **1.0.34 시험 (23:05)**: 방 찾기·참가 요청(참가자→방장 TCP 434바이트)·방장→참가자 TCP 589바이트·UDP 양쪽 모두 중계로 오갔는데도 참여자가 안 보임.
+    의심: DirectPlay 는 자기 주소를 gethostname+gethostbyname 으로 알아내 서로에게 알린다 → 공유기 안쪽 주소가 전달돼 그 뒤 연결이 중계 밖으로 샌다
+    (CI 는 한 PC 라 이 문제가 안 보인다). mmp2p `h_gethostbyname` 이 내 이름이면 가상 IP 로 답하고, 가상 IP 가 아닌 곳으로의 connect·UDP 를
+    '중계 밖 주소 (직접)' 로 기록(처음 20번). 확인 전.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다
