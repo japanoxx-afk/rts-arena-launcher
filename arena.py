@@ -1572,7 +1572,7 @@ def report_sent(app, rid, more="", share=""):
     tk.Label(d.body, text=f"디스코드에 이 번호와 함께 상황을 알려 주시면 빠르게 확인할 수 있습니다.{more}", bg=C["panel"],
              fg=C["text"], font=font(10), justify="left", anchor="w", wraplength=410).pack(fill="x", pady=(8, 0))
     if share:
-        tk.Label(d.body, text="분석 링크 — 이 링크를 Claude 등에 붙여 넣으면 로그인 없이 리포트를 읽고 분석합니다 (30일, 공개된 곳에는 올리지 마세요).",
+        tk.Label(d.body, text="분석 링크 — 이 링크를 Claude 등에 붙여 넣으면 로그인 없이 리포트를 읽고 분석합니다 (3일 동안, 공개된 곳에는 올리지 마세요).",
                  bg=C["panel"], fg=C["muted"], font=font(9), justify="left", anchor="w", wraplength=410).pack(fill="x", pady=(8, 0))
 
         def copy_share():
