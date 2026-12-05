@@ -68,6 +68,7 @@ GAMES = {
     "rhakmu": dict(glyph="라", title="라크무", sub="RHAKMU", c1=(150, 22, 30), c2=(48, 6, 12), ring=(232, 176, 70)),
     "wanggeon": dict(glyph="왕", title="태조왕건", sub="TAEJO WANGGEON", c1=(28, 70, 150), c2=(8, 20, 54), ring=(214, 190, 120)),
     "cheonmyeong2": dict(glyph="천", title="삼국지 천명2", sub="CHEONMYEONG II", c1=(26, 110, 70), c2=(6, 34, 22), ring=(220, 196, 120)),
+    "mmyth": dict(glyph="신", title="천년의신화", sub="MILLENNIUM MYTH", c1=(96, 52, 150), c2=(26, 12, 48), ring=(226, 190, 116)),
 }
 
 

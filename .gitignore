@@ -28,3 +28,8 @@ arena_games/samchun_bin/
 arena_games/samchun_core/assets/dgvoodoo/*.dll
 arena_games/mmyth_p2p/mmp2p.dll
 arena_games/mmyth_p2p/test/out/
+arena_games/mmyth_loader/wsock32.dll
+arena_games/mmyth_loader/thunks.inc
+arena_games/mmyth_loader/test/*.dll
+arena_games/mmyth_loader/test/*.exe
+arena_games/mmyth_bin/

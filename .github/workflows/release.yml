@@ -44,6 +44,12 @@ jobs:
       - name: Build iopp2p (Impact of Power hole punching wsock32.dll)
         run: python arena_games/iop_p2p/build.py
 
+      - name: Build mmyth loader (Millennium Myth engine loader wsock32.dll)
+        run: python arena_games/mmyth_loader/build.py
+
+      - name: Millennium Myth game engine (MythReplay.dll, compiled from the vendored C++ source with MSVC x86)
+        run: python tools/build_mmyth_engine.py
+
       - name: Samchun replay observer tool (compiled from the vendored C# source)
         run: python tools/build_samchun_controls.py
 

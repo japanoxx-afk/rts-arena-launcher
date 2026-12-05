@@ -28,6 +28,13 @@
       "setup_url": "https://akansas.synology.me:5001/sharing/WASQj8cDc",
       "server_host": "akansas.synology.me",
       "server_ip": "112.159.73.235"
+    },
+    "mmyth": {
+      "setup_url": "https://akansas.synology.me:5001/sharing/DwoKa400W",
+      "server_host": "akansas.synology.me",
+      "server_ip": "112.159.73.235",
+      "lobby_port": 6114,
+      "relay_port": 6116
     }
   }
 }
