@@ -82,7 +82,7 @@ int main(int argc, char **argv)
     DPID me = 0;
     HRESULT hr;
     int host = argc > 1 && !strcmp(argv[1], "host");
-    int got_g = 0, got_u = 0, seconds = argc > 3 ? atoi(argv[3]) : 40;
+    int got_g = 0, got_u = 0, got_x = 0, seconds = argc > 3 ? atoi(argv[3]) : 40;
     DWORD start, last_u = 0;
     const char *dll = getenv("MMP2P_DLL");
 
@@ -141,6 +141,12 @@ int main(int argc, char **argv)
         if (hr == DP_OK) {
             if (from == DPID_SYSMSG) {
                 say("system message type %08lx", ((DPMSG_GENERIC *)data)->dwType);
+                /* 게임(MMyth.exe 0x487FA0)처럼: 누가 들어오면 방장이 참여자 표를 SendEx(모두에게, 비보장)로 보낸다.
+                 * dpwsockx 는 SendEx 의 UDP 를 sendto 가 아닌 WSASendTo 로 내보낸다 (2026-12-06 — 이 글만 중계를 못 탔다). */
+                if (host && ((DPMSG_GENERIC *)data)->dwType == DPSYS_CREATEPLAYERORGROUP) {
+                    hr = IDirectPlayX_SendEx(dp, me, DPID_ALLPLAYERS, 0, "x:table", 8, 0, 0, NULL, NULL);
+                    say("SendEx (unguaranteed, all) %08lx", hr);
+                }
                 continue;
             }
             data[size < sizeof data ? size : sizeof data - 1] = 0;
@@ -151,21 +157,23 @@ int main(int argc, char **argv)
                 wsprintfA(reply, "%c:reply", data[0]);
                 hr = IDirectPlayX_Send(dp, me, from, flags, reply, lstrlenA(reply) + 1);
                 say("reply (%s) %08lx", flags ? "guaranteed" : "unguaranteed", hr);
+                if (!flags) IDirectPlayX_SendEx(dp, me, DPID_ALLPLAYERS, 0, "x:table", 8, 0, 0, NULL, NULL);
             } else {                                                   /* 답(reply)만 센다 — 다른 참가자의 hello 도 온다 */
                 if (!strcmp(data, "g:reply")) got_g = 1;
                 if (!strcmp(data, "u:reply")) got_u = 1;
+                if (!strcmp(data, "x:table")) got_x = 1;
             }
             continue;
         }
-        if (!host && !got_u && GetTickCount() - last_u > 500) {     /* 비보장 글은 없어질 수 있다 → 답이 올 때까지 */
+        if (!host && !(got_u && got_x) && GetTickCount() - last_u > 500) {     /* 비보장 글은 없어질 수 있다 → 답이 올 때까지 */
             last_u = GetTickCount();
             IDirectPlayX_Send(dp, me, DPID_ALLPLAYERS, 0, "u:hello", 8);
         }
         Sleep(20);
     }
-    say("done: guaranteed=%d unguaranteed=%d", got_g, got_u);
+    say("done: guaranteed=%d unguaranteed=%d sendex=%d", got_g, got_u, got_x);
     IDirectPlayX_Close(dp);
     IDirectPlayX_Release(dp);
     CoUninitialize();
-    return host ? 0 : (got_g && got_u ? 0 : 1);
+    return host ? 0 : (got_g && got_u && got_x ? 0 : 1);
 }
