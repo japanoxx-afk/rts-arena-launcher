@@ -244,7 +244,7 @@
 
 ### 천년의신화 서버·중계 (2026-12-05 사용자 지시: 서버·멀티부터)
 
-- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.5: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.6: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
   `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
   + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
   새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
@@ -290,6 +290,12 @@
   - 시험: `python arena_games/mmyth_p2p/test/run.py` — **실제 DirectPlay** 로 방장 1 + 참가자 2 (`test/dptest.c`, 게임과 같은
     IDirectPlay4A·세션 플래그)가 진짜 서버 코드를 거쳐 방 찾기·들어가기·TCP·UDP·참가자끼리. `.github/workflows/mmyth-p2p.yml`
     (windows-latest 에서 `dism /enable-feature DirectPlay`, 관련 파일이 바뀔 때만). 서버 쪽 규약은 `tests/test_mmyth_server.py` RelayTest.
+  - **방에 못 들어감 = 대개 한쪽 게임이 중계에 안 붙음 (2026-12-05 실제 기록)**: 참가자 `mmp2p.log` 에 `ENUM <방장 주소>: 중계를 쓰는 게임 없음 → 직접`
+    이 되풀이되고 게임은 "방장이나 이용자의 통신 상태가 고르지 못합니다. 시도중"을 보인다. 중계는 **양쪽 모두** 엔진이 있어야 한다
+    (통합런처 1.0.26+ 또는 1000year 런처 0.7.5+; 시험용 `MMyth.Online.exe` 만 받은 사람은 로비는 되지만 중계가 없다).
+    서버 1.6: 그런 방에 들어가려 하면 참가자·방장에게 로비 채팅으로 안내(`Lobby.JOIN_NOTICE`·`HOST_NOTICE`, 방을 만든 8초 뒤에도 방장에게),
+    로비 주소와 중계 주소가 다른 방장(통신사 공유 주소)은 `Relay.enum_targets` 가 '짝 없는 중계 접속'으로 찾아 보낸다. `/healthz` relay 에
+    `addresses`·`enum_misses`·`enum_orphans`.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다

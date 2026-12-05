@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.5"
+VERSION = "1.6"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -613,7 +613,31 @@ class Lobby:
         s.send(0x69, b"\0")
         self.broadcast(0x75, b"\x01" + game.entry(), exclude=s)
         self.count_changed()
+        if getattr(self, "relay", None):
+            asyncio.get_running_loop().create_task(self._check_host_relay(game))
         LOG.info("ROOM created %s by %s (%s) max=%d", name, s.name, s.ip, game.capacity)
+
+    RELAY_CHECK = 8.0
+    NOTICE = "안내"
+    HOST_NOTICE = ("이 게임은 경기 중계 서버에 연결되지 않았습니다. 공유기를 쓰고 있으면 다른 사람이 방에 들어올 수 없습니다. "
+                   "RTS-Arena 통합런처(1.0.26 이상) 또는 천년의신화 런처 0.7.5 이상으로 게임을 실행해 주세요.")
+    JOIN_NOTICE = ("방장({host})의 게임이 경기 중계 서버에 연결되어 있지 않습니다. 방장이 공유기를 쓰면 입장이 되지 않습니다. "
+                   "방장에게 RTS-Arena 통합런처(1.0.26 이상)로 게임을 실행해 달라고 알려 주세요.")
+
+    def relay_missing(self, s) -> bool:
+        """그 사람의 게임이 중계에 붙어 있지 않은가 (중계를 켜지 않은 서버면 False)."""
+        relay = getattr(self, "relay", None)
+        return bool(relay) and not relay.has(s.ip) and not relay.orphans()
+
+    def notice(self, s, message):
+        target = s.peer if (s.peer and s.peer.chat_socket) else s
+        target.chat(self.NOTICE, message)
+
+    async def _check_host_relay(self, game):
+        await asyncio.sleep(self.RELAY_CHECK)             # 게임은 방을 만든 직후에 중계에 붙는다
+        if self.games.get(game.name.lower()) is game and not game.state and self.relay_missing(game.host):
+            LOG.info("ROOM %s: 방장 %s (%s) 가 중계에 없음", game.name, game.host.name, game.host.ip)
+            self.notice(game.host, self.HOST_NOTICE)
 
     def _enter_match(self, s, game):
         if s.match is not None and s.match is not game.match:
@@ -635,6 +659,10 @@ class Lobby:
         self.matches.join(game.match, s.name)
         self._enter_match(s, game)
         s.send(0x70, b"\0")
+        if game.host is not s and self.relay_missing(game.host):
+            self.notice(s, self.JOIN_NOTICE.format(host=game.host.name))
+            self.notice(game.host, self.HOST_NOTICE)
+            LOG.info("ROOM %s: %s 입장 시도 — 방장 %s (%s) 가 중계에 없음", name, s.name, game.host.name, game.host.ip)
         LOG.info("ROOM %s joined by %s (%d/%d)", name, s.name, len(game.members), game.capacity)
 
     def back_to_lobby(self, s, data):
@@ -698,7 +726,8 @@ class Relay(asyncio.DatagramProtocol):
         self.next_stream = 0
         self.next_vip = 0
         self.transport = None
-        self.stats = {"streams": 0, "bytes": 0, "datagrams": 0, "enums": 0}
+        self.lobby = None                        # 로비 (방장 주소 ↔ 중계 접속 대조용)
+        self.stats = {"streams": 0, "bytes": 0, "datagrams": 0, "enums": 0, "enum_misses": 0, "enum_orphans": 0}
 
     # --- 가상 IP ---
     def _allocate(self) -> str:
@@ -749,16 +778,42 @@ class Relay(asyncio.DatagramProtocol):
                     client.tell("PONG")
                 elif words[0] == "ENUM" and len(words) == 3 and len(words[2]) <= 2048:
                     self.stats["enums"] += 1
-                    found = 0
-                    for other in list(self.clients.values()):
-                        if other is not client and other.public_ip == words[1] and other.udp:
-                            other.tell(f"ENUM {client.vip} {words[2]}")
-                            found += 1
-                    client.tell(f"ENUMR {words[1]} {found}")     # 0 = 그 주소에 중계를 쓰는 게임이 없다 → 게임이 직접 보낸다
+                    targets = self.enum_targets(client, words[1])
+                    for other in targets:
+                        other.tell(f"ENUM {client.vip} {words[2]}")
+                    if not targets:
+                        self.stats["enum_misses"] += 1
+                    client.tell(f"ENUMR {words[1]} {len(targets)}")   # 0 = 그 주소에 중계를 쓰는 게임이 없다 → 게임이 직접 보낸다
         finally:
             for table, key in ((self.clients, client.vip), (self.by_token, client.token), (self.by_key, client.key)):
                 table.pop(key, None)
             LOG.info("relay: %s 나감 (연결 %d개)", client.vip, client.streams)
+
+    def has(self, public_ip) -> bool:
+        """그 공인 주소에서 중계에 붙어 있는 게임이 있는가."""
+        return any(c.public_ip == public_ip for c in self.clients.values())
+
+    def orphans(self, exclude=None) -> list:
+        """중계에는 붙어 있는데 그 주소가 로비 접속 주소 어느 것과도 다른 게임들.
+        통신사 공유 주소(CGNAT)·이중 회선에서는 로비(6114)와 중계(6116) 연결이 서로 다른 공인 주소로 나갈 수 있다."""
+        if self.lobby is None:
+            return []
+        known = {s.ip for s in self.lobby.sessions}
+        return [c for c in self.clients.values() if c is not exclude and c.udp and c.public_ip not in known]
+
+    def enum_targets(self, client, public_ip) -> list:
+        """방 찾기 요청을 받을 게임들: 그 공인 주소에서 중계에 붙은 게임. 하나도 없는데 로비에는 그 주소의 방장이 있으면,
+        로비 주소와 짝이 안 맞는 중계 접속(orphans)에게 보낸다 — 방을 연 게임만 답하므로 엉뚱한 사람이 받아도 해가 없다."""
+        targets = [c for c in self.clients.values() if c is not client and c.public_ip == public_ip and c.udp]
+        if targets or self.lobby is None:
+            return targets
+        if any(g.host.ip == public_ip and not g.state for g in self.lobby.games.values()):
+            targets = self.orphans(exclude=client)
+            if targets:
+                self.stats["enum_orphans"] += 1
+                LOG.info("relay: ENUM %s → 주소가 다른 중계 접속 %d개 (%s)", public_ip, len(targets),
+                         ", ".join(c.public_ip for c in targets))
+        return targets
 
     async def _outgoing(self, reader, writer, line):
         source, target = self.by_token.get(line[1]), self.clients.get(line[2])
@@ -830,7 +885,7 @@ class Relay(asyncio.DatagramProtocol):
                                       + struct.pack(">HH", from_port, to_port) + data[16:], where)
 
     def summary(self) -> dict:
-        return {"clients": len(self.clients), **self.stats}
+        return {"clients": len(self.clients), "addresses": len({c.public_ip for c in self.clients.values()}), **self.stats}
 
 
 async def status(lobby, reader, writer, relay=None):
@@ -886,6 +941,8 @@ async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=Non
         servers.append(http)
         ports["http"] = http.sockets[0].getsockname()[1]
     lobby.relay = relay
+    if relay is not None:
+        relay.lobby = lobby
     LOG.info("MMyth NAS server %s: HQnet lobby TCP %s, status http %s, relay TCP+UDP %s", VERSION, ports["lobby"],
              ports["http"], ports["relay"])
     if ready is not None:

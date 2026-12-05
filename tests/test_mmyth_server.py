@@ -243,6 +243,34 @@ class LobbyTest(unittest.TestCase):
         self.assertIn(bytes([0x75, 2]) + entry, got)
         self.assertEqual(struct.unpack(">HHH", [d for d in got if d[0] == 0x08][-1][1:7])[2], 0)
 
+    def test_players_are_told_when_the_host_is_not_on_the_relay(self):
+        """방장 게임이 중계에 붙어 있지 않으면(중계 없는 실행 파일 등) 들어가려는 사람·방장에게 채팅 안내가 간다."""
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        a.drain(), b.drain()
+        a.send(0x19, srv.field("안내방", 21)[:20] + srv.field("", 21) + bytes([2]))
+        a.expect(0x69)
+        entry = next(d for d in b.drain() if d[0] == 0x75 and d[1] == 1)[2:]
+        b.send(0x20, entry[:20] + srv.field("", 21) + entry[22:26])
+        self.assertEqual(b.expect(0x70), bytes([0x70, 0]))
+        told = [d for d in b.drain() if d[0] == 0x02]
+        self.assertEqual(len(told), 1)
+        self.assertIn("alpha", told[0][25:].decode("euc-kr"))
+        self.assertIn("중계", told[0][25:].decode("euc-kr"))
+        self.assertTrue([d for d in a.drain() if d[0] == 0x02 and "중계" in d[25:].decode("euc-kr")])
+        # 방장 주소에서 중계에 붙은 게임이 있으면 안내하지 않는다
+        relay = socket.create_connection(("127.0.0.1", self.srv.ports["relay"]), timeout=5)
+        self.addCleanup(relay.close)
+        relay.sendall(b"CTL 1\n")
+        relay.makefile("rb").readline()
+        b.send(0x21)
+        b.expect(0x73)
+        b.drain()
+        b.send(0x20, entry[:20] + srv.field("", 21) + entry[22:26])
+        self.assertEqual(b.expect(0x70), bytes([0x70, 0]))
+        self.assertEqual([d for d in b.drain() if d[0] == 0x02], [])
+
     def test_room_match_and_results(self):
         a, b, c = self.game(), self.game(), self.game()
         a.signup_login("alpha")
@@ -377,6 +405,30 @@ class RelayTest(unittest.TestCase):
         sock.sendto(b"MMR\x01" + client["key"] + struct.pack(">H", port), ("127.0.0.1", self.port))
         self.assertEqual(sock.recvfrom(100)[0], b"MMR\x02")
         return sock
+
+    def test_enum_reaches_a_host_whose_relay_address_differs_from_its_lobby_address(self):
+        """통신사 공유 주소(CGNAT): 로비와 중계 연결이 다른 공인 주소로 보일 수 있다 → 로비 주소와 짝 없는 중계 접속에게 보낸다."""
+        class S:
+            def __init__(self, ip): self.ip = ip
+        class G:
+            def __init__(self, host, state=0): self.host, self.state = host, state
+        class L:
+            pass
+        class C:
+            def __init__(self, ip, udp=True): self.public_ip, self.udp = ip, {2350: 1} if udp else {}
+        relay, lobby = srv.Relay(), L()
+        joiner_s, host_s, other_s = S("1.1.1.1"), S("2.2.2.2"), S("3.3.3.3")
+        lobby.sessions, lobby.games = {joiner_s, host_s, other_s}, {"room": G(host_s)}
+        relay.lobby = lobby
+        joiner, host_elsewhere, other = C("1.1.1.1"), C("9.9.9.9"), C("3.3.3.3")
+        relay.clients = {"a": joiner, "b": host_elsewhere, "c": other}
+        self.assertEqual(relay.enum_targets(joiner, "2.2.2.2"), [host_elsewhere])   # 짝 없는 접속만 (3.3.3.3 은 다른 사람)
+        self.assertEqual(relay.enum_targets(joiner, "3.3.3.3"), [other])             # 주소가 맞으면 그 사람만
+        self.assertEqual(relay.enum_targets(joiner, "7.7.7.7"), [])                  # 로비에 그런 방장이 없으면 보내지 않는다
+        lobby.games["room"].state = 1
+        self.assertEqual(relay.enum_targets(joiner, "2.2.2.2"), [])                  # 경기 중인 방
+        self.assertTrue(relay.has("9.9.9.9") and not relay.has("2.2.2.2"))
+        self.assertEqual(relay.orphans(), [host_elsewhere])
 
     def test_tcp_stream_between_two_players(self):
         a, b = self.control(), self.control()
