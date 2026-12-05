@@ -247,6 +247,11 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
     IDirectPlay4A·세션 플래그)가 진짜 서버 코드를 거쳐 방 찾기·들어가기·TCP·UDP·참가자끼리. `.github/workflows/mmyth-p2p.yml`
     (windows-latest 에서 `dism /enable-feature DirectPlay`, 관련 파일이 바뀔 때만). 서버 쪽 규약은 `tests/test_mmyth_server.py` RelayTest.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
+- **리플레이 관전 개선 = 원본 런처 쪽 변경** (2026-12-05 사용자 지시): japanoxx-afk/1000year PR #1 `feature/replay-observer` (0.7.5, main 0.7.3 기준).
+  상대 유닛 클릭(`46D590` 호출 `46E3E0` 에 관전 덮어쓰기), 미니맵 점(유닛 `+20`), 플레이어 이름(`7A0D38` 이름표를 names.bin →
+  아카이브 `PlayerNames`), 목록에 플레이 시간·맵·참가자·진영(`ReplayArchive.Describe` — 시작 세이브 해석). 근거는 그 저장소 `analysis/REPLAY.md` 끝.
+  통합런처로 리플레이를 옮길 때 이 브랜치까지 포함해 옮긴다. 그 저장소의 `feature/relay`(0.7.4, 서버 30614)는 다른 세션이 만든 별개의 중계 —
+  통합런처 쪽 중계는 위 mmp2p(6116)이고 둘은 서로 호환되지 않는다 (어느 쪽을 쓸지는 사용자 결정).
 - 설치본: NAS https://akansas.synology.me:5001/sharing/DwoKa400W (게임 모듈을 만들 때 arena.json `games.mmyth.setup_url`).
 - 남은 일: 게임 모듈(C# 이식: 해상도 실행본 만들기·cnc-ddraw·리플레이·맵 에디터·단축키 + mmp2p.dll·ini 넣기), 리플레이 DLL 빌드(MSVC x86),
   리플레이 업로드, 서버·중계를 실제 게임으로 확인.
