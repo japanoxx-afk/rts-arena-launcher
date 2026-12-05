@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Web.Script.Serialization;
@@ -93,7 +92,6 @@ namespace Myth {
    byte[] patched=Patch(File.ReadAllBytes(source),recipe);
    string target=Path.Combine(directory,mode==4?"MMyth.SVGA.exe":mode==3?"MMyth.Wide.exe":mode==2?"MMyth.HD.exe":"MMyth.Portable.exe");
    File.WriteAllBytes(target+".partial",patched);if(File.Exists(target))File.Delete(target);File.Move(target+".partial",target);
-   if(mode>=2)PreparePanel(directory);
    string dll=Path.Combine(directory,"ddraw.dll"),ini=Path.Combine(directory,"ddraw.ini");
    byte[] wrapper=Resource("Myth.DDraw");
    BackupGraphics(dll);BackupGraphics(ini);
@@ -101,31 +99,6 @@ namespace Myth {
    File.WriteAllText(ini,"[ddraw]\r\nwidth="+(mode==4?800:mode==3?1280:mode==0?640:1024)+"\r\nheight="+(mode==4?600:mode==3?720:mode==0?480:768)+"\r\nwindowed=true\r\nfullscreen="+fullscreen.ToString().ToLowerInvariant()+"\r\nmaintas="+(!stretch).ToString().ToLowerInvariant()+"\r\nboxing=false\r\nadjmouse=true\r\nrenderer=auto\r\nmaxfps=60\r\nvsync=false\r\nsinglecpu="+Load().SingleCpu.ToString().ToLowerInvariant()+"\r\n",System.Text.Encoding.ASCII);
    File.WriteAllText(dll+".1000year-managed",Hash(dll));File.WriteAllText(ini+".1000year-managed",Hash(ini));
    Log("Prepared mode="+mode+" stretch="+stretch+" exe="+target+" SHA256="+Hash(target));return target;
-  }
-  // Expanded modes centre the HUD vertically and draw the red bar at the bottom centre of the screen,
-  // so the bar's strip in the HUD background (x 0..519, y 460..479) would float in mid-screen.
-  // fnt\pannelc.spr is the player's own fnt\pannel.spr with that strip made transparent.
-  public static void PreparePanel(string directory) {
-   string source=Path.Combine(directory,"fnt","pannel.spr"),target=Path.Combine(directory,"fnt","pannelc.spr");
-   if(!File.Exists(source))throw new IOException("fnt\\pannel.spr 파일이 없습니다.");
-   byte[] cleared=ClearPanelStrip(File.ReadAllBytes(source));
-   if(File.Exists(target)&&File.ReadAllBytes(target).SequenceEqual(cleared))return;
-   File.WriteAllBytes(target+".partial",cleared);if(File.Exists(target))File.Delete(target);File.Move(target+".partial",target);
-  }
-  // .spr type 9: u32 9, width, height, frames; frame offsets at 0x4C0; data size at 0xBC8; data from 0xBF4.
-  // Each row: 0xFE n = n transparent pixels, any other byte = one palette index (drawn by 004B0F50).
-  public static byte[] ClearPanelStrip(byte[] d,int y0=460,int y1=480,int x1=520) {
-   if(d.Length<0xBF4||BitConverter.ToInt32(d,0)!=9||BitConverter.ToInt32(d,12)!=1||BitConverter.ToInt32(d,0x4C0)!=0)throw new IOException("pannel.spr 형식이 다릅니다.");
-   int w=BitConverter.ToInt32(d,4),h=BitConverter.ToInt32(d,8),pos=0xBF4;
-   if(w<x1||h<y1||w>4096||h>4096)throw new IOException("pannel.spr 크기가 다릅니다.");
-   var output=new List<byte>(d.Length);var row=new int[w];
-   for(int y=0;y<h;y++){
-    for(int x=0;x<w;){if(pos>=d.Length)throw new IOException("pannel.spr 자료가 잘렸습니다.");int c=d[pos];if(c==0xFE){if(pos+1>=d.Length)throw new IOException("pannel.spr 자료가 잘렸습니다.");int k=d[pos+1];if(x+k>w)throw new IOException("pannel.spr 자료 오류");for(int i=0;i<k;i++)row[x++]=-1;pos+=2;}else{row[x++]=c;pos++;}}
-    if(y>=y0&&y<y1)for(int x=0;x<x1;x++)row[x]=-1;
-    for(int x=0;x<w;){if(row[x]<0){int j=x;while(j<w&&row[j]<0&&j-x<255)j++;output.Add(0xFE);output.Add((byte)(j-x));x=j;}else output.Add((byte)row[x++]);}
-   }
-   var result=new byte[0xBF4+output.Count];Array.Copy(d,result,0xBF4);output.CopyTo(result,0xBF4);
-   BitConverter.GetBytes(output.Count).CopyTo(result,0xBC8);return result;
   }
   // The map editor is produced from the player's own original MMyth.exe with a
   // hash-locked recipe; no game executable is distributed with the launcher.

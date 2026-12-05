@@ -198,42 +198,11 @@ def recipe_for(source: bytes, edits=((2, b"\x90\x90"),), append=b"\xAA\xBB") -> 
     return {"SourceSHA256": E.sha(source), "OutputSHA256": E.sha(bytes(out)), "Edits": listed, "AppendHex": append.hex()}
 
 
-def panel(w=600, h=480) -> bytes:
-    """.spr 9형 한 장: 줄마다 투명 10칸 + 팔레트 번호."""
-    data = bytearray()
-    for _ in range(h):
-        data += b"\xFE\x0A" + bytes(x % 200 + 1 for x in range(10, w))
-    head = bytearray(0xBF4)
-    struct.pack_into("<4i", head, 0, 9, w, h, 1)
-    struct.pack_into("<i", head, 0xBC8, len(data))
-    return bytes(head + data)
-
-
-def decode(d: bytes):
-    w, h = struct.unpack_from("<2i", d, 4)
-    pos, px = 0xBF4, []
-    for _ in range(h):
-        x = 0
-        while x < w:
-            if d[pos] == 0xFE:
-                px += [-1] * d[pos + 1]
-                x += d[pos + 1]
-                pos += 2
-            else:
-                px.append(d[pos])
-                x += 1
-                pos += 1
-    assert pos == len(d) and struct.unpack_from("<i", d, 0xBC8)[0] == len(d) - 0xBF4
-    return w, h, px
-
-
 class PrepareTest(Home, unittest.TestCase):
     def game(self):
         d = self.tmp / "game"
         (d / "tile").mkdir(parents=True)
         (d / "MMyth.exe").write_bytes(b"MZ" + bytes(range(200)))
-        (d / "fnt").mkdir()
-        (d / "fnt" / "pannel.spr").write_bytes(panel())
         return d
 
     def test_patch_checks_every_byte(self):
@@ -258,7 +227,6 @@ class PrepareTest(Home, unittest.TestCase):
             rec.assert_called_with("Myth.WideRecipe")
             self.assertEqual(E.prepare(d, 0, False).name, "MMyth.Portable.exe")
         self.assertEqual((exe.name, E.file_hash(exe)), ("MMyth.Wide.exe", r["OutputSHA256"]))
-        self.assertEqual((d / "fnt" / "pannelc.spr").read_bytes(), E.clear_panel_strip(panel()))
         self.assertEqual((d / "ddraw.dll").read_bytes(), (CORE / "third-party" / "ddraw.dll").read_bytes())
         self.assertIn(b"width=640", (d / "ddraw.ini").read_bytes())
         self.assertEqual((d / "ddraw.ini.1000year-original").read_text(), "mine")       # 처음 것만 보관
@@ -282,36 +250,12 @@ class PrepareTest(Home, unittest.TestCase):
             self.assertEqual(E.prepare_editor(d).stat().st_mtime_ns, stamp)
         self.assertEqual((exe.name, E.file_hash(exe)), ("MapEditor.exe", r["OutputSHA256"]))
 
-    def test_hud_background_strip_is_cleared(self):
-        w, h, px = decode(E.clear_panel_strip(panel()))
-        for y in range(h):
-            for x in range(w):
-                want = -1 if x < 10 or (460 <= y and x < 520) else x % 200 + 1
-                self.assertEqual(px[y * w + x], want, (x, y))
-        with self.assertRaisesRegex(E.MythError, "잘렸"):
-            E.clear_panel_strip(panel()[:-5])
-        with self.assertRaisesRegex(E.MythError, "형식"):
-            E.clear_panel_strip(b"\x08" + panel()[1:])
-        core = SRC["Core.cs"]                                        # 원본 C# 과 같은 파일·같은 칸
-        self.assertIn('"pannelc.spr"', core)
-        self.assertIn("ClearPanelStrip(byte[] d,int y0=460,int y1=480,int x1=520)", core)
-        self.assertIn("if(mode>=2)PreparePanel(directory);", core)
-        def name_edit(recipe):                                         # 0x4DEAAC "fnt\\pannel.spr" → "fnt\\pannelc.spr"
-            return [e for e in recipe["Edits"] if e["Offset"] <= 0xDEAAC + 10 < e["Offset"] + len(e["After"]) // 2]
-        for name in ("HD", "Wide", "Svga"):                          # 넓은 화면 실행 파일만 새 배경을 연다
-            self.assertEqual([e["After"] for e in name_edit(E.recipe(f"Myth.{name}Recipe"))], [b"c.spr".hex()], name)
-            self.assertEqual(name_edit(E.recipe(f"Myth.Legacy{name}075")), [])
-        self.assertEqual(name_edit(E.recipe("Myth.PortableRecipe")), [])
-
-    @unittest.skipUnless(GAME_EXE and (Path(GAME_EXE).parent / "fnt" / "pannel.spr").is_file(), "MMYTH_GAME_EXE 옆 fnt\\pannel.spr")
-    def test_real_hud_background(self):
-        original = (Path(GAME_EXE).parent / "fnt" / "pannel.spr").read_bytes()
-        w, h, before = decode(original)
-        w2, h2, after = decode(E.clear_panel_strip(original))
-        self.assertEqual((w, h), (w2, h2))
-        for i, (a, b) in enumerate(zip(before, after)):
-            x, y = i % w, i // w
-            self.assertEqual(b, -1 if 460 <= y and x < 520 else a, (x, y))
+    def test_hud_layout_keeps_the_original_panel_file(self):
+        """HUD 세로 가운데·막대 테두리 맨 아래 가운데는 실행 파일 안에서만 (배경 파일 fnt\\pannel.spr 는 그대로)."""
+        self.assertNotIn("pannel", SRC["Core.cs"])
+        for name in ("HD", "Wide", "Svga"):
+            self.assertNotIn(b"pannel".hex(), json.dumps(E.recipe(f"Myth.{name}Recipe")))
+            self.assertNotEqual(E.recipe(f"Myth.{name}Recipe")["OutputSHA256"], E.recipe(f"Myth.Legacy{name}075")["OutputSHA256"])
 
     @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
     def test_real_recipes_on_the_real_game(self):
