@@ -15,6 +15,16 @@
 //     real client size / game resolution, with a matching font.
 //  3. DirectPlay relay (mmp2p.c): every player needs incoming TCP/UDP
 //     connections, so players behind routers could neither host nor join.
+//  4. Command delay. Multiplayer is lockstep with 50 ms turns. At game start
+//     the host takes the worst average ping of the room (4858B0), rounds it
+//     to milliseconds with max(100, ping) / 100 * 100 + 100, and sends that
+//     to everybody (message 0x101); each player then waits ms / 50 + 1 turns,
+//     at least 4 (486580). The 100 ms floor means every game below 100 ms
+//     ping got 200 ms -> 5 turns (250 ms from click to action) although the
+//     game's own minimum is 4 turns. Dropping the floor (mov edx,100 -> 0)
+//     gives 100 ms -> 4 turns below 100 ms ping and changes nothing above it.
+//     Only the host's value counts and the 4-turn minimum is the same in
+//     every copy, so players with an unchanged game stay in step.
 //
 // Each part checks the bytes it replaces and is skipped, not fatal, on a mismatch.
 char onlineText[3][64];
@@ -125,4 +135,8 @@ bool onlineRelayHooks(){
  for(uintptr_t site:{0x4b3df1,0x4b43dc}){uint8_t code[6]={0xe8,0,0,0,0,0x90};mem<int32_t>((uintptr_t)code+1)=(int32_t)((uintptr_t)onlineCreate-site-5);if(!patch(site,code,6))return false;}
  return true;
 }
-void installOnline(){if(playback)return;onlineAddress();onlineEditBoxes();onlineRelayHooks();}
+bool onlineTurnDelay(){
+ if(memcmp((void*)0x4858b1,"\xba\x64\x00\x00\x00",5))return false; // mov edx,100 (floor of the worst ping)
+ uint32_t none=0;return patch(0x4858b2,&none,4);
+}
+void installOnline(){if(playback)return;onlineAddress();onlineEditBoxes();onlineRelayHooks();onlineTurnDelay();}

@@ -1,9 +1,9 @@
 {
   "repo": "japanoxx-afk/1000year",
-  "source": "japanoxx-afk/1000year@d0975d4ccfd5144d85308da13da42ba28e69ca6a",
-  "commit": "d0975d4ccfd5144d85308da13da42ba28e69ca6a",
+  "source": "japanoxx-afk/1000year@bca565323571d4106cac385cc467d546f33d50b8",
+  "commit": "bca565323571d4106cac385cc467d546f33d50b8",
   "launcher_version": "0.7.5",
-  "synced_at": "2026-12-06T03:33:11+0900",
+  "synced_at": "2026-12-06T04:10:04+0900",
   "files": {
     "src/Core.cs": "5b1011a28d96817457eb89b928cb62b15e098d2d1a3ba3aebc22ad7f1ee604a4",
     "src/Launcher.cs": "990e07b7eb65e6d07bddc6db2cc70122500c78533d907374217a431180f44221",
@@ -15,7 +15,7 @@
     "native/build-replay.cmd": "9973e677ebfd5047cfbf09f756dc48aedfd033742a21da193465a1a8bfe8ffad",
     "native/local_ui.h": "e844843418a2400964a3588395694d502fc672a8f33aa4e90e1031f1f2f1edbd",
     "native/mmp2p.c": "2667adf30909c0699736983553602d4c5050411dcdf1b39a1ffb263b2554ec07",
-    "native/online.h": "db935b68f0fc40f9af7d9948e68b50c3680dc6348964cde60c9f5d21b7022507",
+    "native/online.h": "abecdec74da661ce204050bb17b83520c6b3281746882a21e32f0f13d04a63be",
     "native/render_profile.h": "9f371266ce52e7b6bf8ccbea94ef8bb0c881c3d6bbd8587b073bc837979b6d4c",
     "native/replay.cpp": "8d124e99443984659cc9ad17105b82a70b0b23ca438ecdeeba350476e9d7f3c3",
     "native/text_mask.h": "d35c0c0d7b05f781cd32abebcfb5180dbf94432e0fda4a8a8e2a7d62679a95fe",

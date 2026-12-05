@@ -257,6 +257,54 @@ class PrepareTest(Home, unittest.TestCase):
             r = E.recipe(name)
             self.assertEqual(E.sha(E.patch(source, r)), r["OutputSHA256"], name)
 
+    def test_engine_drops_the_ping_floor_of_the_command_delay(self):
+        """엔진(online.h)이 명령 지연의 100 ms 바닥을 없앤다 — 원본 바이트를 확인하고 4858B2 의 값만 0 으로 (2026-12-06)."""
+        text = (E.CORE / "native" / "online.h").read_text(encoding="utf-8")
+        self.assertIn('memcmp((void*)0x4858b1,"\\xba\\x64\\x00\\x00\\x00",5)', text)
+        self.assertIn("patch(0x4858b2,&none,4)", text)
+        self.assertRegex(text, r"void installOnline\(\)\{[^}]*onlineTurnDelay\(\);")
+
+    @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
+    def test_command_delay_on_the_real_game(self):
+        """실제 게임 코드(4858B0 → 486580)를 Unicorn 으로 돌려 핑별 지연(턴 수)을 본다: 100 ms 미만 5턴 → 4턴, 그 위는 같음."""
+        try:
+            import pefile
+            from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
+            from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_ESP
+        except ImportError:
+            self.skipTest("pefile·unicorn 없음")
+        pe = pefile.PE(GAME_EXE)
+        base, image = pe.OPTIONAL_HEADER.ImageBase, bytes(pe.get_memory_mapped_image())
+
+        def turns(ping, patched):
+            mu = Uc(UC_ARCH_X86, UC_MODE_32)
+            mu.mem_map(base, 0x1000000)
+            mu.mem_write(base, image)
+            if patched:
+                mu.mem_write(0x4858b2, struct.pack("<I", 0))
+            obj, stack = 0x79c518, 0x3000000
+            mu.mem_map(stack, 0x10000)
+            for i in range(8):
+                mu.mem_write(obj + 0x98 + 4 * i, struct.pack("<I", int(i == 0)))       # 자리에 사람이 있는지
+                mu.mem_write(obj + 0x4a30 + 4 * i, struct.pack("<I", ping if i == 0 else 0))
+            ret, sp = stack + 0x100, stack + 0x8000
+            mu.mem_write(ret, b"\xf4")
+            mu.mem_write(sp, struct.pack("<I", ret))
+            mu.reg_write(UC_X86_REG_ESP, sp)
+            mu.reg_write(UC_X86_REG_ECX, obj)
+            mu.emu_start(0x4858b0, ret)
+            ms = mu.reg_read(UC_X86_REG_EAX)
+            mu.mem_write(sp, struct.pack("<II", ret, ms))
+            mu.reg_write(UC_X86_REG_ESP, sp)
+            mu.emu_start(0x486580, ret)
+            return ms, struct.unpack("<I", mu.mem_read(0x7a0f40, 4))[0]
+
+        self.assertEqual(image[0x4858b1 - base:0x4858b6 - base], b"\xba\x64\x00\x00\x00")
+        for ping in (10, 40, 99):
+            self.assertEqual((turns(ping, False), turns(ping, True)), ((200, 5), (100, 4)), ping)
+        for ping, expected in ((100, (200, 5)), (199, (200, 5)), (250, (300, 7))):
+            self.assertEqual((turns(ping, False), turns(ping, True)), (expected, expected), ping)
+
     def test_game_running_looks_at_the_folder_and_skips_the_launcher(self):
         d = str(self.tmp / "game")
         listing = [(1, "MMyth.Wide.exe"), (2, "MMyth_launcher_0.7.5.exe"), (3, "notepad.exe"), (4, "mmyth.exe")]

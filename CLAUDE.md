@@ -355,6 +355,12 @@
     고침: mmp2p `hook_wsasendto` — ws2_32!WSASendTo 첫 5바이트를 jmp 로 (`h_WSASendTo`, 완료 함수·OVERLAPPED 는 게임이 보낸 크기로 맞춰 넘김).
     기록 'WSASendTo 연결', '게임의 글(SendEx → WSASendTo)도 중계로 보냄', `UDP ⇒`. `test/dptest.c` 방장이 게임처럼 SendEx — CI 에서 고치기 전 실패(sendex=0)·고친 뒤 통과 확인.
     `Mmyth.link()` 기본 = relay (직접 연결은 톱니 메뉴 선택). 실제 게임 두 대로는 확인 전. 받는 쪽(recvfrom)은 핑이 오간 것으로 보아 그대로 됨.
+  - **명령 지연 줄이기 (2026-12-06 04시, 사용자 지시 '응답속도 개선')**: 경기 기록으로 보니 중계 왕복은 20~45 ms 로 문제가 아니고, 늦는 것은
+    게임 자체의 lockstep 지연이었다. 턴 50 ms, 방장이 시작할 때 방의 최대 평균 핑(4858B0)을 `(max(100, 핑)/100 + 1)*100` ms 로 바꿔 모두에게 보내고(0x101),
+    각자 `ms/50 + 1` 턴(최소 4, 486580)을 기다린다 → **핑 100 ms 미만이면 늘 5턴 = 250 ms** (게임 자체 최소는 4턴). 엔진 `online.h onlineTurnDelay`
+    가 100 ms 바닥(`mov edx,0x64` 4858B1)을 0 으로 → 100 ms 미만 핑에서 4턴(200 ms), 그 위는 그대로. 방장 값만 쓰이고 최소 4턴은 모든 판이 같아
+    옛 판과 섞여도 턴 수가 맞는다. 4턴 아래로는 모든 사람의 게임을 같이 바꿔야 해서 하지 않음. 시험: `test_command_delay_on_the_real_game`
+    (`MMYTH_GAME_EXE` — 실제 코드를 Unicorn 으로). 근거 1000year `analysis/ONLINE.md` 'Command delay'. 실제 체감은 사용자 확인 전.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다
