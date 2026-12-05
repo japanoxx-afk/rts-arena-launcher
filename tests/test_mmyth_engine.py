@@ -650,6 +650,20 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertNotIn("**", notes)
         self.assertEqual(m.module_version(), E.launcher_version())
 
+    def test_ipxwrapper_dpwsockx_is_set_aside_for_relay(self):
+        """게임 폴더의 dpwsockx.dll (IPXWrapper 등) 은 경기 중계가 Winsock 을 일부만 잡게 만든다 → 경기 동안 치우고 끝나면 되돌린다."""
+        game = self.tmp / "g"
+        game.mkdir()
+        (game / "dpwsockx.dll").write_bytes(b"ipxwrapper")
+        self.assertTrue(E.set_aside_dpwsockx(game))
+        self.assertFalse((game / "dpwsockx.dll").exists())
+        self.assertEqual((game / E.DPLAY_SP_ASIDE).read_bytes(), b"ipxwrapper")
+        self.assertFalse(E.set_aside_dpwsockx(game))                          # 이미 치움
+        self.assertTrue(E.restore_dpwsockx(game))
+        self.assertEqual((game / "dpwsockx.dll").read_bytes(), b"ipxwrapper")
+        self.assertFalse(E.restore_dpwsockx(game))
+        self.assertTrue(E.relay_notice("12:00:00.000 [1] 일부만 연결 — 못 잡은 함수: bind, sendto").startswith("경기 중계를 일부만"))
+
     def test_report_checks_directplay_first(self):
         m = module({"game_dir": str(self.game)})
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):

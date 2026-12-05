@@ -744,13 +744,32 @@ static const struct { const char *name; void *hook; } HOOKS[] = {
 };
 #define NHOOKS (sizeof HOOKS / sizeof HOOKS[0])
 
+/* Windows 의 것을 먼저 불러 둔다: 게임 폴더에 대체 dpwsockx.dll (IPXWrapper 등) 이 있어도, 이름이 같은 DLL 이 이미
+ * 올라와 있으면 DirectPlay 의 LoadLibrary("dpwsockx.dll") 는 그것을 쓴다 (DLL 검색 순서 — 이미 불러온 같은 이름).
+ * 대체본은 Winsock 을 다른 길로 불러 9개 중 일부만 잡혔고(2026-12-05 'Winsock 함수 5개'), 방장 UDP 를 등록하지 못했다. */
+static HMODULE load_system(const char *module)
+{
+    char path[MAX_PATH + 32];
+    UINT n = GetSystemDirectoryA(path, MAX_PATH);
+    HMODULE m = GetModuleHandleA(module);
+    if (m) return m;                             /* 이미 올라와 있으면 그것 (너무 늦게 불렸다) */
+    if (n && n < MAX_PATH) {
+        wsprintfA(path + n, "\\%s", module);
+        m = LoadLibraryA(path);
+        if (m) return m;
+    }
+    return LoadLibraryA(module);
+}
+
 static int patch(const char *module)
 {
-    HMODULE m = LoadLibraryA(module), ws2 = GetModuleHandleA("ws2_32.dll"), ws1 = GetModuleHandleA("wsock32.dll");
+    HMODULE m = load_system(module), ws2 = GetModuleHandleA("ws2_32.dll"), ws1 = GetModuleHandleA("wsock32.dll");
     IMAGE_DOS_HEADER *dos = (void *)m;
     IMAGE_NT_HEADERS *nt;
     IMAGE_IMPORT_DESCRIPTOR *imp;
     void *real[NHOOKS][2];
+    int got[NHOOKS] = {0};
+    char path[MAX_PATH], missing[160];
     unsigned i;
     int hooked = 0;
     if (!m) { say("%s 를 불러올 수 없음 (오류 %lu) — Windows 기능 'DirectPlay' 가 꺼져 있는지 확인", module, GetLastError()); return 0; }
@@ -771,11 +790,22 @@ static int patch(const char *module)
                         *slot = HOOKS[i].hook;
                         VirtualProtect(slot, sizeof *slot, old, &old);
                         hooked++;
+                        got[i] = 1;
                     }
                     break;
                 }
     }
-    say("%s: Winsock 함수 %d개 연결", module, hooked);
+    if (!GetModuleFileNameA(m, path, sizeof path)) lstrcpyA(path, module);
+    say("%s: Winsock 함수 %d개 연결 (%s)", module, hooked, path);
+    missing[0] = 0;
+    for (i = 0; i < NHOOKS; i++)
+        if (!got[i] && lstrlenA(missing) + lstrlenA(HOOKS[i].name) + 3 < (int)sizeof missing) {
+            if (missing[0]) lstrcatA(missing, ", ");
+            lstrcatA(missing, HOOKS[i].name);
+        }
+    /* bind·sendto·recvfrom 을 못 잡으면 방장 UDP 등록·방 찾기가 안 된다 — 게임 폴더의 대체 dpwsockx (IPXWrapper 등) 의심 */
+    if (hooked && missing[0])
+        say("일부만 연결 — 못 잡은 함수: %s (게임 폴더의 dpwsockx.dll 이 Windows 것이 아닐 수 있음)", missing);
     return hooked;
 }
 

@@ -55,6 +55,22 @@ class BuildFilesTest(unittest.TestCase):
         self.assertIn('"arena_size": 123', text)
         self.assertIn("ab" * 32, text)
 
+    def test_catalog_can_point_at_the_nas_copy(self):
+        """옛 런처가 GitHub 인증서를 확인하지 못하는 PC 용: arena_mirror 가 있으면 NAS 사본 (rtsarena /download/arena)."""
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "arena.json"
+            path.write_text('{"arena_version": "9.9.8", "games": {}}', encoding="utf-8")
+            with mock.patch.object(release_meta, "CATALOG", path):
+                url = release_meta.set_mirror("https://akansas.synology.me/download/arena/")
+                self.assertEqual(url, "https://akansas.synology.me/download/arena/v9.9.8/RTS-Arena-Setup.exe")
+                release_meta.catalog("9.9.9", 123, "AB" * 32)              # 다음 배포도 사본 주소
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(data["arena_url"], "https://akansas.synology.me/download/arena/v9.9.9/RTS-Arena-Setup.exe")
+                self.assertIn("/releases/download/v9.9.9/", data["arena_url_github"])
+                release_meta.set_mirror("off")
+                self.assertIn("github.com", json.loads(path.read_text(encoding="utf-8"))["arena_url"])
+
 
 class UpdateTest(unittest.TestCase):
     def setUp(self):

@@ -60,6 +60,10 @@
 - 설치 위치: `%LOCALAPPDATA%\Programs\RTS-Arena` (관리자 권한 없이 설치, 바탕화면·시작 메뉴 바로가기, 제어판에서 제거).
   설정·게임 모듈·로그는 예전 그대로 `%LOCALAPPDATA%\RTS-Arena` — 설치 폴더에 사용자 자료를 두지 않는다
   (업데이트 때 `_internal` 을 비우고 새로 넣는다).
+- **NAS 사본 (rtsarena 0.7.1 `/download/arena/v<버전>/RTS-Arena-Setup.exe`)**: 옛 런처(1.0.31 까지, truststore 없음)는 일부 PC 에서 GitHub 내려받기
+  인증서를 확인하지 못해 자체 업데이트가 CERTIFICATE_VERIFY_FAILED 로 멈춘다 (같은 PC 에서 NAS 는 붙음). NAS 가 arena.json 의 설치 프로그램을 받아 두고(크기·SHA-256)
+  내준다. `python tools/release_meta.py mirror https://akansas.synology.me/download/arena` → arena.json `arena_mirror` + `arena_url` 이 사본, `arena_url_github` 에 원래 주소
+  (다음 배포도 사본 주소로). NAS 가 0.7.1 이전이면 켜지 말 것 (모든 런처 업데이트가 404).
 - 자체 업데이트 (`arena_core/updater.py`): arena.json `arena_url`(= 설치 프로그램)·`arena_sha256` → `%LOCALAPPDATA%\RTS-Arena\update\` 에 받아
   확인한 뒤 `/SILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<지금 설치 폴더>` 로 실행하고 런처를 끝낸다. 설치 프로그램은 런처가 쥔
   뮤텍스 `RTSArenaLauncher`(`updater.hold_running_mutex`)가 없어질 때까지 기다렸다가(조용한 모드 60초) 파일을 바꾸고
@@ -311,6 +315,11 @@
     리포트 맨 앞 칸 'Windows DirectPlay 확인' (`mmyth_engine.directplay_report` — dpwsockx.dll 판정 + SysWOW64 DirectPlay DLL·Windows 기능 선택값·CLSID_DirectPlay 등록, winreg 로 읽음).
     ⚠ 엔진은 `CoCreateInstance(CLSID_DirectPlay)` 가 **성공해야** mmp2p 를 시작한다 (`online.h onlineCreate`) → Windows DirectPlay 가 꺼진 PC 는
     mmp2p.log 자체가 없다. 2026-12-05 19시 시험에서도 상대(58.29.97.183)는 1.0.30 인데 중계에 한 번도 안 붙음 — 가장 유력한 원인. 서버 1.7 안내 글에 DirectPlay 를 넣었다. 1000year `native/mmp2p.c` 에도 같은 내용 (a608803).
+  - **게임 폴더의 dpwsockx.dll (IPXWrapper — DGGL 판 게임 폴더) 때문에 방장이 방 찾기를 못 받음 (2026-12-05 상대 리포트)**: DirectPlay 는
+    'dpwsockx.dll' 을 게임 폴더에서 먼저 찾는다 → 대체본이 올라오면 mmp2p 가 Winsock 9개 중 일부만 잡아(`Winsock 함수 5개`, `UDP 등록 0번`)
+    중계에는 붙어도 방장 UDP 를 등록하지 못한다 → 참가자 쪽은 '중계를 쓰는 게임 없음'. 고침 두 겹: mmp2p `load_system` 이 Windows 의
+    dpwsockx.dll 을 먼저 불러 둔다(이미 올라온 같은 이름을 DirectPlay 가 씀), 통합런처는 중계를 켠 경기 동안 게임 폴더 것을
+    `dpwsockx.dll.arena-off` 로 치웠다가 게임이 끝나면 되돌린다(`mmyth_engine.set_aside_dpwsockx`/`restore_dpwsockx`). 일부만 잡히면 '일부만 연결 — 못 잡은 함수: …' 기록.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다

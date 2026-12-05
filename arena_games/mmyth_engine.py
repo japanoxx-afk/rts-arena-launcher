@@ -373,6 +373,42 @@ def remove_loader(directory):
             os.replace(kept, target)
 
 
+DPLAY_SP, DPLAY_SP_ASIDE = "dpwsockx.dll", "dpwsockx.dll.arena-off"
+
+
+def set_aside_dpwsockx(directory) -> bool:
+    """게임 폴더의 dpwsockx.dll (IPXWrapper 같은 DirectPlay 서비스 제공자 대체본)을 경기 동안 치운다.
+    DirectPlay 는 'dpwsockx.dll' 을 게임 폴더에서 먼저 찾는다. 대체본은 Winsock 을 다른 길로 불러 경기 중계(mmp2p)가
+    9개 중 일부만 잡는다 → 방장 UDP 를 등록하지 못해 아무도 방에 못 들어온다 (2026-12-05 상대 리포트: 'Winsock 함수 5개',
+    'UDP 등록 0번', DGGL 판 게임 폴더). 인터넷 대전은 TCP/IP 라 Windows 것으로 충분하다. 게임이 끝나면 되돌린다."""
+    directory = Path(directory)
+    current, aside = directory / DPLAY_SP, directory / DPLAY_SP_ASIDE
+    if not current.is_file():
+        return False
+    try:
+        if aside.exists():
+            aside.unlink()
+        os.replace(current, aside)
+        log(f"게임 폴더의 {DPLAY_SP} 를 경기 동안 치움 → {aside.name}")
+        return True
+    except OSError as exc:
+        log(f"{DPLAY_SP} 를 치우지 못함: {exc}")
+        return False
+
+
+def restore_dpwsockx(directory) -> bool:
+    directory = Path(directory)
+    current, aside = directory / DPLAY_SP, directory / DPLAY_SP_ASIDE
+    if not aside.is_file() or current.exists():
+        return False
+    try:
+        os.replace(aside, current)
+        return True
+    except OSError as exc:
+        log(f"{DPLAY_SP} 를 되돌리지 못함: {exc}")
+        return False
+
+
 def engine_path() -> Path:                                                     # [Replays.Engine]
     """엔진 DLL 을 %LOCALAPPDATA%\\1000year\\Engine\\<해시>\\ 에 둔다 (게임이 쥐고 있어도 통합런처 업데이트를 막지 않게)."""
     source = engine_source()
@@ -429,6 +465,8 @@ class Game:
         self.engine = ""                 # "" 기다리는 중 / "OK" / "FAIL …"
         self.published = None
         self.relay = ""                  # 경기 중계 상태 (mmp2p.log 에서 읽은 마지막 알림)
+        self.after_exit = []             # 게임이 끝난 뒤 할 일 (치운 dpwsockx.dll 되돌리기)
+        threading.Thread(target=self._wait_exit, daemon=True).start()
         self._thread = threading.Thread(target=self._watch, daemon=True)
         self._thread.start()
         if mode != "play":
@@ -436,6 +474,18 @@ class Game:
 
     def poll(self):
         return self.proc.poll()
+
+    def _wait_exit(self):
+        try:
+            self.proc.wait()
+        except Exception:  # noqa: BLE001
+            return
+        time.sleep(1.0)
+        for fn in list(self.after_exit):
+            try:
+                fn()
+            except Exception as exc:  # noqa: BLE001
+                log(f"게임 종료 뒤 정리 실패: {exc}")
 
     @property
     def pid(self) -> int:
@@ -500,6 +550,7 @@ RELAY_NOTICES = (
     ("불러올 수 없음", "경기 연결 준비 실패: Windows 기능 'DirectPlay' 가 꺼져 있습니다. 제어판 → Windows 기능 켜기/끄기 → "
                   "레거시 구성 요소 → DirectPlay 를 켠 뒤 게임을 다시 실행하세요."),
     ("Winsock 함수 0개", "경기 중계를 준비하지 못했습니다 (DirectPlay 구성 요소를 찾지 못함). 문제 보내기로 알려 주세요."),
+    ("일부만 연결", "경기 중계를 일부만 준비했습니다 (게임 폴더의 DirectPlay 대체 파일 때문일 수 있음) — 방에 못 들어오면 문제 보내기로 알려 주세요."),
     ("붙지 못함", "경기 중계 서버에 연결하지 못했습니다. 공유기를 쓰면 방 만들기·참가가 되지 않을 수 있습니다."),
     ("중계를 쓰는 게임 없음", "방장의 게임이 경기 중계에 연결되어 있지 않아 직접 접속을 시도합니다. 입장이 안 되면 방장 쪽 "
                        "통합런처 화면의 안내를 확인해 달라고 하세요."),
@@ -583,6 +634,11 @@ def start(executable, mode: str, settings: dict, online=None, session=None, note
     session = Path(session) if session else new_session()
     session.mkdir(parents=True, exist_ok=True)
     install_loader(executable.parent)
+    relay = bool(online and online.get("relay_port")) and mode != "play"
+    if relay and not game_running(executable.parent):
+        set_aside_dpwsockx(executable.parent)
+    elif not relay and not game_running(executable.parent):
+        restore_dpwsockx(executable.parent)
     engine = engine_path()
     save_music_volume(settings.get("music_volume", 100))
     stale = session / "engine.txt"
@@ -592,8 +648,12 @@ def start(executable, mode: str, settings: dict, online=None, session=None, note
         proc = subprocess.Popen([str(executable)], cwd=str(executable.parent),
                                 env=game_env(session, mode, engine, settings, online))
     except OSError as exc:
+        restore_dpwsockx(executable.parent)
         raise MythError(f"게임을 실행하지 못했습니다: {exc}") from None
-    return Game(proc, session, mode, note)
+    game = Game(proc, session, mode, note)
+    if relay:
+        game.after_exit.append(lambda: game_running(executable.parent) or restore_dpwsockx(executable.parent))
+    return game
 
 
 def record(executable, mode_number: int, settings: dict, online=None, note=None) -> Game:      # [Replays.Record]
