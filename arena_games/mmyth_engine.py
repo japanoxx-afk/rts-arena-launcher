@@ -48,6 +48,8 @@ RECIPES = {
     "Myth.LegacyWide071": "replay-wide-0.7.1.json", "Myth.LegacySvga071": "replay-svga-0.7.1.json",
     "Myth.LegacyWide060": "replay-wide-0.6.0.json", "Myth.LegacyPortable0611": "replay-portable-0.6.11.json",
     "Myth.LegacyHD0612": "replay-hd-0.6.12.json", "Myth.LegacyWide0612": "replay-wide-0.6.12.json",
+    "Myth.LegacyHD075": "replay-hd-0.7.5.json", "Myth.LegacyWide075": "replay-wide-0.7.5.json",
+    "Myth.LegacySvga075": "replay-svga-0.7.5.json",
 }
 # [Core.Prepare] 예전 버전으로 기록한 리플레이의 실행 파일 (모드 조건, PatchSHA256) → 레시피
 LEGACY = [
@@ -59,6 +61,9 @@ LEGACY = [
     (lambda m: m == 2, "cf95f4f6cc2fb3ad8eb076595ec794d8f10bc68afc7820ed4da6719313d1df82", "Myth.LegacyHD071"),
     (lambda m: m == 3, "665354faa4c1cc372a50e93b4fd15dfbf39d91bcbfa775a4f953c14212111127", "Myth.LegacyWide071"),
     (lambda m: m == 4, "029f0238c4603b7ed7f62105ea572a9117b4e7334fb4793270220fdbf416d833", "Myth.LegacySvga071"),
+    (lambda m: m == 2, "3e020d685ef9fe22e724ccd238ac051a665867392a6513cf57bd31390a44e822", "Myth.LegacyHD075"),
+    (lambda m: m == 3, "2f898794d57e04414dc86cf74cc8535fbdb0f4208b13b25a25dede11216d9be5", "Myth.LegacyWide075"),
+    (lambda m: m == 4, "e2b3fe3944b22bdef4dcf158ae018f39fa61929a309c1e4769510de5ba232c9e", "Myth.LegacySvga075"),
 ]
 LOADER_NAME, LOADER_ORIGINAL, LOADER_MARK = "wsock32.dll", "wsock32_org.dll", b"RTS-Arena mmyth loader"
 
@@ -268,6 +273,8 @@ def prepare(directory, mode: int, fullscreen: bool, replay_patch_hash=None, stre
     target = directory / target_name(mode)
     try:
         _replace(target, patched)
+        if mode >= 2:
+            prepare_panel(directory)
         dll, ini = directory / "ddraw.dll", directory / "ddraw.ini"
         _backup_graphics(dll)
         _backup_graphics(ini)
@@ -279,6 +286,64 @@ def prepare(directory, mode: int, fullscreen: bool, replay_patch_hash=None, stre
         raise MythError(f"게임 폴더에 파일을 쓸 수 없습니다: {exc}") from None
     log(f"Prepared mode={mode} stretch={stretch} exe={target} SHA256={sha(patched)}")
     return target
+
+
+def clear_panel_strip(d: bytes, y0=460, y1=480, x1=520) -> bytes:
+    """[Core.ClearPanelStrip] pannel.spr 의 y0..y1-1 줄, x 0..x1-1 칸을 투명하게.
+    .spr 9형: u32 9·너비·높이·프레임 수, 0x4C0 프레임 오프셋, 0xBC8 자료 크기, 0xBF4 부터 자료.
+    줄마다 0xFE n = 투명 n칸, 그 밖의 바이트 = 팔레트 번호 1칸 (그리기 004B0F50)."""
+    if len(d) < 0xBF4:
+        raise MythError("pannel.spr 형식이 다릅니다.")
+    kind, w, h, n = struct.unpack_from("<4i", d, 0)
+    if kind != 9 or n != 1 or struct.unpack_from("<i", d, 0x4C0)[0] != 0:
+        raise MythError("pannel.spr 형식이 다릅니다.")
+    if w < x1 or h < y1 or w > 4096 or h > 4096:
+        raise MythError("pannel.spr 크기가 다릅니다.")
+    pos, out = 0xBF4, bytearray()
+    for y in range(h):
+        row, x = [], 0
+        while x < w:
+            if pos >= len(d) or (d[pos] == 0xFE and pos + 1 >= len(d)):
+                raise MythError("pannel.spr 자료가 잘렸습니다.")
+            if d[pos] == 0xFE:
+                k = d[pos + 1]
+                if x + k > w:
+                    raise MythError("pannel.spr 자료 오류")
+                row += [-1] * k
+                x += k
+                pos += 2
+            else:
+                row.append(d[pos])
+                x += 1
+                pos += 1
+        if y0 <= y < y1:
+            row[:x1] = [-1] * x1
+        x = 0
+        while x < w:
+            if row[x] < 0:
+                j = x
+                while j < w and row[j] < 0 and j - x < 255:
+                    j += 1
+                out += bytes((0xFE, j - x))
+                x = j
+            else:
+                out.append(row[x])
+                x += 1
+    head = bytearray(d[:0xBF4])
+    struct.pack_into("<i", head, 0xBC8, len(out))
+    return bytes(head + out)
+
+
+def prepare_panel(directory: Path) -> None:
+    """[Core.PreparePanel] 넓은 화면 모드는 HUD 를 세로 가운데에, 빨간 막대를 화면 맨 아래 가운데에 둔다 →
+    배경의 막대 자리(x 0..519, y 460..479)를 투명하게 한 fnt\\pannelc.spr 를 사용자의 fnt\\pannel.spr 로 만든다."""
+    source, target = directory / "fnt" / "pannel.spr", directory / "fnt" / "pannelc.spr"
+    if not source.exists():
+        raise MythError("fnt\\pannel.spr 파일이 없습니다.")
+    cleared = clear_panel_strip(source.read_bytes())
+    if target.exists() and target.read_bytes() == cleared:
+        return
+    _replace(target, cleared)
 
 
 def prepare_editor(directory) -> Path:
