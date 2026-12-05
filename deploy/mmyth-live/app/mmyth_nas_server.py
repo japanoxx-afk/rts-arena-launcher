@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.4"
+VERSION = "1.5"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -266,7 +266,13 @@ class Matches:
 
 
 class Game:
-    """방 (경기 대기실). 방 목록 항목 27바이트: 이름 20 + 상태 + 인원 + 방장 IP 4(뒤집어서) + 0x0F."""
+    """방 (경기 대기실). 방 목록 항목 27바이트: 이름 20 + 상태 + 비밀번호 있음(0·1) + 방장 IP 4(뒤집어서) + 종류.
+
+    MMyth.exe 의 방 목록 화면(0x4A9420~)은 고른 방이 '대기 중'이고 **종류가 맞을 때만 [참가] 단추를 그린다**:
+    비밀번호 없는 방(21번째 바이트 0) = 종류 0x0D·0x0E, 비밀번호 방(0 아님 — 비밀번호 칸이 켜진다) = 0x0B·0x0C.
+    1.4 까지는 21번째 바이트에 최대 인원을, 종류에 조선의반격 값 0x0F 를 보내서 단추가 나오지 않아 아무도 방에 들어갈 수 없었다.
+    """
+    TYPE_OPEN, TYPE_LOCKED = 0x0D, 0x0B
 
     def __init__(self, name, password, capacity, host):
         self.name, self.password, self.capacity, self.host = name, password, max(1, min(capacity, 8)), host
@@ -275,11 +281,16 @@ class Game:
         self.match = None
 
     def entry(self) -> bytes:
+        return self.entry_as(self.state)
+
+    def entry_as(self, state) -> bytes:
         try:
             ip = socket.inet_aton(self.host.ip)[::-1]     # 게임은 이 4바이트를 거꾸로 읽어 접속할 주소를 만든다
         except OSError:
             ip = b"\0" * 4
-        return field(self.name, 20)[:20] + bytes([self.state, self.capacity]) + ip + b"\x0f"
+        locked = bool(self.password)
+        return (field(self.name, 20)[:20] + bytes([state, 1 if locked else 0]) + ip
+                + bytes([self.TYPE_LOCKED if locked else self.TYPE_OPEN]))
 
 
 class Session:
@@ -359,8 +370,13 @@ class Lobby:
             if s is not exclude:
                 s.send(kind, payload)
 
+    def counts(self) -> bytes:
+        """08: 접속자 수 · 경기 중인 방 수 · 총 개설방 수 (게임 방 목록 화면 '총 개설방 수' = 세 번째 값, MMyth.exe 0x49F800)."""
+        playing = sum(1 for g in self.games.values() if g.state)
+        return struct.pack(">HHH", min(len(self.members()), 65535), playing, min(len(self.games), 65535))
+
     def count_changed(self):
-        self.broadcast(0x08, struct.pack(">HHH", min(len(self.members()), 65535), 0, 0))
+        self.broadcast(0x08, self.counts())
 
     def chat_targets(self, room) -> list:
         """채팅 연결이 따로 있으면 그쪽으로, 없으면 로비 연결로."""
@@ -371,6 +387,7 @@ class Lobby:
         if self.games.get(game.name.lower()) is game:
             del self.games[game.name.lower()]
             self.broadcast(0x75, b"\x02" + game.entry())
+            self.count_changed()
             LOG.info("ROOM closed %s", game.name)
         for m in game.members:
             m.game = None
@@ -387,7 +404,7 @@ class Lobby:
 
     def game_changed(self, game):
         """방 상태가 바뀌었다 — 게임은 '삭제 뒤 추가'로 받아야 목록의 칸을 옮긴다."""
-        self.broadcast(0x75, b"\x02" + game.entry()[:20] + bytes([0, game.capacity]) + game.entry()[22:])
+        self.broadcast(0x75, b"\x02" + game.entry_as(0))
         self.broadcast(0x75, b"\x01" + game.entry())
 
     # ── 연결 ─────────────────────────────────────────
@@ -595,6 +612,7 @@ class Lobby:
         self._enter_match(s, game)
         s.send(0x69, b"\0")
         self.broadcast(0x75, b"\x01" + game.entry(), exclude=s)
+        self.count_changed()
         LOG.info("ROOM created %s by %s (%s) max=%d", name, s.name, s.ip, game.capacity)
 
     def _enter_match(self, s, game):
@@ -629,7 +647,7 @@ class Lobby:
         s.send(0x74, self.room_list())
         s.send(0x76, self.user_list(s))
         s.send(0x75, self.game_list())
-        s.send(0x08, struct.pack(">HHH", min(len(self.members()), 65535), 0, 0))
+        s.send(0x08, self.counts())
         s.send(0x73, b"\0")
 
     def playing(self, s, data):

@@ -4,7 +4,7 @@
 2. Portainer → Stacks → Add stack → 이름 `mmyth`, `compose.yaml` 내용 붙여넣기 → Deploy.
 3. 공유기에서 **TCP 6114** 를 NAS 로 전달한다 (게임이 접속하는 포트 — 원래 6112 인데 태조왕건 서버와 겹쳐 통합런처가 게임 쪽을 6114 로 바꾼다). 6113 은 열지 않는다.
    **TCP 와 UDP 6116** 도 NAS 로 전달한다 (경기 중계 — 1.3 부터. 스택 설정은 바꿀 것 없이 `app/mmyth_nas_server.py` 만 올리고 다시 시작하면 뜬다).
-4. 확인: 컨테이너 로그 첫 줄 `MMyth NAS server 1.4: HQnet lobby TCP 6114, status http 6113, relay TCP+UDP 6116`, NAS 안에서 `http://127.0.0.1:6113/healthz`.
+4. 확인: 컨테이너 로그 첫 줄 `MMyth NAS server 1.5: HQnet lobby TCP 6114, status http 6113, relay TCP+UDP 6116`, NAS 안에서 `http://127.0.0.1:6113/healthz`.
 
 - 계정은 게임 안 [등록] 화면에서 만든다 (`data/accounts.sqlite3`). 비밀번호는 PBKDF2 로만 저장한다.
 - 전적: 경기 결과가 오면 `data/matches.json` 에 적는다. 전적 사이트(rtsarena)가 같은 볼륨의 이 파일을 읽는다

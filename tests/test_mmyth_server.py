@@ -207,17 +207,41 @@ class LobbyTest(unittest.TestCase):
     def play(self, a, b, room="1:1 초보만"):
         a.send(0x19, srv.field(room, 21)[:20] + srv.field("", 21) + bytes([2]))
         self.assertEqual(a.expect(0x69), bytes([0x69, 0]))
-        added = next(d for d in b.drain() if d[0] == 0x75 and d[1] == 1)
+        seen = b.drain()
+        added = next(d for d in seen if d[0] == 0x75 and d[1] == 1)
         entry = added[2:]
         self.assertEqual(len(entry), 27)
         self.assertEqual((srv.text(entry[:20]), entry[20], entry[21], entry[22:26], entry[26]),
-                         (room, 0, 2, socket.inet_aton("127.0.0.1")[::-1], 0x0F))             # 방장 주소는 뒤집어서
+                         (room, 0, 0, socket.inet_aton("127.0.0.1")[::-1], 0x0D))             # 방장 주소는 뒤집어서
+        # ↑ 게임은 '대기 중 + 비밀번호 없음(0) + 종류 0x0D·0x0E' 인 방에만 [참가] 단추를 그린다 (MMyth.exe 0x4A94D6~)
+        counts = [d for d in seen if d[0] == 0x08][-1]
+        self.assertEqual(struct.unpack(">HHH", counts[1:7])[2], 1)             # 총 개설방 수
         b.send(0x20, entry[:20] + srv.field("", 21) + entry[22:26])
         self.assertEqual(b.expect(0x70), bytes([0x70, 0]))
         a.send(0x22)                                                          # 방장이 경기 화면에 들어감
         moved = [d for d in b.drain() if d[0] == 0x75]
         self.assertEqual([(d[1], d[22]) for d in moved], [(2, 0), (1, 1)])    # 대기 중 칸에서 빼고 경기 중 칸에 넣는다
         return entry
+
+    def test_password_room_entry(self):
+        """비밀번호 방: 21번째 바이트 1(게임이 비밀번호 칸을 켠다) + 종류 0x0B·0x0C 여야 [참가] 단추가 나온다."""
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        a.drain(), b.drain()
+        a.send(0x19, srv.field("비번방", 21)[:20] + srv.field("1234", 21) + bytes([4]))
+        self.assertEqual(a.expect(0x69), bytes([0x69, 0]))
+        entry = next(d for d in b.drain() if d[0] == 0x75 and d[1] == 1)[2:]
+        self.assertEqual((entry[20], entry[21], entry[26]), (0, 1, 0x0B))
+        b.send(0x20, entry[:20] + srv.field("0000", 21) + entry[22:26])
+        self.assertEqual(b.expect(0x70), bytes([0x70, 2]))                    # 비밀번호 다름
+        b.send(0x20, entry[:20] + srv.field("1234", 21) + entry[22:26])
+        self.assertEqual(b.expect(0x70), bytes([0x70, 0]))
+        a.send(0x21)                                                          # 방장이 방을 닫음 → 목록에서 빠지고 방 수 0
+        a.expect(0x73)
+        got = b.drain()
+        self.assertIn(bytes([0x75, 2]) + entry, got)
+        self.assertEqual(struct.unpack(">HHH", [d for d in got if d[0] == 0x08][-1][1:7])[2], 0)
 
     def test_room_match_and_results(self):
         a, b, c = self.game(), self.game(), self.game()

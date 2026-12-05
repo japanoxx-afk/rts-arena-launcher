@@ -1048,9 +1048,20 @@ class ArenaApp(tk.Tk):
                              command=lambda: self.settings.set("tray_notify", self._notify_var.get()))
         menu.add_separator()
         menu.add_command(label="채팅 열기", command=self.open_chat)
+        menu.add_command(label=f"닉네임 바꾸기… (지금: {chatmod.nickname(self.settings)})", command=self.rename_nick)
         menu.add_command(label="지금 트레이로 보내기", command=self.to_tray,
                          state="normal" if self.tray.hwnd else "disabled")
         menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+
+    def rename_nick(self, parent=None):
+        """채팅 닉네임을 직접 정한다 → settings.json (통합런처를 다시 켜도 그대로). 바꿨으면 새 닉네임, 아니면 None."""
+        new = ask_text(parent or self, "닉네임 바꾸기", f"채팅에 보일 닉네임을 입력하세요. ({chatmod.MAX_NICK}자까지)",
+                       initial=chatmod.nickname(self.settings), button="저장", validate=chatmod.nick_problem)
+        if new is None:
+            return None
+        nick = chatmod.set_nickname(self.settings, new)
+        self.status.set(f"닉네임을 '{nick}'(으)로 바꿨습니다.")
+        return nick
 
     def destroy(self):
         if getattr(self, "tray", None):
@@ -1163,11 +1174,8 @@ class ChatWindow(tk.Toplevel):
 
     def rename(self):
         """닉네임 직접 정하기 → settings.json (다시 켜도 그대로)."""
-        new = ask_text(self, "닉네임 바꾸기", f"채팅에 보일 닉네임을 입력하세요. ({chatmod.MAX_NICK}자까지)",
-                       initial=chatmod.nickname(self.app.settings), button="저장", validate=chatmod.nick_problem)
-        if new is None:
+        if self.app.rename_nick(self) is None:
             return
-        chatmod.set_nickname(self.app.settings, new)
         self.nick.config(text=chatmod.nickname(self.app.settings))
         self._seen = -1
 
