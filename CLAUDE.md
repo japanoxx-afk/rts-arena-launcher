@@ -308,6 +308,7 @@
     **문제 보내기**에 '천년의신화 경기 중계 기록 (mmp2p.log)' 칸 — 최근 5개 세션, 맨 위 `relay_summary` 한 줄(시작·DirectPlay 연결 수·중계 연결/실패·UDP 등록·방 찾기)
     + `fold_repeats`(바로 앞 4줄 안에 나온 줄은 접음 — 방 찾기는 두 줄이 번갈아 수백 번) (2026-12-05 사용자 지시).
     리포트를 보낸 뒤 창에 [번호 복사] 단추 (`arena.report_sent`).
+    리포트 맨 앞 칸 'Windows DirectPlay 확인' (`mmyth_engine.directplay_report` — dpwsockx.dll 판정 + SysWOW64 DirectPlay DLL·Windows 기능 선택값·CLSID_DirectPlay 등록, winreg 로 읽음).
     ⚠ 엔진은 `CoCreateInstance(CLSID_DirectPlay)` 가 **성공해야** mmp2p 를 시작한다 (`online.h onlineCreate`) → Windows DirectPlay 가 꺼진 PC 는
     mmp2p.log 자체가 없다. 2026-12-05 19시 시험에서도 상대(58.29.97.183)는 1.0.30 인데 중계에 한 번도 안 붙음 — 가장 유력한 원인. 서버 1.7 안내 글에 DirectPlay 를 넣었다. 1000year `native/mmp2p.c` 에도 같은 내용 (a608803).
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
@@ -360,6 +361,7 @@
   iop→iop(iop 스택 /healthz 6308 — rtsarena 스택에 `IOP_ONLINE_URL` 이 있어야 보인다. rtsarena compose 기본값에 넣음, arena 0.3.0),
   mmyth→mmyth(mmyth 스택 /healthz 6113, rtsarena 0.5.0 `MMYTH_ONLINE_URL`).
   ⚠ NAS 의 rtsarena 가 0.5.0 보다 옛 버전이면 `/api/online` 의 servers 에 mmyth 가 없어 천년의신화 접속자가 안 보인다 (2026-12-05 실제 확인).
+  사이트가 서버 목록은 줬는데 그 게임이 없으면 아이콘에 회색 `● ?`, 게임 화면에 '서버 접속자 정보 없음 (전적 사이트 업데이트 필요)' (`Presence.has_servers`).
 
 ## 채팅 (상단 `● 접속 중 N명 · 채팅` 을 누르면 열림, 2026-12-03 사용자 지시)
 

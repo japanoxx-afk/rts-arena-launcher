@@ -57,7 +57,8 @@ class PresenceTest(unittest.TestCase):
         self.assertEqual(p.launcher_online(), 3)
         self.assertEqual(p.server_online("rakmu"), 5)
         self.assertIs(p.server_online("wanggun"), False)                # 서버 확인 불가
-        self.assertIsNone(p.server_online("samchun"))                   # 정보 없음 → 표시 안 함
+        self.assertIsNone(p.server_online("samchun"))                   # 정보 없음
+        self.assertTrue(p.has_servers())                                # → 사이트가 그 게임을 모름 ('● ?')
         p.stop()
         self.assertEqual(self.srv.got[-1][0], {"id": cid, "leave": True})
 
@@ -73,6 +74,7 @@ class PresenceTest(unittest.TestCase):
         p = presence.Presence(lambda: "http://127.0.0.1:9/api/presence", lambda: "", "a" * 32, lambda: ("x", []))
         p.beat()
         self.assertIsNone(p.launcher_online())
+        self.assertFalse(p.has_servers())                               # 사이트 자체가 없음 → 숨김
 
     def test_every_game_has_server_key(self):
         """새 게임도 프리서버 접속자를 보여 주도록 server_key 를 정한다 (rtsarena <KEY>_ONLINE_URL)."""

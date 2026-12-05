@@ -315,7 +315,9 @@ class Millennium(GameModule):
     _last_session = None
 
     def report_sections(self) -> list:
-        return [{"name": f"천년의신화 진단 리포트 (엔진 v{self.module_version()})", "text": self._diagnostics()},
+        from . import mmyth_engine as E
+        return [{"name": "Windows DirectPlay 확인 (천년의신화 인터넷 대전에 필요)", "text": E.directplay_report()},
+                {"name": f"천년의신화 진단 리포트 (엔진 v{self.module_version()})", "text": self._diagnostics()},
                 {"name": "천년의신화 경기 중계 기록 (mmp2p.log)", "text": self._relay_logs()}]
 
     RELAY_LOGS, RELAY_LOG_CHARS = 5, 60_000

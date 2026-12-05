@@ -525,6 +525,51 @@ def directplay_installed(windows=None, root=None) -> bool:
     return any((folder / "dpwsockx.dll").is_file() for folder in folders)
 
 
+CLSID_DIRECTPLAY = "{D1EB6D20-8923-11d0-9D97-00A0C90A43CB}"
+DIRECTPLAY_DLLS = ("dpwsockx.dll", "dplayx.dll", "dpnet.dll", "dpmodemx.dll")
+
+
+def _reg_value(path: str, name: str, wow32=False):
+    """HKLM 레지스트리 값 하나 (winreg — reg.exe 를 띄우지 않는다). 없으면 None."""
+    try:
+        import winreg
+        flags = winreg.KEY_READ | (winreg.KEY_WOW64_32KEY if wow32 else 0)
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, flags) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except (ImportError, OSError):
+        return None
+
+
+def directplay_report(windows=None, root=None, reg=None) -> str:
+    """에러리포트용 DirectPlay 점검 — 방에 못 들어가는 가장 흔한 원인이라 근거를 모두 적는다.
+    ① 판정(dpwsockx.dll) ② 32비트 시스템 폴더의 DirectPlay DLL ③ Windows 기능 상태(레지스트리 Selection)
+    ④ 게임이 만드는 COM 객체(CLSID_DirectPlay) 등록 — 엔진은 이 객체가 만들어져야 경기 중계를 시작한다."""
+    if not (os.name == "nt" if windows is None else windows):
+        return "Windows 가 아님 — 확인 안 함"
+    reg = reg or _reg_value
+    root = Path(root or os.environ.get("WINDIR") or r"C:\Windows")
+    folder = root / "SysWOW64" if (root / "SysWOW64").is_dir() else root / "System32"
+    ok = directplay_installed(windows=True, root=root)
+    lines = [f"판정: {'켜짐' if ok else '꺼짐 — 인터넷 대전 방 만들기·참가 불가 (경기 중계가 시작되지 않음)'}"]
+    files = []
+    for name in DIRECTPLAY_DLLS:
+        f = folder / name
+        try:
+            files.append(f"{name} {f.stat().st_size:,}B" if f.is_file() else f"{name} 없음")
+        except OSError:
+            files.append(f"{name} 확인 불가")
+    lines.append(f"{folder.name}: " + " · ".join(files))
+    sel = reg(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Notifications\OptionalFeatures\DirectPlay",
+              "Selection")
+    lines.append("Windows 기능 'DirectPlay' 선택값: " + ("기록 없음 (한 번도 켠 적 없음)" if sel is None else
+                                                    f"{sel} ({'켬' if sel == 1 else '끔' if sel == 0 else '?'})"))
+    server = reg(rf"SOFTWARE\Classes\CLSID\{CLSID_DIRECTPLAY}\InprocServer32", "", wow32=True)
+    lines.append(f"CLSID_DirectPlay 등록(32비트): {server or '없음'}")
+    if not ok:
+        lines.append("고치는 법: 제어판 → Windows 기능 켜기/끄기 → 레거시 구성 요소 → DirectPlay 켜기 → 게임 다시 실행")
+    return "\n".join(lines)
+
+
 def _read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="ascii", errors="replace")

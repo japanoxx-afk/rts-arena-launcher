@@ -943,17 +943,23 @@ class ArenaApp(tk.Tk):
                 v = p.server_online(m.online_key()) if m.online_key() else None
                 if badge is None:
                     continue
-                if v is None or v is False:
+                if v is None and m.online_key() and p.has_servers():
+                    # 전적 사이트가 이 게임 서버를 아직 모른다 (옛 rtsarena) — 숨기면 고장처럼 보이므로 '?' 로 둔다
+                    badge.config(text="● ?", fg=C["dim"])
+                    badge.place(relx=1.0, rely=1.0, x=-6, y=-4, anchor="se")
+                elif v is None or v is False:
                     badge.place_forget()
                 else:
-                    badge.config(text=f"● {v}")
+                    badge.config(text=f"● {v}", fg=C["green"])
                     badge.place(relx=1.0, rely=1.0, x=-6, y=-4, anchor="se")
             lbl = getattr(self, "server_lbl", None)
             if lbl is not None and lbl.winfo_exists():
                 key = self.current.online_key()
                 v = p.server_online(key) if key else None
-                lbl.config(text="" if v is None else ("●  서버 상태 확인 불가" if v is False else f"●  서버 접속 {v}명"),
-                           fg=C["dim"] if v is False else C["green"])
+                unknown = v is None and key and p.has_servers()
+                lbl.config(text="●  서버 접속자 정보 없음 (전적 사이트 업데이트 필요)" if unknown else
+                           "" if v is None else ("●  서버 상태 확인 불가" if v is False else f"●  서버 접속 {v}명"),
+                           fg=C["dim"] if (v is False or unknown) else C["green"])
         self._check_portmap()
         if schedule:
             self.after(2000, self._refresh_online)

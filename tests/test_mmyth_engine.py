@@ -642,7 +642,7 @@ class LaunchTest(Home, unittest.TestCase):
     def test_report_and_notes(self):
         m = module({"game_dir": str(self.game)})
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):
-            text = m.report_sections()[0]["text"]
+            text = m.report_sections()[1]["text"]
         self.assertIn("지원하지 않는 버전", text)
         self.assertIn("akansas.synology.me", text)
         notes = m.notes()
@@ -650,11 +650,31 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertNotIn("**", notes)
         self.assertEqual(m.module_version(), E.launcher_version())
 
+    def test_report_checks_directplay_first(self):
+        m = module({"game_dir": str(self.game)})
+        with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):
+            first = m.report_sections()[0]
+        self.assertIn("DirectPlay", first["name"])
+        root = self.tmp / "win"
+        (root / "SysWOW64").mkdir(parents=True)
+        (root / "SysWOW64" / "dplayx.dll").write_bytes(b"x" * 10)
+        off = E.directplay_report(windows=True, root=root, reg=lambda *a, **k: None)
+        self.assertIn("꺼짐", off)
+        self.assertIn("dpwsockx.dll 없음", off)
+        self.assertIn("레거시 구성 요소", off)
+        (root / "SysWOW64" / "dpwsockx.dll").write_bytes(b"x")
+        on = E.directplay_report(windows=True, root=root,
+                                 reg=lambda path, name, wow32=False: 1 if name == "Selection" else r"C:\Windows\SysWOW64\dplayx.dll")
+        self.assertIn("판정: 켜짐", on)
+        self.assertIn("1 (켬)", on)
+        self.assertIn("dplayx.dll", on.splitlines()[-1])
+        self.assertEqual(E.directplay_report(windows=False), "Windows 가 아님 — 확인 안 함")
+
     def test_report_has_the_relay_logs(self):
         m = module({"game_dir": str(self.game)})
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):
             sections = m.report_sections()
-        self.assertIn("mmp2p.log 없음", sections[1]["text"])
+        self.assertIn("mmp2p.log 없음", sections[2]["text"])
         old, new = E.new_session(), E.new_session()
         lines = ["16:06:34.352 [30908] mmp2p 시작 — 서버 203.0.113.9:6116",
                  "16:06:34.360 [30908] 서버 203.0.113.9:6116 에 붙지 못함 — TCP 연결 안 됨 (203.0.113.9, 오류 10060)"]
@@ -666,7 +686,7 @@ class LaunchTest(Home, unittest.TestCase):
         (old / "mmp2p.log").write_text("15:00:00.000 [1] mmp2p 시작\n", encoding="utf-8")
         os.utime(old / "mmp2p.log", (time.time() - 100, time.time() - 100))
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "akansas.synology.me")):
-            name, text = m.report_sections()[1]["name"], m.report_sections()[1]["text"]
+            name, text = m.report_sections()[2]["name"], m.report_sections()[2]["text"]
         self.assertIn("mmp2p.log", name)
         self.assertLess(text.index(new.name), text.index(old.name))             # 최근 것부터
         self.assertIn("붙지 못함 — TCP 연결 안 됨", text)                          # 시작 부분(실패 까닭)이 남는다
@@ -676,7 +696,7 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertIn("중계 서버 연결 1번 (가상 IP 10.207.0.1, 서버가 본 주소 1.2.3.4) · 실패 1번 (TCP 연결 안 됨", text)
         self.assertIn("방 찾기 보냄 40번 · 상대가 중계에 없음 40번 (58.29.97.183)", text)
         self.assertIn("가상 IP 10.207.0.1", text)
-        self.assertNotIn("mmp2p.log]", m.report_sections()[0]["text"])            # 진단 리포트에 두 번 넣지 않는다
+        self.assertNotIn("mmp2p.log]", m.report_sections()[1]["text"])            # 진단 리포트에 두 번 넣지 않는다
 
     def test_map_editor(self):
         m = module({"game_dir": str(self.game)})

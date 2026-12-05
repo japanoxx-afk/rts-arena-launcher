@@ -96,6 +96,10 @@ class Presence:
         except (TypeError, KeyError):
             return None
 
+    def has_servers(self) -> bool:
+        """전적 사이트가 게임 서버 목록을 줬는가 (그런데도 어떤 게임이 없으면 사이트가 그 게임을 모르는 것)."""
+        return isinstance(self.latest, dict) and isinstance(self.latest.get("servers"), dict)
+
     def server_online(self, key):
         """게임 서버 접속자 수. 서버 정보가 없으면 None, 확인 불가면 False."""
         try:
