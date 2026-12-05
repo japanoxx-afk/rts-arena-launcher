@@ -305,6 +305,40 @@ class PrepareTest(Home, unittest.TestCase):
         for ping, expected in ((100, (200, 5)), (199, (200, 5)), (250, (300, 7))):
             self.assertEqual((turns(ping, False), turns(ping, True)), (expected, expected), ping)
 
+    @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
+    def test_hold_position_key_on_the_real_game(self):
+        """엔진(button_keys.h)과 같은 자리를 바꿔 실제 단추 표 채우기(420AC0)를 돌리면 사수(22번)만 O → H (2026-12-06)."""
+        try:
+            import pefile
+            from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
+            from unicorn.x86_const import UC_X86_REG_ESP
+        except ImportError:
+            self.skipTest("pefile·unicorn 없음")
+        text = (E.CORE / "native" / "button_keys.h").read_text(encoding="utf-8")
+        self.assertIn("{22,'O','H'}", text)
+        pe = pefile.PE(GAME_EXE)
+        base, image = pe.OPTIONAL_HEADER.ImageBase, bytearray(pe.get_memory_mapped_image())
+
+        def table(img):
+            mu = Uc(UC_ARCH_X86, UC_MODE_32)
+            mu.mem_map(base, 0x1000000)
+            mu.mem_write(base, bytes(img))
+            mu.mem_map(0x3000000, 0x10000)
+            mu.mem_write(0x3000100, b"\xf4")
+            mu.mem_write(0x3008000, struct.pack("<I", 0x3000100))
+            mu.reg_write(UC_X86_REG_ESP, 0x3008000)
+            mu.emu_start(0x420AC0, 0x3000100)
+            return bytes(mu.mem_read(0x7A12C0, 160 * 16))
+
+        before = table(image)
+        self.assertEqual(before[22 * 16 + 6:22 * 16 + 8], b"Oo")
+        at = image.index(b"\xb9" + struct.pack("<I", 0x7A12C0 + 22 * 16), 0x20AC0, 0x21400)
+        p = next(p for p in range(at - 4, at - 25, -1) if image[p:p + 4] == b"\x6aO\x6aO".replace(b"O", b"o", 1))
+        image[p:p + 4] = b"\x6ah\x6aH"
+        after = table(image)
+        self.assertEqual([i for i in range(len(before)) if before[i] != after[i]], [22 * 16 + 6, 22 * 16 + 7])
+        self.assertEqual(after[22 * 16 + 6:22 * 16 + 8], b"Hh")
+
     def test_game_running_looks_at_the_folder_and_skips_the_launcher(self):
         d = str(self.tmp / "game")
         listing = [(1, "MMyth.Wide.exe"), (2, "MMyth_launcher_0.7.5.exe"), (3, "notepad.exe"), (4, "mmyth.exe")]
