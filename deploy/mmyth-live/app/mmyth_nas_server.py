@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.6"
+VERSION = "1.7"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -619,10 +619,11 @@ class Lobby:
 
     RELAY_CHECK = 8.0
     NOTICE = "안내"
-    HOST_NOTICE = ("이 게임은 경기 중계 서버에 연결되지 않았습니다. 공유기를 쓰고 있으면 다른 사람이 방에 들어올 수 없습니다. "
-                   "RTS-Arena 통합런처(1.0.26 이상) 또는 천년의신화 런처 0.7.5 이상으로 게임을 실행해 주세요.")
-    JOIN_NOTICE = ("방장({host})의 게임이 경기 중계 서버에 연결되어 있지 않습니다. 방장이 공유기를 쓰면 입장이 되지 않습니다. "
-                   "방장에게 RTS-Arena 통합런처(1.0.26 이상)로 게임을 실행해 달라고 알려 주세요.")
+    HOST_NOTICE = ("이 게임은 경기 중계 서버에 연결되지 않아 다른 사람이 방에 들어올 수 없습니다. "
+                   "① 제어판 → Windows 기능 켜기/끄기 → 레거시 구성 요소 → DirectPlay 를 켜고 ② RTS-Arena 통합런처(1.0.30 이상)로 "
+                   "게임을 다시 실행해 주세요.")
+    JOIN_NOTICE = ("방장({host})의 게임이 경기 중계 서버에 연결되어 있지 않아 입장할 수 없습니다. 방장에게 Windows 기능 "
+                   "DirectPlay 를 켜고 RTS-Arena 통합런처(1.0.30 이상)로 게임을 다시 실행해 달라고 알려 주세요.")
 
     def relay_missing(self, s) -> bool:
         """그 사람의 게임이 중계에 붙어 있지 않은가 (중계를 켜지 않은 서버면 False)."""

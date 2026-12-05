@@ -244,7 +244,7 @@
 
 ### 천년의신화 서버·중계 (2026-12-05 사용자 지시: 서버·멀티부터)
 
-- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.6: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.7: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
   `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
   + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
   새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
@@ -307,7 +307,9 @@
     CI `run.py late` = 서버가 늦게 뜰 때 방장이 다시 붙어 참가자가 들어오는지.
     **문제 보내기**에 '천년의신화 경기 중계 기록 (mmp2p.log)' 칸 — 최근 5개 세션, 맨 위 `relay_summary` 한 줄(시작·DirectPlay 연결 수·중계 연결/실패·UDP 등록·방 찾기)
     + `fold_repeats`(바로 앞 4줄 안에 나온 줄은 접음 — 방 찾기는 두 줄이 번갈아 수백 번) (2026-12-05 사용자 지시).
-    리포트를 보낸 뒤 창에 [번호 복사] 단추 (`arena.report_sent`). 1000year `native/mmp2p.c` 에도 같은 내용 (a608803).
+    리포트를 보낸 뒤 창에 [번호 복사] 단추 (`arena.report_sent`).
+    ⚠ 엔진은 `CoCreateInstance(CLSID_DirectPlay)` 가 **성공해야** mmp2p 를 시작한다 (`online.h onlineCreate`) → Windows DirectPlay 가 꺼진 PC 는
+    mmp2p.log 자체가 없다. 2026-12-05 19시 시험에서도 상대(58.29.97.183)는 1.0.30 인데 중계에 한 번도 안 붙음 — 가장 유력한 원인. 서버 1.7 안내 글에 DirectPlay 를 넣었다. 1000year `native/mmp2p.c` 에도 같은 내용 (a608803).
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다
