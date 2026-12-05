@@ -110,6 +110,7 @@ static const char *ip_text(u_long nip, char *out)
 }
 
 static int is_vip(u_long nip) { return (ntohl(nip) & VIP_MASK) == VIP_NET; }
+static void trace(const char *what, u_long vip, u_short port, const char *data, int n);
 
 /* ---------- 소켓 표 ---------- */
 static sock_t *sock_find(SOCKET s, int create)
@@ -256,6 +257,7 @@ static DWORD WINAPI bridge_thread(LPVOID arg)
         if (FD_ISSET(far_, &r)) {
             n = recv(far_, buf, sizeof buf, 0);
             if (n <= 0 || send_all(local, buf, n)) break;
+            trace("TCP ←", in.from.sin_addr.s_addr, in.from.sin_port, buf, n);
             got_in += n;
         }
         if (FD_ISSET(local, &r)) {
@@ -482,6 +484,20 @@ static DWORD WINAPI connector_thread(LPVOID arg)
     }
 }
 
+/* 주고받은 자료의 앞부분을 16진수로 기록한다 (참가가 어디서 멈추는지 보려고 — 처음 300개만). DirectPlay 글에는
+ * 플레이어 주소가 들어 있어, 어느 주소가 오가는지도 여기서 보인다. */
+static void trace(const char *what, u_long vip, u_short port, const char *data, int n)
+{
+    static const char HEX[] = "0123456789abcdef";
+    static volatile LONG count;
+    char hex[2 * 96 + 1], a[32];
+    int i, k = n < 96 ? n : 96;
+    if (n <= 0 || InterlockedIncrement(&count) > 300) return;
+    for (i = 0; i < k; i++) { hex[2 * i] = HEX[(unsigned char)data[i] >> 4]; hex[2 * i + 1] = HEX[data[i] & 15]; }
+    hex[2 * k] = 0;
+    say("%s %s:%u %d바이트 %s", what, ip_text(vip, a), ntohs(port), n, hex);
+}
+
 /* 중계 UDP 를 처음 주고받은 상대만 기록한다 (경기 중에는 초당 수십 개라 다 적지 않는다) */
 static void udp_first(int sending, u_long vip, u_short port)
 {
@@ -505,7 +521,7 @@ static void outside(const char *what, u_long ip, u_short port)
 {
     static volatile LONG count;
     char a[32];
-    if (ip == g_relay.sin_addr.s_addr || ip == htonl(INADDR_LOOPBACK) || ip == INADDR_BROADCAST || ip == 0) return;
+    if (ip == g_relay.sin_addr.s_addr || ip == htonl(INADDR_LOOPBACK) || ip == INADDR_BROADCAST) return;
     if (InterlockedIncrement(&count) > 20) return;
     say("%s %s:%u — 중계 밖 주소 (직접)", what, ip_text(ip, a), ntohs(port));
 }
@@ -780,6 +796,7 @@ static int WINAPI h_sendto(SOCKET s, const char *buf, int n, int flags, const st
             r = sendto(s, p, n + 16, flags, (struct sockaddr *)&g_relay, sizeof g_relay);
             e = WSAGetLastError();
             udp_first(1, ip, to->sin_port);
+            trace("UDP →", ip, to->sin_port, buf, n);
             if (p != stack) HeapFree(GetProcessHeap(), 0, p);
             WSASetLastError(e);
             return r < 0 ? r : n;
@@ -810,6 +827,7 @@ static int WINAPI h_recvfrom(SOCKET s, char *buf, int n, int flags, struct socka
             udp_first(0, from.sin_addr.s_addr, from.sin_port);
             r -= 12;
             memcpy(buf, p + 12, r);
+            trace("UDP ←", from.sin_addr.s_addr, from.sin_port, buf, r);
         } else if (r > 0) {
             if (r > n) r = n;
             memcpy(buf, p, r);
