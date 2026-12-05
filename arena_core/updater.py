@@ -39,6 +39,13 @@ DEFAULT_CATALOG = {
             "server_host": "akansas.synology.me",                  # 배틀넷 주소 (도메인을 풀어 게임 실행 파일에 넣는다)
             "server_ip": "112.159.73.235",                         # NAS iop 서버 (도메인을 풀지 못할 때. deploy/iop-live)
         },
+        "mmyth": {
+            "setup_url": "https://akansas.synology.me:5001/sharing/DwoKa400W",   # 천년의신화 설치본
+            "server_host": "akansas.synology.me",                  # 인터넷 대전(HQnet) 주소 — 엔진이 게임 메모리에 넣는다
+            "server_ip": "112.159.73.235",                         # 도메인을 풀지 못할 때 쓰는 주소
+            "lobby_port": 6114,                                    # deploy/mmyth-live 로비
+            "relay_port": 6116,                                    # 경기 중계 (TCP+UDP)
+        },
     },
 }
 

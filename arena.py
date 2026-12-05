@@ -1555,6 +1555,18 @@ def self_test(out_path):
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["iop_error"] = repr(exc)
+    try:   # 천년의신화 엔진: 패치 레시피·cnc-ddraw·게임 엔진 DLL·엔진 불러오기 DLL 이 exe 안에 있는지
+        from arena_games import mmyth_engine as M
+        result["mmyth_engine"] = M.launcher_version()
+        result["mmyth_recipes"] = all((M.COMPAT / f).is_file() for f in M.RECIPES.values())
+        result["mmyth_ddraw"] = (M.CORE / "third-party" / "ddraw.dll").is_file()
+        result["mmyth_engine_dll"] = M.engine_source().is_file() and M.engine_source().read_bytes()[:2] == b"MZ"
+        result["mmyth_loader"] = M.loader_path().is_file() and M.is_loader(M.loader_path().read_bytes())
+        result["ok"] = bool(result["ok"] and result["mmyth_engine"] and result["mmyth_recipes"]
+                            and result["mmyth_ddraw"] and result["mmyth_engine_dll"] and result["mmyth_loader"])
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["mmyth_error"] = repr(exc)
     try:                                              # 트레이 아이콘 창 (Win32) 이 exe 안에서 만들어지는지
         t = tray.Tray(asset("app.ico"), ARENA_NAME, lambda: None, lambda: [], lambda fn: fn())
         result["tray"] = bool(t.start()) and bool(t._icon)

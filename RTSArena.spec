@@ -99,6 +99,23 @@ if not os.path.isfile(controls):
     raise SystemExit('samchun-replay-controls.exe 없음: 먼저 python tools/build_samchun_controls.py')
 datas.append((controls, '.'))
 
+# 천년의신화: C# 은 mmyth_engine.py 에 이식. 넣는 것 = 실행 파일 패치 레시피·cnc-ddraw·패치노트(mmyth_core),
+# 게임 엔진(원본 C++ 을 빌드 때 MSVC 로 컴파일 — tools/build_mmyth_engine.py), 엔진 불러오기 DLL(mmyth_loader/build.py).
+MC = os.path.join('arena_games', 'mmyth_core')
+for sub in ('compat', 'third-party'):
+    for f in os.listdir(os.path.join(MC, sub)):
+        datas.append((os.path.join(MC, sub, f), os.path.join(MC, sub)))
+for f in ('PATCHNOTES.md', 'UPSTREAM.json'):
+    datas.append((os.path.join(MC, f), MC))
+mmyth_engine_dll = os.path.join('arena_games', 'mmyth_bin', 'MythReplay.dll')
+if not os.path.isfile(mmyth_engine_dll):
+    raise SystemExit('mmyth_bin/MythReplay.dll 없음: 먼저 python tools/build_mmyth_engine.py (MSVC x86)')
+datas.append((mmyth_engine_dll, 'mmyth_bin'))
+mmyth_loader = os.path.join('arena_games', 'mmyth_loader', 'wsock32.dll')
+if not os.path.isfile(mmyth_loader):
+    raise SystemExit('mmyth_loader/wsock32.dll 없음: 먼저 python arena_games/mmyth_loader/build.py')
+datas.append((mmyth_loader, 'mmyth_loader'))
+
 # 임팩트 오브 파워: iop_core(원본 Python 런처)를 .py 그대로 넣고 iop_engine 이 그 폴더를 sys.path 에 넣어 실행한다.
 # 원본이 sys._MEIPASS 에서 찾는 웹 맵 에디터(map_editor_web)·cnc-ddraw(game-assets)는 exe 최상위에도 둔다.
 IC = os.path.join('arena_games', 'iop_core')

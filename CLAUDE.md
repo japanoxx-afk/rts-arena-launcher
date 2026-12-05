@@ -200,10 +200,49 @@
 - 설치본: NAS `IOP_Win.zip` (arena.json games.iop.setup_url = sharing/WASQj8cDc).
 - 자동 반영: `sync-iop.yml`(매시 7분, 위 '원본 새 버전 확인'). 변수 `IOP_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
 
-## 천년의신화 (진행 중 — 2026-12-05 사용자 지시: 서버·멀티부터)
+## 천년의신화 구조 (게임 모듈 2026-12-05 — 사용자 지시 "기존 통합규칙에 맞게 천년의신화 추가")
 
-원본 런처 = japanoxx-afk/1000year (C# WinForms + 리플레이 DLL C++ + 패치 레시피 `compat/*.json`, 게임 MMyth.exe V1.070KR
-SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 기능 이식은 다음 단계). 지금까지:
+천년의신화 런처(japanoxx-afk/1000year)는 **C# 화면 + 게임 안에서 도는 엔진(C++ MythReplay.dll)** 이다. 게임 = MMyth.exe V1.070KR
+(SHA-256 1b70b78e…). 천년의신화 런처 exe 는 받지도, 실행하지도 않는다.
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/mmyth_core/` | 1000year 복사본 (`tools/sync_mmyth.py`, **직접 고치지 않음**). src/ = C# 원본, native/ = 엔진 C++ 소스, compat/ = 실행 파일 패치 레시피(원본·결과 SHA-256 고정), third-party/ = cnc-ddraw, scripts/build.ps1(레시피 ↔ 리소스 이름). `UPSTREAM.json` = 원본 커밋·버전·해시·`ported` |
+| `arena_games/mmyth_engine.py` | **C# 이식**: 실행 파일 준비(Core.Prepare — MMyth.<모드>.exe + ddraw.dll·ddraw.ini + `.1000year-*` 표시), 맵 에디터(PrepareEditor), 그래픽 복원, 단축키(Hotkeys), 리플레이 파일(ReplayArchive — 읽기·만들기·맵/참가자/진영), 보관함·세션(Replays — record·play·publish·recover), 게임에 넘기는 환경 변수(ReplayProcess.Start) |
+| `arena_games/mmyth.py` | 화면 ↔ 엔진: 게임 시작(리플레이 기록), 해상도 5개, 톱니 메뉴(전체 화면·꽉 채우기·영웅 초상화·마우스 가두기·리플레이 기록·커뮤니티 서버·음량·단축키 설정·그래픽 복원), 리플레이 목록·재생(+ 재생 조절 창), 맵 에디터, 진단 |
+| `arena_games/mmyth_loader/` | **엔진 불러오기 DLL** (게임 폴더 `wsock32.dll`, 손으로 쓴 `loader.c` — `build.py`, zig). 아래 '엔진을 넣는 방법' |
+| `tools/build_mmyth_engine.py` | 빌드 때 엔진을 MSVC x86 으로 컴파일 → `arena_games/mmyth_bin/MythReplay.dll` (원본 `native/build-replay.cmd` 의 `cl` 줄을 그대로 읽어 씀) |
+| `tests/test_mmyth_engine.py` | 복사본 무수정, **이식 계약**(레시피 이름·옛 리플레이 해시·화면 모드·ddraw.ini·엔진이 읽는 환경 변수·리플레이 구조 상수를 원본 글에서 확인), 리플레이 파일, Windows 에서 실제 불러오기 DLL 시험. `MMYTH_GAME_EXE=<원본 MMyth.exe>` 를 주면 레시피 13개를 실제로 적용해 해시 확인 |
+
+- **엔진을 넣는 방법만 원본과 다르다 (백신 규칙)**: 원본 `ReplayProcess.Inject` 는 x86 런처가 OpenProcess · WriteProcessMemory ·
+  CreateRemoteThread(LoadLibraryW) 로 게임 프로세스에 DLL 을 넣는다 — 백신이 가장 먼저 잡는 동작이고 64비트 Python 에서는 할 수도 없다.
+  통합런처는 게임이 원래 불러오는 `WSOCK32.dll`(이름으로 15개 함수) 자리에 `mmyth_loader` 를 둔다: Winsock 은 모두 그대로 넘기고
+  (옆에 `wsock32_org.dll` = 원래 있던 것(IPXWrapper 등)이 있으면 그쪽, 아니면 Windows 것), 환경 변수 `MYTH_ENGINE` 이 있으면
+  **게임 창이 뜨고 메시지를 처리하기 시작한 뒤**(원본의 WaitForInputIdle 과 같은 때) 새 스레드에서 `LoadLibraryW(엔진)` — 원본의 원격
+  스레드가 하던 것과 같은 호출. 결과는 세션 폴더 `engine.txt`("OK" / "FAIL <오류>") → `mmyth_engine.Game` 이 읽는다 (거부·시간 초과면
+  원본처럼 게임을 닫고 알림). `MYTH_ENGINE` 없이 뜬 게임(원본 런처·직접 실행)에서는 아무 일도 하지 않는다.
+  실행 파일·엔진은 원본과 같으므로 리플레이(PatchSHA256)·멀티 호환은 그대로다.
+- 엔진 DLL 은 `%LOCALAPPDATA%\1000year\Engine\<해시 12자>\` 로 복사해 쓴다 (원본과 같은 곳 — 게임이 쥐고 있어도 통합런처 업데이트를 막지 않는다).
+- **자료 위치는 원본 런처와 같다**: 세션 `%LOCALAPPDATA%\1000year\R\<id>`, 보관함 `%LOCALAPPDATA%\1000year\Replays`(+ 게임 폴더 `Replays`),
+  음량 `music-volume.txt`, 기록 `launcher.log`. 서로의 리플레이가 보이고 재생된다 (.mythreplay 형식 같음 — 시험이 확인).
+  설정(화면 모드·확인란·단축키)은 통합런처 settings (원본 `settings.json` 은 읽지도 쓰지도 않는다).
+- 리플레이 저장: 원본은 `--replay-watch` 프로세스를 따로 띄웠다 → 통합런처는 `Game` 의 감시 스레드가 첫 경기가 끝나면(`status.txt` = COMPLETE)
+  보관함에 넣고, 못 넣은 것은 다음에 통합런처를 켜거나 리플레이 목록을 열 때 `recover()` 가 마저 넣는다.
+- 인터넷 대전: arena.json `games.mmyth` `server_host`(akansas.synology.me) · `lobby_port` 6114 · `relay_port` 6116 → 엔진 환경 변수
+  (`MYTH_HQNET_*`·`MYTH_RELAY_*`, 엔진 `native/online.h` 가 실행 중인 게임 메모리에 적용 — 실행 파일·hosts 는 그대로). 톱니 메뉴에서 끌 수 있다.
+  `mmyth_net.py`·`mmyth_edit.py`(실행 파일을 고치는 방식)는 엔진 방식이 나오기 전 시험용으로, 게임 모듈은 쓰지 않는다.
+- **옮기지 않은 것**: 원본 런처 자체 업데이트(통합런처가 대신), `.mythreplay` 파일 연결 등록(레지스트리 — 원본 런처와 겹침), 리플레이 창의
+  [파일 열기](통합런처 리플레이 창은 보관함·게임 폴더 목록만).
+- 리플레이 업로드는 아직 없다 (rtsarena 에 받는 곳이 없음). 전적은 서버가 경기 결과로 적는다.
+- **실제 게임으로 확인하지 못한 것**: 통합런처로 띄운 게임에서 엔진이 붙는지(불러오기 DLL 은 Windows CI 에서 시험용 게임·엔진으로만 확인),
+  아래 서버·중계·입력 칸 배율.
+- 자동 반영: `sync-mmyth.yml`(매시 27분, 1000year `src/Core.cs` Version 비교). 엔진(C++)·레시피만 바뀐 버전은 그대로 통과하고,
+  C# 이 바뀌면 이식 계약이 실패해 이슈로 알린다 → 이식을 맞추고 `python tools/sync_mmyth.py --mark-ported`.
+  변수 `MMYTH_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
+- 아이콘·로고는 `tools/make_assets.py` 가 만든 글자 그림이다 (게임 원본 그림이 없음 — 사용자가 주면 바꾼다).
+- 설치본: NAS (arena.json `games.mmyth.setup_url` = sharing/DwoKa400W), 기본 폴더 `Downloads\rtsarena\MMyth`.
+
+### 천년의신화 서버·중계 (2026-12-05 사용자 지시: 서버·멀티부터)
 
 - **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.4: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
   `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
@@ -259,20 +298,18 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
   - 중계 서버 1.4: `ENUMR <IP> <수>` — 그 주소에 중계를 쓰는 게임이 없으면(같은 공유기 안·VPN·예전 런처) 게임이 원래대로 직접 보낸다.
   - 실제 게임 두 대로는 아직 확인 전 (입력 칸 보임만 확인). 그 저장소의 `feature/relay`(0.7.4, 서버 30614)는 다른 세션의 별개 중계로 쓰지 않는다.
   - 게임 폴더의 `MMyth.Online.exe`·`mmp2p.dll`·`mmp2p.ini` 는 시험용이었다 (런처 0.7.5 로 실행하면 필요 없다).
-- 설치본: NAS https://akansas.synology.me:5001/sharing/DwoKa400W (게임 모듈을 만들 때 arena.json `games.mmyth.setup_url`).
-- 남은 일: 게임 모듈(C# 이식: 해상도 실행본 만들기·cnc-ddraw·리플레이·맵 에디터·단축키 + mmp2p.dll·ini 넣기), 리플레이 DLL 빌드(MSVC x86),
-  리플레이 업로드, 서버·중계를 실제 게임으로 확인.
+- 남은 일: 실제 게임 두 대로 서버·중계·엔진 확인, 리플레이 업로드(rtsarena 받는 곳 + `arena_core/replay_upload.py`).
 
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
-- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2).
+- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2 · IOP · MMyth).
   NAS ZIP 을 그 폴더에 풀고(ZIP 이 폴더 하나로 감싸져 있으면 벗김 — `installer.game_target` + `extract(strip=)`)
   설치 경로를 자동으로 지정한다. 설치 창에서 rtsarena 대신 다른 상위 폴더를 고를 수 있다.
 
 ## 전적 사이트 링크 (모든 게임 공통, 2026-12-04 사용자 지시)
 
 - 게임 화면 오른쪽 위 `🏆 전적 사이트` = `GameModule.stats_url()` = `arena.json site_url` + `/<server_key>/`
-  (rakmu · wanggun · samchun · iop). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
+  (rakmu · wanggun · samchun · iop · mmyth). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
 
 ## 에러리포트
 
@@ -295,7 +332,8 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
 - **새 게임 추가 조건**: 게임 모듈에 `server_key`(= rtsarena 키) 지정 + 게임 서버가 `{"online": n}` JSON 을 주고 rtsarena 스택에
   `<KEY>_ONLINE_URL` 추가. `tests/test_presence.py` 가 모든 모듈의 server_key 를 검사한다.
   현재: rhakmu→rakmu(server 0.9025 /online 필요, new-rakum PR #37), wanggeon→wanggun(/healthz sessions), cheonmyeong2→samchun(/healthz),
-  iop→iop(iop 스택 /healthz 6308 — rtsarena 스택에 `IOP_ONLINE_URL` 이 있어야 보인다. rtsarena compose 기본값에 넣음, arena 0.3.0).
+  iop→iop(iop 스택 /healthz 6308 — rtsarena 스택에 `IOP_ONLINE_URL` 이 있어야 보인다. rtsarena compose 기본값에 넣음, arena 0.3.0),
+  mmyth→mmyth(mmyth 스택 /healthz 6113, rtsarena 0.5.0 `MMYTH_ONLINE_URL`).
 
 ## 채팅 (상단 `● 접속 중 N명 · 채팅` 을 누르면 열림, 2026-12-03 사용자 지시)
 
@@ -338,6 +376,8 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
 — 통합런처가 직접 실행. 태조왕건 런처 exe 는 쓰지 않음 (빌드 때 데이터 파일만 꺼냄).
 삼국지천명2: 게임 실행(패치·서버 주소·경기 자동 기록), 리플레이 목록·재생·영구 저장, 에디터, 화면 설정, 리플레이 업로드
 — 통합런처가 직접 실행 (C# 은 Python 이식, 리플레이 엔진은 원본 Python). 삼국지천명2 런처 exe 는 쓰지 않음.
+천년의신화: 게임 시작(실행 파일 준비·리플레이 기록·인터넷 대전 서버·중계), 리플레이 목록·재생, 맵 에디터, 단축키·음량 설정
+— 통합런처가 직접 실행 (C# 은 Python 이식, 게임 엔진은 원본 C++ 을 빌드 때 컴파일). 천년의신화 런처 exe 는 쓰지 않음.
 
 ## 자동 반영 (라크무 런처 → 통합런처)
 
