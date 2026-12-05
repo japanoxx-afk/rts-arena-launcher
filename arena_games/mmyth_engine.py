@@ -441,10 +441,11 @@ def game_env(session, mode: str, engine, settings: dict, online: dict | None) ->
         env.pop(name, None)
     if mode != "play" and online:
         env.update({"MYTH_HQNET_HOST": str(online["host"]), "MYTH_HQNET_IP": str(online["ip"]),
-                    "MYTH_HQNET_PORT": str(online["port"]),
-                    # 중계 서버는 통합런처가 이미 푼 IP 로 넘긴다 — 게임 안에서 도메인을 다시 풀다 실패하면 중계 없이 남는다
-                    "MYTH_RELAY_SERVER": str(online.get("relay_host") or online["host"]),
-                    "MYTH_RELAY_PORT": str(online["relay_port"])})
+                    "MYTH_HQNET_PORT": str(online["port"])})
+        if online.get("relay_port"):                       # 없으면 직접 연결 (공유기 포트 열기) — 엔진이 중계를 켜지 않는다
+            # 중계 서버는 통합런처가 이미 푼 IP 로 넘긴다 — 게임 안에서 도메인을 다시 풀다 실패하면 중계 없이 남는다
+            env.update({"MYTH_RELAY_SERVER": str(online.get("relay_host") or online["host"]),
+                        "MYTH_RELAY_PORT": str(online["relay_port"])})
     keys = ""
     try:
         keys = engine_keymap(settings.get("keys", ""))
@@ -634,7 +635,7 @@ def start(executable, mode: str, settings: dict, online=None, session=None, note
     session = Path(session) if session else new_session()
     session.mkdir(parents=True, exist_ok=True)
     install_loader(executable.parent)
-    relay = bool(online and online.get("relay_port")) and mode != "play"
+    relay = bool(online) and mode != "play"      # 인터넷 대전(중계든 직접이든): 게임 폴더의 대체 dpwsockx.dll 을 치운다
     if relay and not game_running(executable.parent):
         set_aside_dpwsockx(executable.parent)
     elif not relay and not game_running(executable.parent):

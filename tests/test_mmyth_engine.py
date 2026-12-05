@@ -494,7 +494,7 @@ class LaunchTest(Home, unittest.TestCase):
         return m, game, prepare, direct
 
     def test_launch_records_and_points_the_game_at_the_server(self):
-        m, game, prepare, direct = self.launch({"stretch": True, "keys": "31=51"}, resolution="2")
+        m, game, prepare, direct = self.launch({"stretch": True, "keys": "31=51", "link": "relay"}, resolution="2")
         prepare.assert_called_once_with(self.game.resolve(), 2, False, None, True, False)
         args, kw = self.popen.call_args
         env = kw["env"]
@@ -534,8 +534,20 @@ class LaunchTest(Home, unittest.TestCase):
     def test_custom_ports_and_running_game(self):
         m = module({"game_dir": str(self.game)}, {"lobby_port": 7000, "relay_port": 7001})
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "203.0.113.9")):
+            # 기본 = 직접 연결: 중계 주소를 넘기지 않고(엔진이 중계를 켜지 않는다) 게임 포트를 연다
+            self.assertEqual(m.online(), {"host": "203.0.113.9", "ip": "203.0.113.9", "port": 7000})
+            self.assertIn(("TCP", 2560), m.p2p_ports)
+            self.assertIn(("UDP", 2560), m.p2p_ports)
+            env = E.game_env("S", "record", "E.dll", {}, m.online())
+            self.assertNotIn("MYTH_RELAY_SERVER", env)
+            self.assertEqual(env["MYTH_HQNET_PORT"], "7000")
+            m.state["link"] = "relay"
             self.assertEqual(m.online(), {"host": "203.0.113.9", "ip": "203.0.113.9", "port": 7000, "relay_host": "203.0.113.9",
                                           "relay_port": 7001})
+            self.assertEqual(m.p2p_ports, [])
+            m.state["community"] = False
+            m.state["link"] = "direct"
+            self.assertEqual(m.p2p_ports, [])
         with mock.patch.object(E, "game_running", return_value=True):
             with self.assertRaisesRegex(NotReady, "이미 실행 중"):
                 m.launch("play", "3")

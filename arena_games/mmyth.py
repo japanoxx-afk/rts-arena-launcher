@@ -82,8 +82,11 @@ class Millennium(GameModule):
              "value": s.get("clip_cursor", True), "set": lambda v: self._set("clip_cursor", v)},
             {"type": "check", "label": "경기 리플레이 기록", "value": s.get("record", True),
              "set": lambda v: self._set("record", v)},
-            {"type": "check", "label": "인터넷 대전을 커뮤니티 서버로 연결 (공유기 중계 포함)",
+            {"type": "check", "label": "인터넷 대전을 커뮤니티 서버로 연결",
              "value": s.get("community", True), "set": lambda v: self._set("community", v)},
+            {"type": "choice", "label": "경기 연결 방식 (방장·참가자 모두 같게)", "value": self.link(),
+             "choices": [("direct", "직접 연결 — 공유기 포트 자동 열기 (권장)"), ("relay", "서버 중계 (시험 중)")],
+             "set": lambda v: self._set("link", v)},
             {"type": "choice", "label": "전장 배경음악 음량", "value": self._volume(),
              "choices": [(v, "음소거" if v == 0 else f"{v}%") for v in VOLUMES], "set": self._set_volume},
             {"type": "action", "label": "단축키 설정", "run": self.edit_hotkeys},
@@ -144,8 +147,27 @@ class Millennium(GameModule):
         if not address:
             return None
         cat = self.catalog
-        return {"host": name or address, "ip": address, "port": int(cat.get("lobby_port") or 6114),
-                "relay_host": address, "relay_port": int(cat.get("relay_port") or 6116)}
+        out = {"host": name or address, "ip": address, "port": int(cat.get("lobby_port") or 6114)}
+        if self.link() == "relay":
+            out.update(relay_host=address, relay_port=int(cat.get("relay_port") or 6116))
+        return out
+
+    # ── 경기 연결 방식 ───────────────────────────────────
+    # direct = DirectPlay 원래 방식: 서로의 PC 로 바로 접속한다 → 공유기에서 게임 포트(TCP·UDP 2560)를 열어야 한다
+    #          (통합런처가 UPnP 로 자동으로 연다 — arena_core/portmap, 태조왕건과 같은 방식). 실제 게임에서 확인된 방식.
+    # relay  = 서버 중계 (mmp2p): 포트를 열지 않아도 되지만 참가 뒤 참여자가 보이지 않는 문제가 남아 있다 (시험 중).
+    # 방장과 참가자가 같은 방식이어야 한다.
+    DIRECT_PORTS = [("TCP", 2560), ("UDP", 2560), ("TCP", 47624), ("UDP", 47624)]
+    portmap_failed_note = ("공유기 포트 자동 열기 실패: 공유기에서 TCP·UDP 2560 포트를 이 PC 로 열어야(포트포워딩) "
+                           "방 만들기·참가가 됩니다 (공유기가 없으면 무시)")
+
+    def link(self) -> str:
+        value = self.state.get("link") or self.catalog.get("link") or "direct"
+        return value if value in ("direct", "relay") else "direct"
+
+    @property
+    def p2p_ports(self) -> list:
+        return list(self.DIRECT_PORTS) if self.state.get("community", True) and self.link() == "direct" else []
 
     # ── 버전 / 업데이트 내역 ─────────────────────────────
     def engine_info(self) -> dict:
@@ -363,6 +385,9 @@ class Millennium(GameModule):
                                                            "clip_cursor", "record", "community", "music_volume",
                                                            "keys")}, ensure_ascii=False),
                f"Windows DirectPlay: {'켜짐' if E.directplay_installed() else '꺼짐 (dpwsockx.dll 없음) — 멀티 경기 연결 불가'}",
+               f"경기 연결 방식: {'직접 연결 (공유기 포트 TCP·UDP 2560 열기)' if self.link() == 'direct' else '서버 중계'}",
+               "게임 포트 열기 (게임 시작 때): " + (" / ".join(self.portmap_result.get("lines", []))
+                                            if self.portmap_result else "(아직 없음)"),
                f"엔진 DLL: {'있음' if E.engine_source().is_file() else '없음'} · "
                f"불러오기 DLL: {'있음' if E.loader_path().is_file() else '없음'}"]
         d = self.game_dir

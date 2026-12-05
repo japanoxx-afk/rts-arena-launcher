@@ -922,7 +922,8 @@ class ArenaApp(tk.Tk):
         # 실패해도 창은 띄우지 않는다: 홀펀칭(wgp2p)·서버 중계가 있어 방장도 대부분 문제없이 된다 (사용자 확인).
         # 결과는 로그·진단 리포트에 남는다.
         reporter.log.info("%s 게임 포트 자동 열기 실패: %s", m.name, " / ".join(m.portmap_result.get("lines", [])))
-        self.status.set(f"{m.name} 실행 중")
+        note = getattr(m, "portmap_failed_note", "")      # 포트가 꼭 열려야 하는 게임(천년의신화 직접 연결)은 상태 줄에 알린다
+        self.status.set(f"{m.name} 실행 중" + (f" — {note}" if note else ""))
 
     # ── 실시간 접속자 ───────────────────────────────────
     def _presence_url(self):
