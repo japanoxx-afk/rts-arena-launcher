@@ -145,7 +145,7 @@ class Millennium(GameModule):
             return None
         cat = self.catalog
         return {"host": name or address, "ip": address, "port": int(cat.get("lobby_port") or 6114),
-                "relay_port": int(cat.get("relay_port") or 6116)}
+                "relay_host": address, "relay_port": int(cat.get("relay_port") or 6116)}
 
     # ── 버전 / 업데이트 내역 ─────────────────────────────
     def engine_info(self) -> dict:

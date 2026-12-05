@@ -405,7 +405,9 @@ def game_env(session, mode: str, engine, settings: dict, online: dict | None) ->
         env.pop(name, None)
     if mode != "play" and online:
         env.update({"MYTH_HQNET_HOST": str(online["host"]), "MYTH_HQNET_IP": str(online["ip"]),
-                    "MYTH_HQNET_PORT": str(online["port"]), "MYTH_RELAY_SERVER": str(online["host"]),
+                    "MYTH_HQNET_PORT": str(online["port"]),
+                    # 중계 서버는 통합런처가 이미 푼 IP 로 넘긴다 — 게임 안에서 도메인을 다시 풀다 실패하면 중계 없이 남는다
+                    "MYTH_RELAY_SERVER": str(online.get("relay_host") or online["host"]),
                     "MYTH_RELAY_PORT": str(online["relay_port"])})
     keys = ""
     try:

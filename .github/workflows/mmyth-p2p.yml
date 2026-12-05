@@ -35,3 +35,6 @@ jobs:
       - name: 시험
         shell: pwsh
         run: python arena_games/mmyth_p2p/test/run.py
+      - name: 시험 — 서버가 늦게 뜰 때 방장이 다시 붙는지
+        shell: pwsh
+        run: python arena_games/mmyth_p2p/test/run.py late

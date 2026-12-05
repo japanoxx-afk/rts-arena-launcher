@@ -20,6 +20,10 @@
  *     접속해 둘을 잇는다. accept·getpeername 은 127.0.0.1 대신 보낸 사람의 가상 IP 를 돌려준다.
  *   - sendto(가상 IP)        → 서버로 감싸 보낸다. recvfrom 은 서버가 감싼 것을 풀어 보낸 사람의 가상 IP 로 돌려준다.
  *
+ * 서버 연결은 시작하자마자 뒤에서 맺고, 끊기거나 실패하면 5초마다 다시 시도한다 (2026-12-05 — 예전에는 게임이 소켓을 처음 쓸 때
+ * 한 번만 시도해서, 그때 실패한 방장은 그 판 내내 중계에 없었고 참가자는 방에 들어갈 수 없었다). 게임의 UDP 포트는 서버 연결과
+ * 상관없이 기억해 두었다가 연결되는 즉시 등록한다.
+ *
  * 설정: DLL 옆 mmp2p.ini  [mmp2p] server=<이름 또는 IP>  port=6116  log=1
  * 서버에 못 붙으면 아무것도 바꾸지 않는다 (원래 DirectPlay 그대로).
  * 불러오기: 게임 실행 파일(.arena 섹션, mmyth_edit_src/edit.c)이 LoadLibrary 뒤 mmp2p_start() 를 부른다.
@@ -60,6 +64,7 @@ static sock_t g_socks[MAX_SOCKS];
 
 static volatile LONG g_active;                   /* 1 = 서버에 붙어 있다 */
 static DWORD g_failed_at;
+static int g_fail_reason;                        /* 마지막으로 기록한 실패 까닭 (같은 까닭은 한 번만 기록) */
 static SOCKET g_ctl = INVALID_SOCKET;
 static struct sockaddr_in g_relay;
 static u_long g_vip;                             /* 내 가상 IP (네트워크 순서) */
@@ -383,17 +388,40 @@ static DWORD WINAPI keepalive_thread(LPVOID arg)
     }
 }
 
-/* DirectPlay 가 소켓을 쓰기 시작할 때 부른다. 서버에 붙어 있으면 1 */
+static void register_udp_ports(void)
+{
+    int i;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < MAX_SOCKS; i++)
+        if (g_socks[i].used && g_socks[i].udp_port) {
+            udp_register(g_socks[i].s, g_socks[i].udp_port);
+            udp_register(g_socks[i].s, g_socks[i].udp_port);
+            say("UDP 포트 %u 등록", g_socks[i].udp_port);
+        }
+    LeaveCriticalSection(&g_cs);
+}
+
+static void fail(int reason, const char *detail)
+{
+    static const char *const why[] = {"", "서버 주소를 찾지 못함", "TCP 연결 안 됨", "서버 응답이 이상함"};
+    g_failed_at = GetTickCount() | 1;
+    if (reason == g_fail_reason) return;         /* 다시 시도할 때마다 같은 줄을 쓰지 않는다 */
+    g_fail_reason = reason;
+    say("서버 %s:%d 에 붙지 못함 — %s%s (5초마다 다시 시도, 그동안은 중계 없이 원래대로)", g_server, g_port, why[reason], detail);
+}
+
+/* 서버에 붙어 있으면 1. 안 붙어 있으면 한 번 시도한다 (실패한 뒤 5초 안에는 다시 시도하지 않는다). */
 static int relay_on(void)
 {
     static LONG keepalive_started;
-    char line[256], vip[64], key[32], pub[64];
+    char line[256], vip[64], key[32], pub[64], detail[64];
     struct hostent *h;
     SOCKET s;
     HANDLE t;
+    int ok = 0;
     if (g_active) return 1;
     EnterCriticalSection(&g_ctl_cs);
-    if (g_active || (g_failed_at && GetTickCount() - g_failed_at < 15000)) {
+    if (g_active || (g_failed_at && GetTickCount() - g_failed_at < 5000)) {
         LeaveCriticalSection(&g_ctl_cs);
         return g_active;
     }
@@ -405,14 +433,21 @@ static int relay_on(void)
         h = gethostbyname(g_server);
         if (h && h->h_addr_list[0]) memcpy(&g_relay.sin_addr, h->h_addr_list[0], 4);
     }
-    s = g_relay.sin_addr.s_addr == INADDR_NONE ? INVALID_SOCKET : tcp_to_relay(4000);
-    if (s != INVALID_SOCKET && !send_all(s, "CTL 1\n", 6) && read_line(s, line, sizeof line, 4000) > 0 &&
-        sscanf(line, "OK %63s %63s %31s %63s", vip, g_token, key, pub) == 4 && lstrlenA(key) == 8) {
+    if (g_relay.sin_addr.s_addr == INADDR_NONE) {
+        wsprintfA(detail, " (오류 %d)", WSAGetLastError());
+        fail(1, detail);
+    } else if ((s = tcp_to_relay(4000)) == INVALID_SOCKET) {
+        wsprintfA(detail, " (%s, 오류 %d)", ip_text(g_relay.sin_addr.s_addr, vip), WSAGetLastError());
+        fail(2, detail);
+    } else if (!send_all(s, "CTL 1\n", 6) && read_line(s, line, sizeof line, 4000) > 0 &&
+               sscanf(line, "OK %63s %63s %31s %63s", vip, g_token, key, pub) == 4 && lstrlenA(key) == 8) {
         unhex(key, g_key, 4);
         g_vip = inet_addr(vip);
         g_ctl = s;
         InterlockedExchange(&g_active, 1);
         g_failed_at = 0;
+        g_fail_reason = 0;
+        ok = 1;
         say("서버 %s:%d 연결 — 가상 IP %s (서버가 본 주소 %s)", g_server, g_port, vip, pub);
         t = CreateThread(NULL, 0, control_thread, (LPVOID)(ULONG_PTR)s, 0, NULL);
         if (t) CloseHandle(t);
@@ -421,12 +456,22 @@ static int relay_on(void)
             if (t) CloseHandle(t);
         }
     } else {
-        if (s != INVALID_SOCKET) closesocket(s);
-        g_failed_at = GetTickCount() | 1;
-        say("서버 %s:%d 에 붙지 못함 — 중계 없이 원래대로", g_server, g_port);
+        closesocket(s);
+        fail(3, "");
     }
     LeaveCriticalSection(&g_ctl_cs);
+    if (ok) register_udp_ports();                /* 서버에 붙기 전에 게임이 묶어 둔 UDP 포트 */
     return g_active;
+}
+
+/* 시작하자마자 서버에 붙고, 끊기거나 실패하면 다시 붙는다 (방장이 방을 만들기 전에 이미 중계에 있게) */
+static DWORD WINAPI connector_thread(LPVOID arg)
+{
+    (void)arg;
+    for (;;) {
+        if (!g_active) relay_on();
+        Sleep(5000);
+    }
 }
 
 /* ---------- dpwsockx 가 부르는 Winsock ---------- */
@@ -470,15 +515,20 @@ static int WINAPI h_bind(SOCKET s, const struct sockaddr *addr, int len)
 {
     const struct sockaddr_in *in = (const void *)addr;
     int r = bind(s, addr, len), e = WSAGetLastError();
-    if (!r && addr && len >= (int)sizeof *in && in->sin_family == AF_INET && in->sin_port && relay_on()) {
+    if (!r && addr && len >= (int)sizeof *in && in->sin_family == AF_INET && in->sin_port) {
+        int active = relay_on();
         sock_t *k;
         EnterCriticalSection(&g_cs);
         k = sock_find(s, 0);
         if (k && !k->stream) {                   /* 게임의 UDP 소켓 (2350~): 서버가 이 소켓으로 보내게 등록 */
-            k->udp_port = ntohs(in->sin_port);
-            udp_register(s, k->udp_port);
-            udp_register(s, k->udp_port);
-            say("UDP 포트 %u 등록", k->udp_port);
+            k->udp_port = ntohs(in->sin_port);  /* 서버에 아직 못 붙었어도 기억한다 — 붙는 즉시 등록 */
+            if (active) {
+                udp_register(s, k->udp_port);
+                udp_register(s, k->udp_port);
+                say("UDP 포트 %u 등록", k->udp_port);
+            } else {
+                say("UDP 포트 %u — 서버에 붙으면 등록", k->udp_port);
+            }
         }
         LeaveCriticalSection(&g_cs);
     }
@@ -746,6 +796,10 @@ int mmp2p_start_with(const char *directory, const char *server, int port, int lo
     WSAStartup(MAKEWORD(2, 2), &wsa);
     say("mmp2p 시작 — 서버 %s:%d", g_server, g_port);
     g_inited = patch("dpwsockx.dll") > 0;
+    if (g_inited) {
+        HANDLE t = CreateThread(NULL, 0, connector_thread, NULL, 0, NULL);
+        if (t) CloseHandle(t);
+    }
     return g_inited;
 }
 

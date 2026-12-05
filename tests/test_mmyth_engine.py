@@ -502,6 +502,7 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertEqual((env["MYTH_REPLAY_MODE"], env["MYTH_HQNET_HOST"], env["MYTH_HQNET_IP"], env["MYTH_HQNET_PORT"],
                           env["MYTH_RELAY_PORT"], env["MYTH_KEYMAP"]),
                          ("record", "akansas.synology.me", "203.0.113.9", "6114", "6116", "31:00,51:31"))
+        self.assertEqual(env["MYTH_RELAY_SERVER"], "203.0.113.9")             # 중계는 푼 IP 로 (게임 안 DNS 에 기대지 않는다)
         session = Path(env["MYTH_REPLAY_DIR"])
         self.assertEqual(session.parent, E.user_home() / "R")
         identity = json.loads((session / "identity.json").read_text())
@@ -533,7 +534,8 @@ class LaunchTest(Home, unittest.TestCase):
     def test_custom_ports_and_running_game(self):
         m = module({"game_dir": str(self.game)}, {"lobby_port": 7000, "relay_port": 7001})
         with mock.patch.object(m, "server_target", return_value=("203.0.113.9", "203.0.113.9")):
-            self.assertEqual(m.online(), {"host": "203.0.113.9", "ip": "203.0.113.9", "port": 7000, "relay_port": 7001})
+            self.assertEqual(m.online(), {"host": "203.0.113.9", "ip": "203.0.113.9", "port": 7000, "relay_host": "203.0.113.9",
+                                          "relay_port": 7001})
         with mock.patch.object(E, "game_running", return_value=True):
             with self.assertRaisesRegex(NotReady, "이미 실행 중"):
                 m.launch("play", "3")
