@@ -214,6 +214,7 @@ class Millennium(GameModule):
             exe = E.prepare(self.game_dir, mode, bool(s.get("fullscreen", False)), None,
                             bool(s.get("stretch", False)), bool(s.get("single_cpu", False)))
             online = self.online(ip)
+            self._directplay_warning()
             if s.get("record", True):
                 game = E.record(exe, mode, self.engine_settings(), online, self._note)
             else:
@@ -222,6 +223,26 @@ class Millennium(GameModule):
             raise NotReady(str(exc)) from None
         self._last_session = game.session
         return game, True
+
+    def _directplay_warning(self):
+        """멀티 경기 연결은 Windows 기능 DirectPlay 가 켜져 있어야 한다 (꺼져 있으면 방 만들기·참가가 되지 않는다).
+        게임은 그대로 띄우고(혼자 하기는 됨) 한 번 알린 뒤 Windows 기능 창을 열어 준다 — 켜는 것은 사용자가 한다."""
+        from . import mmyth_engine as E
+        if E.directplay_installed():
+            return
+        E.log("DirectPlay 꺼짐 (dpwsockx.dll 없음)")
+        app = self._app
+        if app is None:
+            return
+        from arena_ui import confirm
+        if confirm(app, "DirectPlay 가 꺼져 있습니다",
+                   "이 PC 는 Windows 기능 'DirectPlay' 가 꺼져 있어 인터넷 대전에서 방 만들기·참가가 되지 않습니다.\n\n"
+                   "Windows 기능 창에서 [레거시 구성 요소] → [DirectPlay] 를 켜고 확인을 누른 뒤 게임을 다시 실행하세요.\n"
+                   "지금 Windows 기능 창을 열까요? (게임은 그대로 실행됩니다)", yes="Windows 기능 열기", no="나중에"):
+            try:
+                os.startfile("OptionalFeatures.exe")          # 사용자가 보는 Windows 설정 창
+            except OSError as exc:
+                E.log(f"Windows 기능 창을 열지 못함: {exc}")
 
     # ── 리플레이 ─────────────────────────────────────────
     def replay_dirs(self) -> list:
@@ -309,6 +330,7 @@ class Millennium(GameModule):
                "설정: " + json.dumps({k: s.get(k) for k in ("resolution", "fullscreen", "stretch", "hero_bar",
                                                            "clip_cursor", "record", "community", "music_volume",
                                                            "keys")}, ensure_ascii=False),
+               f"Windows DirectPlay: {'켜짐' if E.directplay_installed() else '꺼짐 (dpwsockx.dll 없음) — 멀티 경기 연결 불가'}",
                f"엔진 DLL: {'있음' if E.engine_source().is_file() else '없음'} · "
                f"불러오기 DLL: {'있음' if E.loader_path().is_file() else '없음'}"]
         d = self.game_dir

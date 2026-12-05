@@ -556,6 +556,41 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertTrue(game.published and game.published.is_file())
         self.assertEqual(notes, ["리플레이 기록 준비 완료", "리플레이 자동 저장 완료: " + game.published.name])
 
+    def test_relay_log_is_turned_into_notices(self):
+        """실제 기록(2026-12-05): 참가자는 중계에 붙었는데 방장 주소에 중계 접속이 없었다."""
+        notes = []
+        session = E.new_session()
+        (session / "engine.txt").write_text("OK")
+        game = E.Game(self.proc, session, "hud", notes.append)
+        (session / "mmp2p.log").write_text(
+            "15:24:25.489 [32264] mmp2p 시작 — 서버 akansas.synology.me:6116\n"
+            "15:24:25.489 [32264] dpwsockx.dll: Winsock 함수 9개 연결\n"
+            "15:24:40.652 [32264] 서버 akansas.synology.me:6116 연결 — 가상 IP 10.207.0.3 (서버가 본 주소 180.83.130.102)\n"
+            "15:24:40.652 [32264] ENUM → 58.29.97.183 (52바이트)\n"
+            "15:24:40.661 [33836] ENUM 58.29.97.183: 중계를 쓰는 게임 없음 → 직접\n"
+            "15:24:41.161 [33836] ENUM 58.29.97.183: 중계를 쓰는 게임 없음 → 직접\n", encoding="utf-8")
+        for _ in range(50):
+            if len(notes) >= 2:
+                break
+            time.sleep(0.1)
+        self.proc.code = 0
+        self.assertEqual(len(notes), 2)                                         # 같은 알림은 한 번만
+        self.assertIn("연결했습니다", notes[0])
+        self.assertIn("방장의 게임이 경기 중계에 연결되어 있지 않아", notes[1])
+        self.assertIn("DirectPlay", E.relay_notice("12:00:00.000 [1] dpwsockx.dll 를 불러올 수 없음 (오류 126) — Windows 기능"))
+        self.assertIsNone(E.relay_notice("15:24:40.652 [32264] ENUM → 58.29.97.183 (52바이트)"))
+        native = (CORE / "native" / "mmp2p.c").read_text(encoding="utf-8")       # 알림 글귀가 실제 기록 글귀와 맞는지
+        for mark, _ in E.RELAY_NOTICES:
+            self.assertIn(mark.replace("Winsock 함수 0개", "Winsock 함수 %d개"), native, mark)
+
+    def test_directplay_check(self):
+        root = self.tmp / "win"
+        (root / "SysWOW64").mkdir(parents=True)
+        self.assertFalse(E.directplay_installed(True, root))
+        (root / "SysWOW64" / "dpwsockx.dll").write_bytes(b"MZ")
+        self.assertTrue(E.directplay_installed(True, root))
+        self.assertTrue(E.directplay_installed(False, root / "none"))
+
     def test_rejected_engine_closes_the_game(self):
         notes = []
         session = E.new_session()

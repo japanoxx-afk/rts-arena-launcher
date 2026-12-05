@@ -426,8 +426,11 @@ class Game:
         self.proc, self.session, self.mode, self.note = proc, Path(session), mode, note or (lambda text: None)
         self.engine = ""                 # "" 기다리는 중 / "OK" / "FAIL …"
         self.published = None
+        self.relay = ""                  # 경기 중계 상태 (mmp2p.log 에서 읽은 마지막 알림)
         self._thread = threading.Thread(target=self._watch, daemon=True)
         self._thread.start()
+        if mode != "play":
+            threading.Thread(target=self._watch_relay, daemon=True).start()
 
     def poll(self):
         return self.proc.poll()
@@ -441,6 +444,29 @@ class Game:
 
     def control(self, value: str):
         (self.session / "control.txt").write_text(value)
+
+    def _watch_relay(self):
+        """경기 중계 기록(세션 폴더 mmp2p.log — 엔진 안의 mmp2p 가 쓴다)을 따라 읽어 중요한 일만 알린다.
+        방에 못 들어가는 까닭이 대개 여기 있다 (한쪽 게임이 중계에 안 붙음, Windows DirectPlay 꺼짐)."""
+        log_file, offset = self.session / "mmp2p.log", 0
+        while True:
+            alive = self.proc.poll() is None
+            try:
+                with open(log_file, "rb") as f:
+                    f.seek(offset)
+                    data = f.read()
+            except OSError:
+                data = b""
+            cut = data.rfind(b"\n") + 1
+            offset += cut
+            for line in data[:cut].decode("utf-8", errors="replace").splitlines():
+                message = relay_notice(line)
+                if message and message != self.relay:
+                    self.relay = message
+                    self.note(message)
+            if not alive:
+                return
+            time.sleep(1.0)
 
     def _watch(self):
         deadline = time.time() + self.ENGINE_WAIT
@@ -466,6 +492,35 @@ class Game:
             self.note("리플레이 자동 저장 완료: " + self.published.name)
         except Exception as exc:  # noqa: BLE001 — 저장 실패는 기록만 (세션은 남아 다음에 복구)
             log(f"리플레이 저장 확인 필요: {exc}")
+
+
+RELAY_NOTICES = (
+    ("불러올 수 없음", "경기 연결 준비 실패: Windows 기능 'DirectPlay' 가 꺼져 있습니다. 제어판 → Windows 기능 켜기/끄기 → "
+                  "레거시 구성 요소 → DirectPlay 를 켠 뒤 게임을 다시 실행하세요."),
+    ("Winsock 함수 0개", "경기 중계를 준비하지 못했습니다 (DirectPlay 구성 요소를 찾지 못함). 문제 보내기로 알려 주세요."),
+    ("붙지 못함", "경기 중계 서버에 연결하지 못했습니다. 공유기를 쓰면 방 만들기·참가가 되지 않을 수 있습니다."),
+    ("중계를 쓰는 게임 없음", "방장의 게임이 경기 중계에 연결되어 있지 않아 직접 접속을 시도합니다. 입장이 안 되면 방장 쪽 "
+                       "통합런처 화면의 안내를 확인해 달라고 하세요."),
+    ("연결 — 가상 IP", "경기 중계 서버에 연결했습니다 (공유기 뒤에서도 방 만들기·참가 가능)."),
+)
+
+
+def relay_notice(line: str):
+    """mmp2p.log 한 줄 → 사용자에게 알릴 글 (알릴 것이 아니면 None)."""
+    for mark, message in RELAY_NOTICES:
+        if mark in line:
+            return message
+    return None
+
+
+def directplay_installed(windows=None, root=None) -> bool:
+    """Windows 기능 DirectPlay(레거시 구성 요소)가 켜져 있는가 — 경기 연결(TCP/IP)에 쓰는 dpwsockx.dll 이 있는지로 본다.
+    게임은 32비트라 64비트 Windows 에서는 SysWOW64 를 본다. Windows 가 아니면 True."""
+    if not (os.name == "nt" if windows is None else windows):
+        return True
+    root = Path(root or os.environ.get("WINDIR") or r"C:\Windows")
+    folders = [root / "SysWOW64"] if (root / "SysWOW64").is_dir() else [root / "System32"]
+    return any((folder / "dpwsockx.dll").is_file() for folder in folders)
 
 
 def _read_text(path: Path) -> str:

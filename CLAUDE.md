@@ -296,6 +296,10 @@
     서버 1.6: 그런 방에 들어가려 하면 참가자·방장에게 로비 채팅으로 안내(`Lobby.JOIN_NOTICE`·`HOST_NOTICE`, 방을 만든 8초 뒤에도 방장에게),
     로비 주소와 중계 주소가 다른 방장(통신사 공유 주소)은 `Relay.enum_targets` 가 '짝 없는 중계 접속'으로 찾아 보낸다. `/healthz` relay 에
     `addresses`·`enum_misses`·`enum_orphans`.
+  - 통합런처 쪽 알림 (v1.0.29~): `mmyth_engine.Game._watch_relay` 가 세션 `mmp2p.log` 를 따라 읽어 상태 줄에 알린다 (`RELAY_NOTICES` —
+    중계 연결됨 / 서버에 붙지 못함 / 방장이 중계에 없음 / DirectPlay 꺼짐). 게임 시작 때 `directplay_installed()`(SysWOW64 `dpwsockx.dll`)가
+    아니면 알리고 Windows 기능 창(OptionalFeatures.exe)을 열어 준다 — 켜는 것은 사용자. 진단 리포트에도 들어간다.
+    양쪽 다 통합런처인데 방장이 중계에 안 붙은 사례(2026-12-05)의 원인은 방장 PC 기록을 받아야 안다 (DirectPlay 꺼짐 의심).
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
 - **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
   - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다
