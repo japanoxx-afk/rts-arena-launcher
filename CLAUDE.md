@@ -255,6 +255,10 @@
   투명 픽셀 판정도 테두리·HUD 빈 띠에 맞춤. 예전 실행본은 `replay-{hd,wide,svga}-0.7.5.json`(LegacyHD075 등). 실제 화면 확인 전.
   톱니 `HUD 배치` (settings `hud` = centered 기본 / classic, 2026-12-06 사용자 지시): classic 이면 `mmyth_engine.CLASSIC_HUD` = 0.7.5 레시피로 실행
   (게임 규칙이 같아 섞여 멀티 가능). 리플레이 재생은 이 설정과 상관없이 기록한 실행본. 원본 1000year 런처에는 이 선택이 없다.
+  HUD 를 옮기자 원래 HUD 에 가려 있던 게임 로고(스프라이트 23 = fnt\imjin2.spr, 0x46C22E 가 (W-80, [CA106C]-33-40) 에 그림)가 오른쪽 아래에 보였다 →
+  개선된 HUD 레시피에서 그 호출만 NOP (1000year 3eed309). 1.0.40 의 첫 개선 HUD 실행본은 `replay-*-0.7.5-hud.json`(Legacy*075H).
+- **한글 ID (2026-12-06 사용자 지시)**: 게임의 ID·암호 검사 0x4AE6E0 은 한글 분기가 있는데 맨 앞 `test al,0x80 / jne 실패`(0x4AE6EE)가 모든 상위 바이트를
+  막아 '숫자, 영문만…' 이 떴다. 엔진 `online.h onlineKoreanNames` 가 그 4바이트를 NOP (실행 파일은 그대로). 서버는 원래 EUC-KR 이름(20바이트)을 받는다.
 - **HUD 그림 (.spr, 2026-12-06)**: 머리 u32 9·너비·높이·프레임 수, 0x4C0 프레임 오프셋 표, 자료는 0xBF4 부터. 줄마다 `FE n` = 투명 n칸, 그 밖 = 팔레트 번호
   (0x4B0F50 그리기 함수). 전투 팔레트 = pal\myth.pal (6비트). 전투 HUD 본판 = fnt\pannel.spr (640×480). 초록 = 플레이어 색 자리.
 - **실제 게임으로 확인하지 못한 것**: 통합런처로 띄운 게임에서 엔진이 붙는지(불러오기 DLL 은 Windows CI 에서 시험용 게임·엔진으로만 확인),
@@ -440,6 +444,7 @@
 
 ## 채팅 (상단 `● 접속 중 N명 · 채팅` 을 누르면 열림, 2026-12-03 사용자 지시)
 
+- 도배 제한(간격·1분 글 수)은 없다 (rtsarena 0.8.1, 2026-12-06 사용자 지시).
 - `arena_core/chat.py` ↔ rtsarena `/api/chat` (arena 0.3.0, `arena/chat.py`, deploy/ONLINE.md). 주소 = `arena.json` 의 `chat_url` 또는 `site_url` + `/api/chat`.
   글은 서버 메모리에 최근 200개만. 쓰려면 접속자(presence 하트비트를 보낸 익명 설치 ID)여야 한다. 계정·이름은 보내지 않는다.
 - 닉네임: 처음엔 무작위(`chat.nickname` — 형용사 + 동물 + 숫자), 채팅 창 [닉네임 바꾸기] 또는 상단 ⚙ 메뉴 `닉네임 바꾸기…`로 직접 정할 수 있다(`chat.set_nickname`, 16자 이하)

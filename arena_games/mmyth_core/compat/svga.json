@@ -31,7 +31,7 @@
     }
   },
   "SourceSHA256": "1b70b78e8ec040697fced744cbc5f0d2a7ff3477cce35fce3185200f031ceabf",
-  "OutputSHA256": "4002aa90471a0590138a5770eb77bf3d47c62aacec515fca629019e9580725a9",
+  "OutputSHA256": "b224702ed7cb9d239d4bd2e35e5e6ec5df3e4c52ca6e11794c59d8c003aa000c",
   "Edits": [
     {
       "Offset": 246,
@@ -548,6 +548,12 @@
       "Before": "0002",
       "After": "2003",
       "Note": "Verified HD patch offset 0x6bdca"
+    },
+    {
+      "Offset": 442926,
+      "Before": "e8ede1ffff",
+      "After": "9090909090",
+      "Note": "Verified HD patch offset 0x6c22e"
     },
     {
       "Offset": 442951,

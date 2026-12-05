@@ -88,6 +88,10 @@ namespace Myth {
    if(mode==2&&replayPatchHash=="3e020d685ef9fe22e724ccd238ac051a665867392a6513cf57bd31390a44e822")recipeName="Myth.LegacyHD075";
    if(mode==3&&replayPatchHash=="2f898794d57e04414dc86cf74cc8535fbdb0f4208b13b25a25dede11216d9be5")recipeName="Myth.LegacyWide075";
    if(mode==4&&replayPatchHash=="e2b3fe3944b22bdef4dcf158ae018f39fa61929a309c1e4769510de5ba232c9e")recipeName="Myth.LegacySvga075";
+   // First centred-HUD executables (integrated launcher 1.0.40, bottom-right logo still drawn), kept for replay playback.
+   if(mode==2&&replayPatchHash=="977202bd585e2c63a0e12fa604020c839483b806907754bd5e3b1c072d5313ea")recipeName="Myth.LegacyHD075H";
+   if(mode==3&&replayPatchHash=="4381615af2246ff1f621b66df864bd9499177a0e91e31abae9ceea68af15fc3c")recipeName="Myth.LegacyWide075H";
+   if(mode==4&&replayPatchHash=="4002aa90471a0590138a5770eb77bf3d47c62aacec515fca629019e9580725a9")recipeName="Myth.LegacySvga075H";
    var recipe=new JavaScriptSerializer().Deserialize<Recipe>(System.Text.Encoding.UTF8.GetString(Resource(recipeName)));
    byte[] patched=Patch(File.ReadAllBytes(source),recipe);
    string target=Path.Combine(directory,mode==4?"MMyth.SVGA.exe":mode==3?"MMyth.Wide.exe":mode==2?"MMyth.HD.exe":"MMyth.Portable.exe");

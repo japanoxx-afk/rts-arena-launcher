@@ -50,6 +50,8 @@ RECIPES = {
     "Myth.LegacyHD0612": "replay-hd-0.6.12.json", "Myth.LegacyWide0612": "replay-wide-0.6.12.json",
     "Myth.LegacyHD075": "replay-hd-0.7.5.json", "Myth.LegacyWide075": "replay-wide-0.7.5.json",
     "Myth.LegacySvga075": "replay-svga-0.7.5.json",
+    "Myth.LegacyHD075H": "replay-hd-0.7.5-hud.json", "Myth.LegacyWide075H": "replay-wide-0.7.5-hud.json",
+    "Myth.LegacySvga075H": "replay-svga-0.7.5-hud.json",
 }
 # [Core.Prepare] 예전 버전으로 기록한 리플레이의 실행 파일 (모드 조건, PatchSHA256) → 레시피
 LEGACY = [
@@ -64,6 +66,9 @@ LEGACY = [
     (lambda m: m == 2, "3e020d685ef9fe22e724ccd238ac051a665867392a6513cf57bd31390a44e822", "Myth.LegacyHD075"),
     (lambda m: m == 3, "2f898794d57e04414dc86cf74cc8535fbdb0f4208b13b25a25dede11216d9be5", "Myth.LegacyWide075"),
     (lambda m: m == 4, "e2b3fe3944b22bdef4dcf158ae018f39fa61929a309c1e4769510de5ba232c9e", "Myth.LegacySvga075"),
+    (lambda m: m == 2, "977202bd585e2c63a0e12fa604020c839483b806907754bd5e3b1c072d5313ea", "Myth.LegacyHD075H"),
+    (lambda m: m == 3, "4381615af2246ff1f621b66df864bd9499177a0e91e31abae9ceea68af15fc3c", "Myth.LegacyWide075H"),
+    (lambda m: m == 4, "4002aa90471a0590138a5770eb77bf3d47c62aacec515fca629019e9580725a9", "Myth.LegacySvga075H"),
 ]
 LOADER_NAME, LOADER_ORIGINAL, LOADER_MARK = "wsock32.dll", "wsock32_org.dll", b"RTS-Arena mmyth loader"
 

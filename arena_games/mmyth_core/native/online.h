@@ -139,4 +139,13 @@ bool onlineTurnDelay(){
  if(memcmp((void*)0x4858b1,"\xba\x64\x00\x00\x00",5))return false; // mov edx,100 (floor of the worst ping)
  uint32_t none=0;return patch(0x4858b2,&none,4);
 }
-void installOnline(){if(playback)return;onlineAddress();onlineEditBoxes();onlineRelayHooks();onlineTurnDelay();}
+// Korean IDs. 004AE6E0 checks an ID/password: ASCII letters and digits, or EUC-KR Hangul syllables (the
+// lead-byte tests after 004AE70E reject Hanja CA..FD and the AD/AE symbol rows). Its first test
+// (test al,0x80 / jne bad) rejected every high byte, so the Hangul branch was never reached and the sign-up
+// screen said "숫자, 영문만을 이용하여 아이디를 만들수 있습니다". Dropping that test lets Hangul through; the
+// server stores names as EUC-KR (20 bytes = 10 Hangul).
+bool onlineKoreanNames(){
+ if(memcmp((void*)0x4ae6ee,"\xa8\x80\x75\x6d",4))return false;
+ const uint8_t nops[4]={0x90,0x90,0x90,0x90};return patch(0x4ae6ee,nops,4);
+}
+void installOnline(){if(playback)return;onlineAddress();onlineEditBoxes();onlineRelayHooks();onlineTurnDelay();onlineKoreanNames();}
