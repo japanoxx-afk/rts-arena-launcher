@@ -239,7 +239,7 @@
 - 자동 반영: `sync-mmyth.yml`(매시 27분, 1000year `src/Core.cs` Version 비교). 엔진(C++)·레시피만 바뀐 버전은 그대로 통과하고,
   C# 이 바뀌면 이식 계약이 실패해 이슈로 알린다 → 이식을 맞추고 `python tools/sync_mmyth.py --mark-ported`.
   변수 `MMYTH_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
-- 아이콘·로고는 `tools/make_assets.py` 가 만든 글자 그림이다 (게임 원본 그림이 없음 — 사용자가 주면 바꾼다).
+- 아이콘(`icon_mmyth*.png`)·대표 그림(`hero_mmyth_*.png`)은 사용자가 준 게임 원본 아이콘(32×32)·메인 화면(640×480)이다 (2026-12-05).
 - 설치본: NAS (arena.json `games.mmyth.setup_url` = sharing/DwoKa400W), 기본 폴더 `Downloads\rtsarena\MMyth`.
 
 ### 천년의신화 서버·중계 (2026-12-05 사용자 지시: 서버·멀티부터)
@@ -339,7 +339,8 @@
 
 - `arena_core/chat.py` ↔ rtsarena `/api/chat` (arena 0.3.0, `arena/chat.py`, deploy/ONLINE.md). 주소 = `arena.json` 의 `chat_url` 또는 `site_url` + `/api/chat`.
   글은 서버 메모리에 최근 200개만. 쓰려면 접속자(presence 하트비트를 보낸 익명 설치 ID)여야 한다. 계정·이름은 보내지 않는다.
-- 닉네임은 무작위(`chat.nickname` — 형용사 + 동물 + 숫자, settings.json `chat_nick`, 16자 이하). 채팅 창 [닉네임 다시 뽑기].
+- 닉네임: 처음엔 무작위(`chat.nickname` — 형용사 + 동물 + 숫자), 채팅 창 [닉네임 바꾸기]로 직접 정할 수 있다(`chat.set_nickname`, 16자 이하)
+  · [닉네임 다시 뽑기]. settings.json `chat_nick` 에 저장돼 통합런처를 다시 켜도 그대로다 (2026-12-05 사용자 지시).
 - 알림 글: `enter` = 통합런처에서 게임을 멀티로 실행했을 때 런처가 보냄 (`on_play`, action 이 `single` 이 아니면 — 새 게임도 자동),
   `room` = rtsarena 가 게임 서버 상태 JSON 의 `rooms` 가 늘어난 것을 보고 직접 남김 (게임 서버는 고칠 것 없음, 누가 만들었는지는 모름).
 - 채팅 창이 열려 있으면 3초, 아니면 12초마다 읽는다. 새 글 수는 상단 표시에, 트레이에 숨어 있을 때는 풍선 알림으로 (설정 `tray_notify`).

@@ -31,6 +31,7 @@ class Millennium(GameModule):
     subtitle = "MILLENNIUM MYTH"
     icon = "icon_mmyth.png"
     logo = "logo_mmyth.png"
+    hero = "hero_mmyth"                    # 게임 메인 화면 그림 (사용자 제공, 2026-12-05)
     server_key = "mmyth"                   # 프리서버 접속자 키 (rtsarena MMYTH_ONLINE_URL)
     required_files = ["MMyth.exe"]
     fallback_folder = "MMyth"

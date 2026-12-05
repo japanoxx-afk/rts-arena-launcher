@@ -1105,7 +1105,10 @@ class ChatWindow(tk.Toplevel):
         self.count.pack(side="left", padx=10)
         b = FlatButton(head, text="닉네임 다시 뽑기", command=self.reroll, size=9, weight="normal", padx=10, pady=4)
         b.pack(side="right")
-        Tooltip(b, "닉네임은 무작위로 정해집니다. 누르면 새로 뽑습니다.")
+        Tooltip(b, "무작위 닉네임을 새로 뽑습니다.")
+        b = FlatButton(head, text="닉네임 바꾸기", command=self.rename, size=9, weight="normal", padx=10, pady=4)
+        b.pack(side="right", padx=(0, 6))
+        Tooltip(b, "닉네임을 직접 정합니다 (16자까지). 통합런처를 다시 켜도 유지됩니다.")
         self.nick = tk.Label(head, text="", bg=C["panel"], fg=C["blue_hi"], font=font(10, "bold"))
         self.nick.pack(side="right", padx=8)
 
@@ -1156,6 +1159,16 @@ class ChatWindow(tk.Toplevel):
 
     def reroll(self):
         chatmod.nickname(self.app.settings, new=True)
+        self._seen = -1
+
+    def rename(self):
+        """닉네임 직접 정하기 → settings.json (다시 켜도 그대로)."""
+        new = ask_text(self, "닉네임 바꾸기", f"채팅에 보일 닉네임을 입력하세요. ({chatmod.MAX_NICK}자까지)",
+                       initial=chatmod.nickname(self.app.settings), button="저장", validate=chatmod.nick_problem)
+        if new is None:
+            return
+        chatmod.set_nickname(self.app.settings, new)
+        self.nick.config(text=chatmod.nickname(self.app.settings))
         self._seen = -1
 
     def send(self):

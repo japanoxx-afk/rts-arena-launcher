@@ -167,7 +167,7 @@ def make_arena_logo():
 if __name__ == "__main__":
     for gid, g in GAMES.items():
         if (OUT / f"icon_{gid}_256.png").exists():
-            pass  # 라크무·태조왕건 아이콘은 원본 게임 아이콘(EDSR 업스케일)을 사용 — 덮어쓰지 않음
+            pass  # 라크무·태조왕건·천년의신화 아이콘은 원본 게임 아이콘을 사용 — 덮어쓰지 않음
         else:
             make_icon(gid, g)
         make_logo(gid, g)

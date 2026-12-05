@@ -37,12 +37,42 @@ def random_nick(rng=random) -> str:
 
 
 def nickname(settings, new=False) -> str:
-    """이 PC 의 채팅 닉네임 (처음 한 번 무작위로 만들어 settings.json 에 둔다. new=True 면 다시 뽑는다)."""
+    """이 PC 의 채팅 닉네임 (처음 한 번 무작위로 만들어 settings.json 에 둔다 — 그 뒤로는
+    런처를 다시 켜도 그대로. 사용자가 set_nickname 으로 바꿀 수 있고, new=True 면 다시 뽑는다)."""
     nick = settings.get("chat_nick")
     if new or not (isinstance(nick, str) and 0 < len(nick.strip()) <= 16):
         nick = random_nick()
         settings.set("chat_nick", nick)
     return nick.strip()
+
+
+MAX_NICK = 16
+
+
+def clean_nick(text) -> str:
+    """사용자가 적은 닉네임 다듬기: 줄바꿈·제어 문자를 빼고 이어진 공백은 하나로."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(text or ""))
+    return " ".join(text.split())
+
+
+def nick_problem(text):
+    """닉네임으로 쓸 수 없으면 그 이유 (쓸 수 있으면 None)."""
+    nick = clean_nick(text)
+    if not nick:
+        return "닉네임을 입력하세요."
+    if len(nick) > MAX_NICK:
+        return f"닉네임은 {MAX_NICK}자까지입니다."
+    return None
+
+
+def set_nickname(settings, text) -> str:
+    """사용자가 정한 닉네임을 settings.json 에 저장한다 (런처를 다시 켜도 그대로). 쓸 수 없는 값이면 ValueError."""
+    problem = nick_problem(text)
+    if problem:
+        raise ValueError(problem)
+    nick = clean_nick(text)
+    settings.set("chat_nick", nick)
+    return nick
 
 
 class ChatError(Exception):

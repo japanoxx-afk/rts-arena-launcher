@@ -80,6 +80,20 @@ class ChatTest(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
 
+    def test_nickname_can_be_edited_and_is_kept(self):
+        first = C.nickname(self.settings)                                       # 처음엔 무작위
+        self.assertEqual(C.set_nickname(self.settings, "  천년의\n 신화  "), "천년의 신화")
+        self.assertEqual(self.settings["chat_nick"], "천년의 신화")              # settings.json 에 저장
+        self.assertEqual(C.nickname(self.settings), "천년의 신화")               # 다시 켜도(다시 읽어도) 그대로
+        self.assertNotEqual(first, "천년의 신화")
+        for bad in ("", "   ", "가" * 17):
+            self.assertTrue(C.nick_problem(bad))
+            with self.assertRaises(ValueError):
+                C.set_nickname(self.settings, bad)
+        self.assertIsNone(C.nick_problem("가" * 16))
+        self.assertEqual(C.nickname(self.settings), "천년의 신화")               # 실패한 값은 저장되지 않는다
+        self.assertNotEqual(C.nickname(self.settings, new=True), "천년의 신화")  # 다시 뽑기도 그대로 있다
+
     def test_random_nickname(self):
         nick = C.nickname(self.settings)
         self.assertEqual(nick, self.settings["chat_nick"])
