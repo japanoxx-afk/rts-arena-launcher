@@ -247,11 +247,18 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
     IDirectPlay4A·세션 플래그)가 진짜 서버 코드를 거쳐 방 찾기·들어가기·TCP·UDP·참가자끼리. `.github/workflows/mmyth-p2p.yml`
     (windows-latest 에서 `dism /enable-feature DirectPlay`, 관련 파일이 바뀔 때만). 서버 쪽 규약은 `tests/test_mmyth_server.py` RelayTest.
   - 직접 연결(진짜 홀펀칭)은 없다 — 모든 경기 자료가 NAS 를 거친다. **실제 게임(MMyth.exe)으로는 아직 확인하지 못했다.**
-- **리플레이 관전 개선 = 원본 런처 쪽 변경** (2026-12-05 사용자 지시): japanoxx-afk/1000year PR #1 `feature/replay-observer` (0.7.5, main 0.7.3 기준).
-  상대 유닛 클릭(`46D590` 호출 `46E3E0` 에 관전 덮어쓰기), 미니맵 점(유닛 `+20`), 플레이어 이름(`7A0D38` 이름표를 names.bin →
-  아카이브 `PlayerNames`), 목록에 플레이 시간·맵·참가자·진영(`ReplayArchive.Describe` — 시작 세이브 해석). 근거는 그 저장소 `analysis/REPLAY.md` 끝.
-  통합런처로 리플레이를 옮길 때 이 브랜치까지 포함해 옮긴다. 그 저장소의 `feature/relay`(0.7.4, 서버 30614)는 다른 세션이 만든 별개의 중계 —
-  통합런처 쪽 중계는 위 mmp2p(6116)이고 둘은 서로 호환되지 않는다 (어느 쪽을 쓸지는 사용자 결정).
+- **원본 런처 0.7.5 배포 (2026-12-05 사용자 지시 "MMyth.Online.exe 의 기능과 리플레이 개선을 합쳐 배포")** — japanoxx-afk/1000year main:
+  - 인터넷 대전: 위 접속 주소·입력 칸·중계를 **런처가 주입하는 엔진(MythReplay.dll)이 실행 중인 게임 메모리에** 적용한다
+    (`native/online.h` + `native/mmp2p.c` = 이 저장소 `arena_games/mmyth_p2p/mmp2p.c` 복사본, `MMP2P_EMBEDDED`; 근거 `analysis/ONLINE.md`).
+    실행 파일은 그대로라 리플레이 PatchSHA256·멀티 호환이 바뀌지 않는다. 주소 = `Core.OnlineHost`(akansas.synology.me:6114, 중계 6116),
+    끄기 = settings.json `CommunityServer:false`. 창 스타일은 cnc-ddraw 가 SetWindowLong 을 삼키므로 user32 export 표로 직접,
+    중계는 게임의 `CoCreateInstance(CLSID_DirectPlay)` 호출 3곳(4B3CFA·4B3DF1·4B43DC)을 감싸 그때 시작 (미리 dpwsockx 를 불러오면
+    DirectPlay 안 쓰는 사람에게 Windows 설치 안내가 뜰 수 있다; import 칸은 cnc-ddraw 가 다시 쓴다). **mmp2p.c 를 고치면 그쪽에도 복사.**
+  - 리플레이 관전: 상대 유닛 클릭(`46D590` 호출 `46E3E0` 에 관전 덮어쓰기), 미니맵 점(유닛 `+20`), 플레이어 이름(`7A0D38` 이름표 →
+    names.bin → 아카이브 `PlayerNames`), 목록에 플레이 시간·맵·참가자·진영(`ReplayArchive.Describe` — 시작 세이브 해석). 근거 `analysis/REPLAY.md` 끝.
+  - 중계 서버 1.4: `ENUMR <IP> <수>` — 그 주소에 중계를 쓰는 게임이 없으면(같은 공유기 안·VPN·예전 런처) 게임이 원래대로 직접 보낸다.
+  - 실제 게임 두 대로는 아직 확인 전 (입력 칸 보임만 확인). 그 저장소의 `feature/relay`(0.7.4, 서버 30614)는 다른 세션의 별개 중계로 쓰지 않는다.
+  - 게임 폴더의 `MMyth.Online.exe`·`mmp2p.dll`·`mmp2p.ini` 는 시험용이었다 (런처 0.7.5 로 실행하면 필요 없다).
 - 설치본: NAS https://akansas.synology.me:5001/sharing/DwoKa400W (게임 모듈을 만들 때 arena.json `games.mmyth.setup_url`).
 - 남은 일: 게임 모듈(C# 이식: 해상도 실행본 만들기·cnc-ddraw·리플레이·맵 에디터·단축키 + mmp2p.dll·ini 넣기), 리플레이 DLL 빌드(MSVC x86),
   리플레이 업로드, 서버·중계를 실제 게임으로 확인.
