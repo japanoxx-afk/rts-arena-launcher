@@ -205,7 +205,7 @@
 원본 런처 = japanoxx-afk/1000year (C# WinForms + 리플레이 DLL C++ + 패치 레시피 `compat/*.json`, 게임 MMyth.exe V1.070KR
 SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 기능 이식은 다음 단계). 지금까지:
 
-- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.3: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
+- **서버** `deploy/mmyth-live/app/mmyth_nas_server.py` 1.4: HQnet 로비(**TCP 6114** — 게임 원래 포트 6112 는 같은 NAS 의 태조왕건 서버가 써서
   `address already in use` 로 뜨지 못했다(2026-12-05). 게임 쪽 포트도 `mmyth_net` 이 6114 로 바꾼다; 게임 안 '인터넷 대전') + 전적 `data/matches.json`
   + `/healthz`·`/matches.json`(6113). 규약은 Jeongyong-park/hqnet-server(다른 분의 비공개 저장소)의 `docs/protocol.md` 를 참고해
   새로 썼다 (사용자 지시 — 그 저장소의 코드는 복사하지 않는다). 패킷 = `[길이 LE 2][XOR][data]`. 로그인 뒤 보내는 순서
@@ -240,7 +240,7 @@ SHA-256 1b70b78e…). **통합런처 게임 모듈은 아직 없다** (런처 �
     서버에 못 붙으면 아무것도 바꾸지 않는다 (원래 DirectPlay). 기록 = 게임 폴더 `mmp2p.log`.
   - 불러오기: 게임 실행 파일의 `.arena` 코드(`mmyth_edit_src/edit.c` prepare — 인터넷 대전 화면에 처음 들어올 때)가
     `LoadLibrary("mmp2p.dll")` + `mmp2p_start()`. DLL 이 없으면 원래대로.
-  - 서버: `mmyth_nas_server.py` 1.3 `Relay` — **TCP+UDP 6116** (공유기에서 NAS 로 전달). `/healthz` 의 `relay`.
+  - 서버: `mmyth_nas_server.py` 1.4 `Relay` — **TCP+UDP 6116** (공유기에서 NAS 로 전달). `/healthz` 의 `relay`.
   - 방장 주소: 로비 서버가 본 접속 주소 = 중계 서버가 본 주소 (같은 PC·같은 서버라 같다) → `ENUM <그 주소>` 를 그 주소에서
     붙은 게임 모두에게 준다 (같은 공유기 뒤에 여럿이면 방장만 답한다).
   - 시험: `python arena_games/mmyth_p2p/test/run.py` — **실제 DirectPlay** 로 방장 1 + 참가자 2 (`test/dptest.c`, 게임과 같은

@@ -38,7 +38,8 @@
 연결만 쓰므로 공유기 설정이 필요 없다.
   - 조종 연결 (TCP):  게임 "CTL 1" → 서버 "OK <가상 IP> <토큰> <키> <서버가 본 IP>". 접속자마다 가상 IP(10.207.x.y)를 받고,
     DirectPlay 는 서로를 그 가상 IP 로 안다.  게임 → "ENUM <방장 공인 IP> <hex>" (방 찾기 요청; 원래 UDP 47624 로 가던 것)
-    → 그 공인 IP 에서 접속한 게임들에게 "ENUM <보낸 사람 가상 IP> <hex>".  "PING" → "PONG".
+    → 그 공인 IP 에서 접속한 게임들에게 "ENUM <보낸 사람 가상 IP> <hex>", 보낸 쪽에는 "ENUMR <IP> <받은 게임 수>" (1.4 —
+    0 이면 그 주소에 중계를 쓰는 게임이 없으니 게임이 원래대로 직접 보낸다: 같은 공유기 안·VPN·예전 런처).  "PING" → "PONG".
   - 연결 (TCP):  보내는 쪽 "OUT <토큰> <상대 가상 IP> <상대 포트> <내 포트>" + 자료  →  서버가 상대의 조종 연결에
     "IN <번호> <보낸 사람 가상 IP> <포트> <받는 포트>" → 상대가 새 연결로 "ACC <토큰> <번호>" → 둘을 이어 준다.
   - UDP:  "MMR" + 종류.  01 등록 [키 4][포트 2] → 02 확인.  03 보내기 [키 4][상대 가상 IP 4][상대 포트 2][내 포트 2][자료]
@@ -58,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.3"
+VERSION = "1.4"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -730,9 +731,12 @@ class Relay(asyncio.DatagramProtocol):
                     client.tell("PONG")
                 elif words[0] == "ENUM" and len(words) == 3 and len(words[2]) <= 2048:
                     self.stats["enums"] += 1
+                    found = 0
                     for other in list(self.clients.values()):
                         if other is not client and other.public_ip == words[1] and other.udp:
                             other.tell(f"ENUM {client.vip} {words[2]}")
+                            found += 1
+                    client.tell(f"ENUMR {words[1]} {found}")     # 0 = 그 주소에 중계를 쓰는 게임이 없다 → 게임이 직접 보낸다
         finally:
             for table, key in ((self.clients, client.vip), (self.by_token, client.token), (self.by_key, client.key)):
                 table.pop(key, None)

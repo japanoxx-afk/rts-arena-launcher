@@ -10,7 +10,9 @@
  *
  *   - 시작: 서버에 조종 연결 "CTL 1" → 가상 IP(10.207.x.y)를 받는다. DirectPlay 는 서로를 가상 IP 로 안다
  *     (주소는 받는 쪽이 '연결해 온 주소'로 채우므로 accept·recvfrom 이 돌려주는 주소만 맞추면 된다).
- *   - sendto(방장:47624)     → 조종 연결로 "ENUM <방장 공인 IP> <hex>". connect(방장:47624) 는 거절한다 (UDP 쪽으로 충분).
+ *   - sendto(방장:47624)     → 조종 연결로 "ENUM <방장 공인 IP> <hex>". 서버가 "ENUMR <IP> <받은 게임 수>" 로 답한다:
+ *     1 이상이면 중계로만 간다 (connect(방장:47624) 는 거절 — 직접 연결과 섞이면 서로 다른 주소로 알게 된다).
+ *     0 이면 그 주소에 중계를 쓰는 게임이 없다 (같은 공유기 안·VPN·예전 런처) → 원래대로 직접 보낸다.
  *   - 방장이 "ENUM" 을 받으면 → dplaysvr 가 하듯 머리의 주소를 보낸 사람(가상 IP)으로 채워 자기 UDP 소켓으로 넣는다.
  *   - connect(가상 IP:포트)  → 그 소켓을 서버에 붙이고 "OUT <토큰> <가상 IP> <포트> <내 포트>" 를 먼저 보낸다.
  *   - 조종 연결의 "IN <번호> <가상 IP> <포트> <받는 포트>" → 서버에 "ACC" 로 붙고 127.0.0.1:<받는 포트>(게임의 listen)에
@@ -25,6 +27,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
 
 #define VIP_NET   0x0ACF0000u                    /* 10.207.0.0 (호스트 순서) */
 #define VIP_MASK  0xFFFF0000u
@@ -40,7 +43,9 @@ typedef struct {
     int has_peer;
 } sock_t;
 
+#ifndef MMP2P_EMBEDDED
 static HMODULE g_self;
+#endif
 static CRITICAL_SECTION g_cs, g_log_cs, g_ctl_cs;
 static int g_inited, g_log_on = 1;
 static char g_dir[MAX_PATH], g_server[128] = "akansas.synology.me";
@@ -56,6 +61,13 @@ static char g_token[64];
 static unsigned char g_key[4];
 
 static struct { u_short local_port; struct sockaddr_in peer; DWORD tick; } g_incoming[MAX_PEERS];
+
+/* 방 찾기: 마지막으로 물어본 주소와 서버의 답 (0 = 기다리는 중, 1 = 중계를 쓰는 게임이 있다, 2 = 없다 → 직접) */
+static u_long g_enum_ip;
+static volatile LONG g_enum_state;
+static HANDLE g_enum_event;
+static char g_enum_data[1024];
+static int g_enum_len;
 
 /* ---------- 기록 ---------- */
 static void say(const char *fmt, ...)
@@ -304,6 +316,30 @@ static DWORD WINAPI control_thread(LPVOID arg)
                 t = CreateThread(NULL, 0, bridge_thread, in, 0, NULL);
                 if (t) CloseHandle(t);
             }
+        } else if (!strncmp(line, "ENUMR ", 6)) {
+            char ip[64];
+            int count = 0;
+            if (sscanf(line + 6, "%63s %d", ip, &count) == 2 && inet_addr(ip) == g_enum_ip) {
+                char data[sizeof g_enum_data];
+                int n;
+                EnterCriticalSection(&g_cs);
+                n = g_enum_len;
+                memcpy(data, g_enum_data, n);
+                LeaveCriticalSection(&g_cs);
+                if (!count && n > 0) {           /* 그 주소에는 중계를 쓰는 게임이 없다: 원래 가던 대로 */
+                    struct sockaddr_in to;
+                    SOCKET d = socket(AF_INET, SOCK_DGRAM, 0);
+                    memset(&to, 0, sizeof to);
+                    to.sin_family = AF_INET;
+                    to.sin_addr.s_addr = g_enum_ip;
+                    to.sin_port = htons(DPLAY_PORT);
+                    sendto(d, data, n, 0, (struct sockaddr *)&to, sizeof to);
+                    closesocket(d);
+                    say("ENUM %s: 중계를 쓰는 게임 없음 → 직접", ip);
+                }
+                InterlockedExchange(&g_enum_state, count ? 1 : 2);
+                SetEvent(g_enum_event);
+            }
         } else if (!strncmp(line, "ENUM ", 5)) {
             char ip[64];
             const char *hex = strchr(line + 5, ' ');
@@ -455,7 +491,12 @@ static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
         return connect(s, name, len);
     if (ntohs(to->sin_port) == DPLAY_PORT && !is_vip(to->sin_addr.s_addr) &&
         to->sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
-        WSASetLastError(WSAECONNREFUSED);        /* 방 찾기의 TCP 쪽: UDP 쪽(sendto)이 서버로 간다 */
+        /* 방 찾기의 TCP 쪽. 바로 앞의 UDP 쪽(sendto)이 서버에 물었다 — 답을 잠깐 기다려 정한다.
+         * 답이 없으면(예전 서버) 중계로만 간다. */
+        if (to->sin_addr.s_addr != g_enum_ip) return connect(s, name, len);
+        WaitForSingleObject(g_enum_event, 700);
+        if (g_enum_state == 2) return connect(s, name, len);
+        WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
     if (!is_vip(to->sin_addr.s_addr)) return connect(s, name, len);
@@ -570,6 +611,13 @@ static int WINAPI h_sendto(SOCKET s, const char *buf, int n, int flags, const st
             }
             line[at++] = '\n';
             line[at] = 0;
+            EnterCriticalSection(&g_cs);
+            g_enum_ip = ip;
+            g_enum_len = n;
+            memcpy(g_enum_data, buf, n);
+            LeaveCriticalSection(&g_cs);
+            InterlockedExchange(&g_enum_state, 0);
+            ResetEvent(g_enum_event);
             ctl_send(line);
             say("ENUM → %s (%d바이트)", a, n);
             return n;
@@ -675,26 +723,37 @@ static int patch(const char *module)
     return hooked;
 }
 
-__declspec(dllexport) int mmp2p_start(void)
+/* 준비: 기록·설정을 정하고 dpwsockx 의 Winsock 호출을 받는다. directory = 기록(mmp2p.log)을 둘 폴더 ('\\' 로 끝남). */
+int mmp2p_start_with(const char *directory, const char *server, int port, int log)
 {
     static LONG once;
-    char ini[MAX_PATH + 16], *slash;
     WSADATA wsa;
     if (InterlockedExchange(&once, 1)) return g_inited;
     InitializeCriticalSection(&g_cs);
     InitializeCriticalSection(&g_log_cs);
     InitializeCriticalSection(&g_ctl_cs);
-    GetModuleFileNameA(g_self, g_dir, sizeof g_dir);
-    slash = strrchr(g_dir, '\\');
-    if (slash) slash[1] = 0; else g_dir[0] = 0;
-    wsprintfA(ini, "%smmp2p.ini", g_dir);
-    GetPrivateProfileStringA("mmp2p", "server", g_server, g_server, sizeof g_server, ini);
-    g_port = GetPrivateProfileIntA("mmp2p", "port", g_port, ini);
-    g_log_on = GetPrivateProfileIntA("mmp2p", "log", 1, ini);
+    g_enum_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    lstrcpynA(g_dir, directory ? directory : "", sizeof g_dir);
+    if (server && *server) lstrcpynA(g_server, server, sizeof g_server);
+    if (port > 0 && port < 65536) g_port = port;
+    g_log_on = log;
     WSAStartup(MAKEWORD(2, 2), &wsa);
     say("mmp2p 시작 — 서버 %s:%d", g_server, g_port);
     g_inited = patch("dpwsockx.dll") > 0;
     return g_inited;
+}
+
+#ifndef MMP2P_EMBEDDED                           /* 따로 쓰는 DLL (게임 폴더의 mmp2p.dll + mmp2p.ini) */
+__declspec(dllexport) int mmp2p_start(void)
+{
+    char dir[MAX_PATH], ini[MAX_PATH + 16], server[128], *slash;
+    GetModuleFileNameA(g_self, dir, sizeof dir);
+    slash = strrchr(dir, '\\');
+    if (slash) slash[1] = 0; else dir[0] = 0;
+    wsprintfA(ini, "%smmp2p.ini", dir);
+    GetPrivateProfileStringA("mmp2p", "server", g_server, server, sizeof server, ini);
+    return mmp2p_start_with(dir, server, GetPrivateProfileIntA("mmp2p", "port", g_port, ini),
+                            GetPrivateProfileIntA("mmp2p", "log", 1, ini));
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
@@ -706,3 +765,4 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
     }
     return TRUE;
 }
+#endif
