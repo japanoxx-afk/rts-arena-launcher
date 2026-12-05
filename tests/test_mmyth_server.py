@@ -327,6 +327,27 @@ class LobbyTest(unittest.TestCase):
         a.drain(), b.drain()
         self.assertEqual(self.http("/matches.json"), [])
 
+    def test_result_is_acknowledged_without_leaving_first(self):
+        """MMyth.exe 는 경기 뒤 23 을 3초마다 다시 보내고, 73 00 을 받아야 멈추고 로비로 돌아간다 (21 은 그 뒤에야 보낸다)."""
+        a, b = self.game(), self.game()
+        a.signup_login("alpha")
+        b.signup_login("bravo")
+        a.drain(), b.drain()
+        self.play(a, b)
+        a.send(0x23, bytes([1]) + struct.pack(">I", 7))
+        a.send(0x23, bytes([1]) + struct.pack(">I", 7))                       # 답을 받기 전에 또 보낸 것
+        b.send(0x23, bytes([3]) + bytes(4))                                   # 무효 (짧은 경기·기권)
+        time.sleep(0.3)
+        got_a, got_b = a.drain(), b.drain()
+        self.assertEqual([d for d in got_a if d[0] == 0x73], [bytes([0x73, 0])] * 2)   # 21 없이 바로, 보낼 때마다
+        self.assertEqual([d for d in got_b if d[0] == 0x73], [bytes([0x73, 0])])
+        rows = self.http("/matches.json")
+        self.assertEqual({n: r["code"] for n, r in rows[0]["results"].items()}, {"alpha": 1})
+        self.assertEqual(self.http("/healthz")["rooms"], 0)                   # 방장이 결과를 보내면 방이 닫힌다
+        said = b"".join(d for d in got_a + got_b if d[0] == 0x02)
+        self.assertIn("전적에 기록했습니다: 승리".encode("cp949"), said)
+        self.assertIn("무효".encode("cp949"), said)
+
     def test_leaver_gets_the_opposite_result(self):
         a, b = self.game(), self.game()
         a.signup_login("alpha")

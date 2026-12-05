@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.9"
+VERSION = "1.10"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -305,6 +305,8 @@ class Session:
         self.room = ""                           # 대화방
         self.game = None                         # 들어가 있는 방
         self.match = None                        # 결과를 보낼 경기 (방을 나가도 남는다)
+        self.result_acked = False                # 이 경기의 결과(23)를 이미 받았다 (게임은 73 을 받을 때까지 다시 보낸다)
+        self.pending_notice = None               # 로비로 돌아갈 때 보여 줄 안내 (결과 기록·무효)
         self.playing_at = 0.0
         self.login_at = 0.0
 
@@ -644,6 +646,7 @@ class Lobby:
         if s.match is not None and s.match is not game.match:
             self.matches.left(s.match, s.name)    # 전 경기 결과를 안 보낸 채 새 방으로
         s.game, s.match, s.playing_at = game, game.match, 0.0
+        s.result_acked = False
 
     def join_game(self, s, data):
         name, password = text(data[1:21]), text(data[21:42])
@@ -677,6 +680,9 @@ class Lobby:
             s.send(0x08, self.counts())
             LOG.info("ROOM %s: %s 나감 (%s)", was.name, s.name, "방장 — 방 닫힘" if was.host is s else "참가자")
         s.send(0x73, b"\0")
+        note, s.pending_notice = getattr(s, "pending_notice", None), None
+        if note:
+            self.notice(s, note)
 
     def resync_games(self, s, data):
         self.leave_game(s)
@@ -695,16 +701,32 @@ class Lobby:
             self.game_changed(game)
             LOG.info("MATCH start room=%s players=%s", game.name, ", ".join(m.name for m in game.members))
 
+    RESULT_NOTICE = {WIN: "전적에 기록했습니다: 승리 (전과 점수 {score})", LOSE: "전적에 기록했습니다: 패배 (전과 점수 {score})"}
+    VOID_NOTICE = ("이번 경기는 게임이 '무효'로 보고해 전적에 넣지 않았습니다. 천년의신화는 승리는 경기 시간 약 1분 25초, 패배는 약 "
+                   "1분 15초가 지나야 기록하고, 기권해 나간 사람·관전자는 무효로 보냅니다.")
+    LOST_NOTICE = "경기 결과를 받았지만 어느 방의 경기인지 몰라 전적에 넣지 못했습니다."
+
     def result(self, s, data):
+        """23: 경기 결과 (01 승 · 02 패 · 03 무효). 게임(MMyth.exe 0x4AD820 경기 뒤 화면)은 이 보고를 3초마다 다시 보내며
+        서버의 **73 00 을 받아야** 보고를 멈추고 로비로 돌아간다 — 21(방 나가기)은 보고가 끝난 뒤에야 보낸다.
+        1.9 까지는 73 을 21 에만 답해 경기 뒤 화면이 로비로 돌아가지 않았다 (2026-12-06)."""
         sub = data[1] if len(data) > 1 else 0
         score = struct.unpack_from(">I", data, 2)[0] if len(data) >= 6 else 0
         match, s.match = s.match, None
-        if sub in (WIN, LOSE) and self.matches.report(match, s.name, sub, score):
-            self.broadcast(0x76, b"\x02" + self.user_entry(s), room=s.room, exclude=s)     # 승·패 숫자 갱신
-            self.broadcast(0x76, b"\x01" + self.user_entry(s), room=s.room, exclude=s)
-        else:
-            LOG.info("result ignored %s sub=%s score=%s", s.name, sub, score)
-
+        if match is not None:
+            if sub in (WIN, LOSE) and self.matches.report(match, s.name, sub, score):
+                self.broadcast(0x76, b"\x02" + self.user_entry(s), room=s.room, exclude=s)     # 승·패 숫자 갱신
+                self.broadcast(0x76, b"\x01" + self.user_entry(s), room=s.room, exclude=s)
+                s.pending_notice = self.RESULT_NOTICE[sub].format(score=max(0, min(int(score), 15)))
+            else:
+                LOG.info("result ignored %s sub=%s score=%s room=%s players=%s", s.name, sub, score, match["room"],
+                         len(match["players"]))
+                s.pending_notice = self.VOID_NOTICE if sub not in (WIN, LOSE) else None
+        elif not s.result_acked:
+            LOG.info("result without a match %s sub=%s score=%s", s.name, sub, score)
+            s.pending_notice = self.LOST_NOTICE if sub in (WIN, LOSE) else None
+        s.result_acked = True
+        self.back_to_lobby(s, data)
 
 class RelayClient:
     def __init__(self, vip, public_ip, writer):

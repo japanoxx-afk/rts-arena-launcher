@@ -41,6 +41,7 @@ class Millennium(GameModule):
     _app = None
     _replay_cache: dict = {}
     _controls = None
+    _uploader = None
 
     @property
     def resolutions(self):
@@ -60,6 +61,49 @@ class Millennium(GameModule):
     def attach(self, app):
         self._app = app
         threading.Thread(target=self._recover, daemon=True).start()
+        self.uploader().start()                         # 사람끼리 한 경기 리플레이(.mythreplay)를 전적 사이트에 올린다
+
+    # ── 리플레이 자동 업로드 (2026-12-06 사용자 지시 — 원본 런처에는 없던 기능, 임팩트 오브 파워·태조왕건과 같은 방식) ──
+    def upload_dirs(self) -> list:
+        """보관함 (통합런처·원본 런처가 경기 끝에 넣는 곳) + 게임 폴더 Replays. 같은 파일은 내용(SHA-256)으로 한 번만."""
+        from . import mmyth_engine as E
+        return [E.library()] + ([self.game_dir / "Replays"] if self.game_dir else [])
+
+    @staticmethod
+    def worth_uploading(path) -> bool:
+        """명령을 낸 사람이 둘 이상인 경기. 혼자·컴퓨터와 한 경기는 서버가 받지 않으므로 보내지 않는다.
+        파일 머리의 정보(JSON)만 읽는다 — 시작 세이브·명령 기록은 서버가 검사한다."""
+        import struct
+        with open(path, "rb") as f:
+            head = f.read(12)
+            if len(head) < 12 or head[:8] != b"MYTHPK01":
+                return False
+            size = struct.unpack_from("<i", head, 8)[0]
+            if size < 2 or size > 65536:
+                return False
+            info = json.loads(f.read(size).decode("utf-8"))
+        names = info.get("PlayerNames") or []
+        people = {str(names[i]).strip().lower() for i in (info.get("Players") or [])
+                  if isinstance(i, int) and 0 <= i < len(names) and str(names[i]).strip() not in ("", "컴퓨터")}
+        return len(people) >= 2
+
+    def uploader(self):
+        if self._uploader is None:
+            from arena_core import replay_upload, reporter
+            from arena_core.paths import modules_dir
+            site = (self._catalog() or {}).get("site_url") or "https://akansas.synology.me"
+            self._uploader = replay_upload.ReplayUploader(
+                self.server_key, self.upload_dirs, ".mythreplay", site, reporter.upload_token, modules_dir(self.id),
+                accept=self.worth_uploading)
+        return self._uploader
+
+    def _poke_upload(self):
+        if self._uploader is not None:
+            self._uploader.poke()
+
+    def stop_services(self):
+        if self._uploader is not None:
+            self._uploader.stop()
 
     def _recover(self):
         from . import mmyth_engine as E
@@ -252,6 +296,7 @@ class Millennium(GameModule):
         except (E.MythError, OSError) as exc:
             raise NotReady(str(exc)) from None
         self._last_session = game.session
+        game.after_exit.append(self._poke_upload)          # 경기가 보관함에 들어간 뒤 바로 올린다 (안 되면 30초마다 다시 봄)
         return game, True
 
     def _directplay_warning(self):
@@ -396,6 +441,7 @@ class Millennium(GameModule):
                f"경기 연결 방식: {'직접 연결 (공유기 포트 TCP·UDP 2560 열기)' if self.link() == 'direct' else '서버 중계'}",
                "게임 포트 열기 (게임 시작 때): " + (" / ".join(self.portmap_result.get("lines", []))
                                             if self.portmap_result else "(아직 없음)"),
+               self.uploader().describe(),
                f"엔진 DLL: {'있음' if E.engine_source().is_file() else '없음'} · "
                f"불러오기 DLL: {'있음' if E.loader_path().is_file() else '없음'}"]
         d = self.game_dir
