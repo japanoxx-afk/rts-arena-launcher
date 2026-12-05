@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import ARENA_NAME, ARENA_VERSION
@@ -139,6 +140,11 @@ def preview_text(report: dict) -> str:
     return "\n".join(lines)
 
 
+class Sent(str):
+    """보낸 리포트 번호. .share = 분석 링크 (로그인 없이 리포트 글을 보는 주소, 서버 0.7.0+ — 없으면 "")."""
+    share = ""
+
+
 def save_unsent(report: dict, folder=None):
     """보내지 못한 리포트를 다운로드 폴더에 파일로 남긴다 (서버에 못 붙는 PC 도 디스코드로 전할 수 있게). 실패하면 None."""
     try:
@@ -179,4 +185,9 @@ def send(report: dict, url: str = DEFAULT_REPORT_URL, token: str | None = None, 
     if not res.get("ok"):
         raise RuntimeError(res.get("message") or "에러리포트를 보내지 못했습니다.")
     log.info("report sent: %s", res.get("id"))
-    return res.get("id", "")
+    sent = Sent(res.get("id", ""))
+    share = res.get("share") or ""
+    if isinstance(share, str) and share.startswith("/r/"):
+        share = urllib.parse.urljoin(url, share)              # 서버는 경로만 준다 → 리포트 주소의 사이트에 붙인다
+    sent.share = share if isinstance(share, str) and share.startswith(("https://", "http://")) else ""
+    return sent

@@ -1537,14 +1537,15 @@ class ReportDialog:
             self.app.last_error = None
             more = ("\n\n같은 경기를 한 상대에게도 에러리포트(같은 경기 리플레이 첨부)를 보내 달라고 하면 "
                     "두 PC 기록을 자동으로 비교합니다.") if kind in ("desync", "join") and replay else ""
-            report_sent(self.app, rid, more)
+            report_sent(self.app, rid, more, getattr(rid, "share", ""))
         self.app.run_task("에러리포트 만드는 중… (진단 정보·리플레이 수집)",
                           lambda p, c: reporter.send(reporter.build(module, kind, description, error, replay), url),
                           done, show_progress=False)
 
 
-def report_sent(app, rid, more=""):
-    """리포트를 보낸 뒤: 번호와 [번호 복사] 단추 (누르면 클립보드에 리포트 번호)."""
+def report_sent(app, rid, more="", share=""):
+    """리포트를 보낸 뒤: 번호와 [번호 복사] 단추 (누르면 클립보드에 리포트 번호).
+    share = 분석 링크 (서버 0.7.0+): 로그인 없이 리포트 글을 보는 주소 → [분석 링크 복사] (Claude 등에 건네 분석을 맡길 때)."""
     d = Dialog(app, "에러리포트를 보냈습니다")
     tk.Label(d.body, text="에러리포트를 보냈습니다", bg=C["panel"], fg=C["green"], font=font(13, "bold"),
              anchor="w").pack(fill="x")
@@ -1570,8 +1571,21 @@ def report_sent(app, rid, more=""):
 
     tk.Label(d.body, text=f"디스코드에 이 번호와 함께 상황을 알려 주시면 빠르게 확인할 수 있습니다.{more}", bg=C["panel"],
              fg=C["text"], font=font(10), justify="left", anchor="w", wraplength=410).pack(fill="x", pady=(8, 0))
+    if share:
+        tk.Label(d.body, text="분석 링크 — 이 링크를 Claude 등에 붙여 넣으면 로그인 없이 리포트를 읽고 분석합니다 (30일, 공개된 곳에는 올리지 마세요).",
+                 bg=C["panel"], fg=C["muted"], font=font(9), justify="left", anchor="w", wraplength=410).pack(fill="x", pady=(8, 0))
+
+        def copy_share():
+            try:
+                app.clipboard_clear()
+                app.clipboard_append(share)
+                app.update()
+                hint.config(text="분석 링크를 복사했습니다 — Claude 대화에 붙여 넣으세요 (Ctrl+V)", fg=C["green"])
+            except tk.TclError:
+                hint.config(text="복사하지 못했습니다", fg=C["red"])
     d.add_button("확인", lambda: d.done(True), "primary")
     d.copy_button = d.add_button("번호 복사", copy)
+    d.share_button = d.add_button("분석 링크 복사", copy_share) if share else None
     d.bind("<Return>", lambda e: d.done(True))
     copy()
     hint.config(text="(클립보드에 복사했습니다)", fg=C["muted"])

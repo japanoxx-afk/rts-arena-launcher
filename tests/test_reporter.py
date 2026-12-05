@@ -29,7 +29,7 @@ class Stub(BaseHTTPRequestHandler):
             self.end_headers()
             return
         ok = GOT["token"] == "tok"
-        out = json.dumps({"ok": ok, "id": "20261129-110102-a1b2c3"} if ok else
+        out = json.dumps({"ok": ok, "id": "20261129-110102-a1b2c3", "share": "/r/20261129-110102-a1b2c3/" + "k" * 24} if ok else
                          {"ok": False, "message": "업로드 토큰이 맞지 않습니다"}).encode()
         self.send_response(200 if ok else 401)
         self.send_header("Content-Length", str(len(out)))
@@ -132,7 +132,9 @@ class ReporterTest(unittest.TestCase):
 
     def test_send_ok_and_errors(self):
         r = reporter.build(self.module())
-        self.assertEqual(reporter.send(r, self.url + "/api/reports", token="tok"), "20261129-110102-a1b2c3")
+        sent = reporter.send(r, self.url + "/api/reports", token="tok")
+        self.assertEqual(sent, "20261129-110102-a1b2c3")
+        self.assertEqual(sent.share, self.url + "/r/20261129-110102-a1b2c3/" + "k" * 24)   # 분석 링크 = 리포트 서버 + 경로
         self.assertEqual(GOT["token"], "tok")
         with self.assertRaisesRegex(RuntimeError, "토큰"):
             reporter.send(r, self.url + "/api/reports", token="bad")
