@@ -3,6 +3,7 @@ import re
 import sys
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -87,6 +88,30 @@ class PortmapTest(unittest.TestCase):
         with self.assertRaises(portmap.UPnPError) as ctx:
             gw.add("UDP", 6112, "x")
         self.assertIn("192.168.0.77", str(ctx.exception))
+
+    def test_double_router_opens_the_outer_one_too(self):
+        """안쪽 공유기의 바깥 주소가 사설 IP → 바깥 공유기에 '안쪽 공유기 주소로' 전달을 건다."""
+        service, url = portmap.control_url(self.loc, DESC.encode())
+        seen = {}
+
+        def find(timeout=2.5, target=None, client=None, guess=True):
+            seen.update(target=target, client=client)
+            return portmap.Gateway(self.loc, service, url, client)
+        lines = []
+        with mock.patch.object(portmap.Gateway, "find", side_effect=find):
+            ok = portmap._open_outer([("TCP", 2560)], "RTS-Arena", "192.168.219.100", lines)
+        portmap._opened.clear()
+        self.assertTrue(ok, lines)
+        self.assertEqual(seen, {"target": "192.168.219.1", "client": "192.168.219.100"})
+        self.assertIn("<NewInternalClient>192.168.219.100</NewInternalClient>",
+                      [b for a, b in self.srv.calls if a == "AddPortMapping"][-1])
+
+    def test_double_router_without_upnp_tells_what_to_open(self):
+        lines = []
+        with mock.patch.object(portmap.Gateway, "find", side_effect=portmap.UPnPError("없음")):
+            self.assertFalse(portmap._open_outer([("TCP", 2560)], "x", "192.168.219.100", lines))
+        self.assertIn("192.168.219.1", lines[-1])
+        self.assertIn("192.168.219.100", lines[-1])
 
     def test_private_external_ip_detected(self):
         self.assertTrue(portmap._private("192.168.0.1"))

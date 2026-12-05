@@ -34,6 +34,8 @@ SERVICES = (
     "urn:schemas-upnp-org:service:WANIPConnection:1",
     "urn:schemas-upnp-org:service:WANPPPConnection:1",
 )
+OUTER_GUESSES = ((1900, "/igd.xml"), (5000, "/rootDesc.xml"), (49152, "/rootDesc.xml"), (80, "/rootDesc.xml"),
+                 (2048, "/etc/linuxigd/gatedesc.xml"), (1780, "/InternetGatewayDevice.xml"))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -42,9 +44,11 @@ class UPnPError(Exception):
 
 
 # ── SSDP / 장치 설명 ────────────────────────────────────
-def discover(timeout=2.5) -> list:
-    """공유기(IGD)의 장치 설명 주소(LOCATION) 목록."""
+def discover(timeout=2.5, target=None) -> list:
+    """공유기(IGD)의 장치 설명 주소(LOCATION) 목록. target = 특정 공유기 IP 에 직접 묻기 (두 겹 공유기의 바깥쪽 —
+    멀티캐스트는 안쪽 공유기를 넘지 못하지만 그 IP 로 직접 보낸 질문은 넘어간다)."""
     found = []
+    dest = (target, 1900) if target else SSDP_ADDR
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     try:
         s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
@@ -52,12 +56,14 @@ def discover(timeout=2.5) -> list:
         for st in SEARCH_TARGETS:
             msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\n"
                    f"MX: 2\r\nST: {st}\r\n\r\n").encode()
-            s.sendto(msg, SSDP_ADDR)
+            s.sendto(msg, dest)
         while True:
             try:
-                data, _ = s.recvfrom(4096)
+                data, src = s.recvfrom(4096)
             except (socket.timeout, OSError):
                 break
+            if target and src[0] != target:
+                continue
             m = re.search(rb"(?im)^location:\s*(\S+)", data)
             if m:
                 loc = m.group(1).decode("ascii", "replace")
@@ -115,21 +121,25 @@ def local_ip_toward(host: str) -> str:
 
 
 class Gateway:
-    def __init__(self, location, service, url):
+    def __init__(self, location, service, url, client=None):
         self.location, self.service, self.url = location, service, url
-        self.local_ip = local_ip_toward(urllib.parse.urlsplit(url).hostname)
+        self.host = urllib.parse.urlsplit(url).hostname
+        # client = 전달받을 주소. 바깥 공유기에게는 이 PC 가 아니라 안쪽 공유기(의 바깥 주소)가 받는 쪽이다.
+        self.local_ip = client or local_ip_toward(self.host)
 
     @classmethod
-    def find(cls, timeout=2.5):
-        locations = discover(timeout)
+    def find(cls, timeout=2.5, target=None, client=None, guess=True):
+        locations = discover(timeout, target)
+        if target and guess and not locations:                  # SSDP 에 답하지 않는 공유기: 흔한 설명 주소를 직접
+            locations = [f"http://{target}:{port}{path}" for port, path in OUTER_GUESSES]
         if not locations:
             raise UPnPError("공유기를 찾지 못했습니다 (UPnP 가 꺼져 있거나 지원하지 않는 공유기)")
         last = None
         for loc in locations:
             try:
-                with urllib.request.urlopen(loc, timeout=4) as r:
+                with urllib.request.urlopen(loc, timeout=1.5 if target else 4) as r:
                     service, url = control_url(loc, r.read())
-                return cls(loc, service, url)
+                return cls(loc, service, url, client)
             except Exception as exc:  # noqa: BLE001
                 last = exc
         raise UPnPError(f"공유기 정보를 읽지 못했습니다: {last}")
@@ -236,14 +246,67 @@ def open_ports(ports, name="RTS-Arena") -> dict:
     except (UPnPError, OSError) as exc:
         ok = False
         lines.append(f"공유기 자동 설정 실패 — {exc}")
-    if external:
+    outer = None
+    if external and _private(external) and not _cgnat(external):
+        ok, outer = _open_outer(ports, name, external, lines) and ok, outer_address(external)
+    elif external:
         lines.append(f"공유기 외부 IP: {external}"
-                     + (" (사설 IP: 공유기가 두 겹이라 외부에서 접속할 수 없을 수 있음)" if _private(external) else ""))
+                     + (" (통신사 공유 주소: 외부에서 이 PC 로 직접 접속할 수 없음)" if _private(external) else ""))
         if _private(external):
             ok = False
     for line in lines:
         log.info("portmap: %s", line)
-    return {"ok": ok, "lines": lines, "external_ip": external}
+    return {"ok": ok, "lines": lines, "external_ip": external, "outer": outer}
+
+
+def outer_address(external: str) -> str:
+    """두 겹 공유기에서 바깥 공유기의 주소 (안쪽 공유기 바깥 주소와 같은 대역의 .1)."""
+    return external.rsplit(".", 1)[0] + ".1"
+
+
+def _open_outer(ports, name, external, lines) -> bool:
+    """공유기가 두 겹: 안쪽 공유기의 바깥 주소(external)가 사설 IP. 바깥 공유기에도 같은 포트를 연다
+    (바깥 공유기 → 안쪽 공유기 → 이 PC). 바깥 공유기가 보기에 요청한 쪽 = 안쪽 공유기라 그 주소로 전달을 건다."""
+    lines.append(f"공유기가 두 겹입니다: 안쪽 공유기의 바깥 주소 {external} (사설 IP)")
+    gw, last = None, None
+    for target, guess in ((outer_address(external), True), (external.rsplit(".", 1)[0] + ".254", False)):
+        try:
+            gw = Gateway.find(1.5, target=target, client=external, guess=guess)
+            break
+        except (UPnPError, OSError) as exc:
+            last = exc
+    manual = (f"바깥 공유기({outer_address(external)}) 설정에서 포트를 {external} 로 직접 열어야 합니다 "
+              "(포트포워딩 또는 DMZ). 안쪽 공유기만 열어서는 외부에서 들어오지 못합니다")
+    if gw is None:
+        lines.append(f"바깥 공유기 자동 설정 실패 — {last}. {manual}")
+        return False
+    ok = True
+    for proto, port in ports:
+        try:
+            gw.add(proto, port, f"{name} {proto} {port}")
+            _opened.append((gw, proto, port))
+            lines.append(f"바깥 공유기({gw.host}) {proto} {port} → {external}: 전달 설정됨 (UPnP)")
+        except (UPnPError, OSError) as exc:
+            ok = False
+            lines.append(f"바깥 공유기({gw.host}) {proto} {port}: 실패 — {exc}")
+    try:
+        ext2 = gw.external_ip()
+    except (UPnPError, OSError):
+        ext2 = ""
+    if ext2:
+        lines.append(f"바깥 공유기 외부 IP: {ext2}" + (" (사설 IP: 외부에서 접속할 수 없을 수 있음)" if _private(ext2) else ""))
+        ok = ok and not _private(ext2)
+    if not ok:
+        lines.append(manual)
+    return ok
+
+
+def _cgnat(ip: str) -> bool:
+    import ipaddress
+    try:
+        return ipaddress.ip_address(ip) in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return False
 
 
 def close_ports():

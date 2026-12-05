@@ -158,8 +158,15 @@ class Millennium(GameModule):
     # relay  = 서버 중계 (mmp2p): 포트를 열지 않아도 되지만 참가 뒤 참여자가 보이지 않는 문제가 남아 있다 (시험 중).
     # 방장과 참가자가 같은 방식이어야 한다.
     DIRECT_PORTS = [("TCP", 2560), ("UDP", 2560), ("TCP", 47624), ("UDP", 47624)]
-    portmap_failed_note = ("공유기 포트 자동 열기 실패: 공유기에서 TCP·UDP 2560 포트를 이 PC 로 열어야(포트포워딩) "
-                           "방 만들기·참가가 됩니다 (공유기가 없으면 무시)")
+    @property
+    def portmap_failed_note(self) -> str:
+        result = getattr(self, "portmap_result", None) or {}
+        outer, inner = result.get("outer"), result.get("external_ip")
+        if outer:                                         # 공유기 두 겹: 안쪽만 열어서는 안 된다 (2026-12-06 실제 사례)
+            return (f"공유기가 두 겹입니다: 바깥 공유기({outer}) 설정에서도 TCP·UDP 2560 을 {inner} 로 열어야(포트포워딩·DMZ) "
+                    "방 만들기·참가가 됩니다 — 어려우면 ⚙ 경기 연결 방식을 '서버 중계'로")
+        return ("공유기 포트 자동 열기 실패: 공유기에서 TCP·UDP 2560 포트를 이 PC 로 열어야(포트포워딩) "
+                "방 만들기·참가가 됩니다 (공유기가 없으면 무시)")
 
     def link(self) -> str:
         value = self.state.get("link") or self.catalog.get("link") or "direct"
