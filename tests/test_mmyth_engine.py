@@ -584,7 +584,7 @@ class LaunchTest(Home, unittest.TestCase):
 
     def test_launch_records_and_points_the_game_at_the_server(self):
         m, game, prepare, direct = self.launch({"stretch": True, "keys": "31=51", "link": "relay"}, resolution="2")
-        prepare.assert_called_once_with(self.game.resolve(), 2, False, None, True, False)
+        prepare.assert_called_once_with(self.game.resolve(), 2, False, None, True, False, False)
         args, kw = self.popen.call_args
         env = kw["env"]
         self.assertEqual((args[0], kw["cwd"]), ([str((self.game / "MMyth.Wide.exe").resolve())], str(self.game.resolve())))
@@ -609,8 +609,8 @@ class LaunchTest(Home, unittest.TestCase):
 
     def test_options_change_the_launch(self):
         m, game, prepare, _ = self.launch({"record": False, "community": False, "fullscreen": True, "hero_bar": False,
-                                           "music_volume": 25})
-        prepare.assert_called_once_with(self.game.resolve(), 3, True, None, False, False)
+                                           "music_volume": 25, "hud": "classic"})
+        prepare.assert_called_once_with(self.game.resolve(), 3, True, None, False, False, True)
         env = self.popen.call_args[1]["env"]
         self.assertEqual((env["MYTH_REPLAY_MODE"], env["MYTH_HERO_BAR"]), ("hud", "0"))
         self.assertNotIn("MYTH_HQNET_HOST", env)                                # 끄면 게임 원래 주소 그대로
@@ -619,6 +619,20 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertEqual((E.music_volume_file().read_text(), m.state["music_volume"]), ("50", 50))
         self.proc.code = 0
         game._thread.join(5)
+
+    def test_classic_hud_option(self):
+        m = module({"game_dir": str(self.game)})
+        self.assertEqual(m.hud(), "centered")                                    # 기본 = 개선된 HUD
+        self.assertIn("HUD 배치", [o["label"].split(" (")[0] for o in m.options()])
+        self.assertEqual(E.recipe_name(3, None, True), "Myth.LegacyWide075")
+        self.assertEqual(E.recipe_name(2, None, True), "Myth.LegacyHD075")
+        self.assertEqual(E.recipe_name(4, None, True), "Myth.LegacySvga075")
+        self.assertEqual(E.recipe_name(0, None, True), "Myth.PortableRecipe")
+        self.assertEqual(E.recipe_name(3, None, False), "Myth.WideRecipe")
+        self.assertEqual(E.recipe_name(3, E.recipe("Myth.WideRecipe")["OutputSHA256"], True), "Myth.WideRecipe")  # 리플레이는 기록 그대로
+        for mode, name in E.CLASSIC_HUD.items():                                 # 게임 규칙 같음: 다른 곳은 HUD 자리뿐
+            new, old = E.recipe(E.recipe_name(mode)), E.recipe(name)
+            self.assertEqual(new["Features"].keys(), old["Features"].keys())
 
     def test_custom_ports_and_running_game(self):
         m = module({"game_dir": str(self.game)}, {"lobby_port": 7000, "relay_port": 7001})

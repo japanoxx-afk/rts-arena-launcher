@@ -120,6 +120,10 @@ class Millennium(GameModule):
              "set": lambda v: self._set("fullscreen", v)},
             {"type": "check", "label": "화면 꽉 채우기 (검은 여백 없이 늘리기)", "value": s.get("stretch", False),
              "set": lambda v: self._set("stretch", v)},
+            {"type": "choice", "label": "HUD 배치 (800×600 이상 해상도)", "value": self.hud(),
+             "choices": [("centered", "개선된 HUD — 오른쪽 가운데, 빨간 막대는 아래 가운데 (기본)"),
+                         ("classic", "원본 HUD — 오른쪽 아래")],
+             "set": lambda v: self._set("hud", v)},
             {"type": "check", "label": "영웅 초상화 표시 (클릭하면 영웅 위치로 이동)", "value": s.get("hero_bar", True),
              "set": lambda v: self._set("hero_bar", v)},
             {"type": "check", "label": "전투 중 마우스를 게임 창 안에 가두기 (Alt+Tab으로 해제)",
@@ -136,6 +140,10 @@ class Millennium(GameModule):
             {"type": "action", "label": "단축키 설정", "run": self.edit_hotkeys},
             {"type": "action", "label": "원래 그래픽 복원", "run": self.restore_graphics},
         ]
+
+    def hud(self) -> str:
+        """HUD 배치: centered(기본, 개선) / classic(원본 오른쪽 아래). 리플레이는 기록한 배치 그대로 재생한다."""
+        return "classic" if self.state.get("hud") == "classic" else "centered"
 
     def _set(self, key, value):
         self.state[key] = value
@@ -286,7 +294,8 @@ class Millennium(GameModule):
                 raise NotReady("선택한 폴더의 게임이 이미 실행 중입니다.")
             mode = self._mode(resolution)
             exe = E.prepare(self.game_dir, mode, bool(s.get("fullscreen", False)), None,
-                            bool(s.get("stretch", False)), bool(s.get("single_cpu", False)))
+                            bool(s.get("stretch", False)), bool(s.get("single_cpu", False)),
+                            self.hud() == "classic")
             online = self.online(ip)
             self._directplay_warning()
             if s.get("record", True):
@@ -434,7 +443,7 @@ class Millennium(GameModule):
             online = repr(exc)
         out = [f"엔진: 천년의신화 런처 v{self.module_version()} ({info.get('source', '')})",
                f"설치 경로: {s.get('game_dir', '(없음)')}", f"인터넷 대전 서버: {online or '끔 (게임 원래 주소)'}",
-               "설정: " + json.dumps({k: s.get(k) for k in ("resolution", "fullscreen", "stretch", "hero_bar",
+               "설정: " + json.dumps({k: s.get(k) for k in ("resolution", "fullscreen", "stretch", "hud", "hero_bar",
                                                            "clip_cursor", "record", "community", "music_volume",
                                                            "keys")}, ensure_ascii=False),
                f"Windows DirectPlay: {'켜짐' if E.directplay_installed() else '꺼짐 (dpwsockx.dll 없음) — 멀티 경기 연결 불가'}",

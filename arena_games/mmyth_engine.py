@@ -219,8 +219,14 @@ def patch(source: bytes, r: dict) -> bytes:
     return bytes(result)
 
 
-def recipe_name(mode: int, replay_patch_hash=None) -> str:
+# 통합런처 설정 'HUD 배치' = 원래 배치(오른쪽 아래): 1000year 8a31d12 직전 실행본 = 0.7.5 레시피 (게임 규칙은 같아 멀티·리플레이 호환).
+CLASSIC_HUD = {2: "Myth.LegacyHD075", 3: "Myth.LegacyWide075", 4: "Myth.LegacySvga075"}
+
+
+def recipe_name(mode: int, replay_patch_hash=None, classic_hud=False) -> str:
     name = {4: "Myth.SvgaRecipe", 3: "Myth.WideRecipe", 2: "Myth.HDRecipe"}.get(mode, "Myth.PortableRecipe")
+    if classic_hud and replay_patch_hash is None:
+        name = CLASSIC_HUD.get(mode, name)
     for fits, digest, legacy in LEGACY:
         if replay_patch_hash == digest and fits(mode):
             name = legacy
@@ -264,12 +270,13 @@ def _backup_graphics(file: Path):
         absent.write_text("")
 
 
-def prepare(directory, mode: int, fullscreen: bool, replay_patch_hash=None, stretch=False, single_cpu=False) -> Path:
+def prepare(directory, mode: int, fullscreen: bool, replay_patch_hash=None, stretch=False, single_cpu=False,
+            classic_hud=False) -> Path:
     """원본 MMyth.exe 로 그 화면 모드의 실행 파일을 만들고 cnc-ddraw 를 놓는다. 돌려주는 값 = 실행 파일."""
     if mode < 0 or mode > 4:
         raise MythError("지원하지 않는 해상도 설정입니다.")
     directory, source = game_folder(directory)
-    patched = patch(source.read_bytes(), recipe(recipe_name(mode, replay_patch_hash)))
+    patched = patch(source.read_bytes(), recipe(recipe_name(mode, replay_patch_hash, classic_hud)))
     target = directory / target_name(mode)
     try:
         _replace(target, patched)
