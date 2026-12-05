@@ -83,6 +83,7 @@ class Chat:
     def __init__(self, url_fn, cid, nick_fn):
         self.url_fn, self.cid, self.nick_fn = url_fn, cid, nick_fn
         self.messages = []               # [{n, t, kind, nick, text, game, mine}]
+        self.users = None                # 접속 중인 사람들의 닉네임 (None = 서버가 아직 주지 않음, rtsarena 0.6.0+)
         self.room, self.last = "", None  # last = 마지막으로 읽은 번호 (None = 아직 한 번도 못 읽음)
         self.read = 0                    # 사용자가 본 마지막 번호
         self.version = 0                 # 글 목록이 바뀔 때마다 +1
@@ -123,6 +124,12 @@ class Chat:
         if not (isinstance(data, dict) and data.get("ok") and isinstance(data.get("messages"), list)):
             return
         with self._lock:
+            users = data.get("users")
+            if isinstance(users, list):
+                users = [str(u)[:40] for u in users if isinstance(u, str)][:600]
+                if users != self.users:
+                    self.users = users
+                    self.version += 1
             first = self.last is None
             if data.get("room") != self.room:                  # 서버가 다시 시작함 → 처음부터
                 self.room, self.messages, self.read = data.get("room", ""), [], 0

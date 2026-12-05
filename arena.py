@@ -96,7 +96,8 @@ class ArenaApp(tk.Tk):
         # 실시간 접속자 (통합런처 사용자 수 + 게임별 프리서버 접속자): 전적 사이트에 30초마다 알리고 받음
         self.presence = presence.Presence(self._presence_url, reporter.upload_token,
                                           presence.install_id(self.settings),
-                                          lambda: (self.current.id, list(self.running)))
+                                          lambda: (self.current.id, list(self.running)),
+                                          nick_fn=lambda: chatmod.nickname(self.settings))
         self.presence.start()
         # 배틀넷 서버 도메인(games.<id>.server_host)을 미리 풀어 둔다 (게임 실행 때 기다리지 않게)
         threading.Thread(target=lambda: [m.server_ip() for m in self.modules], name="resolve-servers",
@@ -1060,6 +1061,7 @@ class ArenaApp(tk.Tk):
         if new is None:
             return None
         nick = chatmod.set_nickname(self.settings, new)
+        self.presence.poke()                       # 접속자 목록의 닉네임도 바로 바뀌게
         self.status.set(f"닉네임을 '{nick}'(으)로 바꿨습니다.")
         return nick
 
@@ -1112,8 +1114,11 @@ class ChatWindow(tk.Toplevel):
         head = tk.Frame(self, bg=C["panel"], padx=16, pady=12)
         head.pack(fill="x")
         tk.Label(head, text="채팅", bg=C["panel"], fg=C["text"], font=font(14, "bold")).pack(side="left")
-        self.count = tk.Label(head, text="", bg=C["panel"], fg=C["green"], font=font(9, "bold"))
+        self.count = tk.Label(head, text="", bg=C["panel"], fg=C["green"], font=font(9, "bold"), cursor="hand2")
         self.count.pack(side="left", padx=10)
+        self.count.bind("<Button-1>", lambda e: self.show_users())
+        Tooltip(self.count, "누르면 접속 중인 사람들의 닉네임을 봅니다.")
+        self.users_window = None
         b = FlatButton(head, text="닉네임 다시 뽑기", command=self.reroll, size=9, weight="normal", padx=10, pady=4)
         b.pack(side="right")
         Tooltip(b, "무작위 닉네임을 새로 뽑습니다.")
@@ -1170,7 +1175,52 @@ class ChatWindow(tk.Toplevel):
 
     def reroll(self):
         chatmod.nickname(self.app.settings, new=True)
+        self.app.presence.poke()
         self._seen = -1
+
+    def show_users(self):
+        """'접속 중 N명' 을 누르면: 지금 통합런처를 켜 둔 사람들의 닉네임 목록 (열어 두면 계속 갱신)."""
+        if self.users_window is not None and self.users_window.winfo_exists():
+            self.users_window.lift()
+            return
+        self.chat.poke()
+        w = self.users_window = tk.Toplevel(self, bg=C["panel"])
+        w.title("접속 중인 사람")
+        w.transient(self)
+        w.geometry(f"{self.app.px(280)}x{self.app.px(380)}+{self.winfo_rootx() + self.app.px(40)}+{self.winfo_rooty() + self.app.px(60)}")
+        self.users_title = tk.Label(w, text="", bg=C["panel"], fg=C["text"], font=font(12, "bold"), anchor="w")
+        self.users_title.pack(fill="x", padx=14, pady=(12, 6))
+        frame = tk.Frame(w, bg=C["panel"])
+        frame.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        bar = ttk.Scrollbar(frame, orient="vertical", style="Arena.Vertical.TScrollbar")
+        self.users_list = tk.Listbox(frame, bg=C["card"], fg=C["text"], font=font(10), relief="flat", bd=0,
+                                     highlightthickness=0, activestyle="none", selectbackground=C["card"],
+                                     selectforeground=C["text"], yscrollcommand=bar.set)
+        bar.config(command=self.users_list.yview)
+        self.users_list.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        w.bind("<Escape>", lambda e: w.destroy())
+        self._fill_users()
+
+    def _fill_users(self):
+        if self.users_window is None or not self.users_window.winfo_exists():
+            return
+        users, me = self.chat.users, chatmod.nickname(self.app.settings)
+        box = self.users_list
+        top = box.yview()[0] if box.size() else 0
+        box.delete(0, "end")
+        if users is None:
+            self.users_title.config(text="접속 중인 사람")
+            box.insert("end", "접속자 목록을 아직 받지 못했습니다.")
+            box.insert("end", "(전적 사이트가 새 버전이어야 보입니다)")
+            return
+        n = self.app.presence.launcher_online()
+        self.users_title.config(text=f"접속 중인 사람 {n if n is not None else len(users)}명")
+        for i, name in enumerate(users):
+            box.insert("end", f"  {name}" + ("   (나)" if name == me else ""))
+            if name == me:
+                box.itemconfig(i, fg=C["gold"])
+        box.yview_moveto(top)
 
     def rename(self):
         """닉네임 직접 정하기 → settings.json (다시 켜도 그대로)."""
@@ -1220,6 +1270,7 @@ class ChatWindow(tk.Toplevel):
             self._seen = self.chat.version
             self.nick.config(text=chatmod.nickname(self.app.settings))
             self._render()
+            self._fill_users()
             self._note()
         if self.state() == "normal":
             self.chat.mark_read()

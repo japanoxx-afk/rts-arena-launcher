@@ -61,6 +61,14 @@ class PresenceTest(unittest.TestCase):
         p.stop()
         self.assertEqual(self.srv.got[-1][0], {"id": cid, "leave": True})
 
+    def test_nickname_goes_with_the_beat(self):
+        """채팅 창의 접속자 목록용: 하트비트에 채팅 닉네임(계정·PC 이름 아님)을 함께 보낸다."""
+        p = presence.Presence(lambda: self.url, lambda: "", "a" * 32, lambda: ("mmyth", []), nick_fn=lambda: "용감한 곰 12")
+        p.beat()
+        body = self.srv.got[0][0]
+        self.assertEqual(set(body), {"id", "game", "playing", "version", "nick"})
+        self.assertEqual(body["nick"], "용감한 곰 12")
+
     def test_no_server_shows_nothing(self):
         p = presence.Presence(lambda: "http://127.0.0.1:9/api/presence", lambda: "", "a" * 32, lambda: ("x", []))
         p.beat()

@@ -80,6 +80,18 @@ class ChatTest(unittest.TestCase):
         self.srv.shutdown()
         self.srv.server_close()
 
+    def test_online_users_come_with_the_messages(self):
+        base = {"ok": True, "room": "r1", "last": 0, "messages": []}
+        self.chat._merge(base)                                                  # 옛 전적 사이트: users 없음
+        self.assertIsNone(self.chat.users)
+        seen = self.chat.version
+        self.chat._merge({**base, "users": ["가", "나", 3]})
+        self.assertEqual(self.chat.users, ["가", "나"])
+        self.assertGreater(self.chat.version, seen)                             # 화면이 다시 그린다
+        seen = self.chat.version
+        self.chat._merge({**base, "users": ["가", "나"]})
+        self.assertEqual(self.chat.version, seen)                               # 같으면 그대로
+
     def test_nickname_can_be_edited_and_is_kept(self):
         first = C.nickname(self.settings)                                       # 처음엔 무작위
         self.assertEqual(C.set_nickname(self.settings, "  천년의\n 신화  "), "천년의 신화")
@@ -219,6 +231,7 @@ class WindowTest(unittest.TestCase):
 
         class P:
             launcher_online = staticmethod(lambda: 3)
+            poke = staticmethod(lambda: None)
         app.presence = P()
         self.addCleanup(lambda: tk.Toplevel.destroy(app))
         return app, arena

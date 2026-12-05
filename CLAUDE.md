@@ -331,7 +331,7 @@
 ## 실시간 접속자 (모든 게임 공통 — 새 게임도 똑같이)
 
 - 상단 `● 접속 중 N명` = 통합런처를 켜 둔 사람 수, 게임 아이콘 오른쪽 아래 `● n` / 게임 화면 `● 서버 접속 n명` = 그 게임 프리서버 접속자.
-- `arena_core/presence.py`: 30초마다 rtsarena `POST /api/presence` (익명 설치 ID·보고 있는 게임·실행 중 게임·버전만), 응답으로 접속자 수.
+- `arena_core/presence.py`: 30초마다 rtsarena `POST /api/presence` (익명 설치 ID·보고 있는 게임·실행 중 게임·버전·채팅 닉네임), 응답으로 접속자 수.
   닫을 때 leave. 서버가 없거나 실패하면 표시만 숨김. 주소 = `arena.json` 의 `presence_url` 또는 `site_url` + `/api/presence`.
 - 서버(rtsarena `arena/online.py`, `deploy/ONLINE.md`)가 각 게임 서버 상태 JSON(`<KEY>_ONLINE_URL`, 키 `online`)을 모아 준다.
 - **새 게임 추가 조건**: 게임 모듈에 `server_key`(= rtsarena 키) 지정 + 게임 서버가 `{"online": n}` JSON 을 주고 rtsarena 스택에
@@ -339,6 +339,7 @@
   현재: rhakmu→rakmu(server 0.9025 /online 필요, new-rakum PR #37), wanggeon→wanggun(/healthz sessions), cheonmyeong2→samchun(/healthz),
   iop→iop(iop 스택 /healthz 6308 — rtsarena 스택에 `IOP_ONLINE_URL` 이 있어야 보인다. rtsarena compose 기본값에 넣음, arena 0.3.0),
   mmyth→mmyth(mmyth 스택 /healthz 6113, rtsarena 0.5.0 `MMYTH_ONLINE_URL`).
+  ⚠ NAS 의 rtsarena 가 0.5.0 보다 옛 버전이면 `/api/online` 의 servers 에 mmyth 가 없어 천년의신화 접속자가 안 보인다 (2026-12-05 실제 확인).
 
 ## 채팅 (상단 `● 접속 중 N명 · 채팅` 을 누르면 열림, 2026-12-03 사용자 지시)
 
@@ -346,6 +347,9 @@
   글은 서버 메모리에 최근 200개만. 쓰려면 접속자(presence 하트비트를 보낸 익명 설치 ID)여야 한다. 계정·이름은 보내지 않는다.
 - 닉네임: 처음엔 무작위(`chat.nickname` — 형용사 + 동물 + 숫자), 채팅 창 [닉네임 바꾸기] 또는 상단 ⚙ 메뉴 `닉네임 바꾸기…`로 직접 정할 수 있다(`chat.set_nickname`, 16자 이하)
   · [닉네임 다시 뽑기]. settings.json `chat_nick` 에 저장돼 통합런처를 다시 켜도 그대로다 (2026-12-05 사용자 지시).
+- **접속자 닉네임 목록 (2026-12-05 사용자 지시)**: 채팅 창의 `● 접속 중 N명` 을 누르면 지금 통합런처를 켜 둔 사람들의 닉네임이 나온다
+  (`ChatWindow.show_users`). 런처가 하트비트에 닉네임을 함께 보내고, rtsarena 0.6.0 이 `/api/chat` 응답 `users` 로 돌려준다
+  (`Presence.nicks` — 닉네임을 안 보내는 옛 런처는 '이름 없음 n명'; 설치 ID·IP 는 내보내지 않는다). 옛 전적 사이트면 '아직 받지 못했습니다'.
 - 알림 글: `enter` = 통합런처에서 게임을 멀티로 실행했을 때 런처가 보냄 (`on_play`, action 이 `single` 이 아니면 — 새 게임도 자동),
   `room` = rtsarena 가 게임 서버 상태 JSON 의 `rooms` 가 늘어난 것을 보고 직접 남김 (게임 서버는 고칠 것 없음, 누가 만들었는지는 모름).
 - 채팅 창이 열려 있으면 3초, 아니면 12초마다 읽는다. 새 글 수는 상단 표시에, 트레이에 숨어 있을 때는 풍선 알림으로 (설정 `tray_notify`).

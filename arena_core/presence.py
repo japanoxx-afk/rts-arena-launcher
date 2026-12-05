@@ -33,8 +33,9 @@ def install_id(settings) -> str:
 
 
 class Presence:
-    def __init__(self, url_fn, token_fn, cid, state_fn, interval=INTERVAL):
+    def __init__(self, url_fn, token_fn, cid, state_fn, interval=INTERVAL, nick_fn=None):
         self.url_fn, self.token_fn, self.cid, self.state_fn = url_fn, token_fn, cid, state_fn
+        self.nick_fn = nick_fn             # 채팅 닉네임 (채팅 창의 접속자 목록에 보인다 — 계정·PC 이름이 아님)
         self.interval = interval
         self.latest = None                 # 마지막으로 받은 접속자 JSON (없으면 None = 표시 안 함)
         self.updated = 0.0
@@ -55,7 +56,10 @@ class Presence:
     def beat(self):
         game, playing = self.state_fn()
         try:
-            data = self._post({"id": self.cid, "game": game, "playing": list(playing), "version": ARENA_VERSION})
+            body = {"id": self.cid, "game": game, "playing": list(playing), "version": ARENA_VERSION}
+            if self.nick_fn:
+                body["nick"] = self.nick_fn()
+            data = self._post(body)
             if isinstance(data, dict) and data.get("ok"):
                 self.latest, self.updated = data, time.time()
         except Exception as exc:  # noqa: BLE001 — 서버가 없거나 끊기면 표시만 사라진다
