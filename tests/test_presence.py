@@ -84,3 +84,25 @@ class PresenceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SystemTrustTest(unittest.TestCase):
+    def test_only_on_windows(self):
+        from arena_core import net
+        self.assertFalse(net.use_system_trust(windows=False))
+
+    def test_windows_verifier_is_used(self):
+        """새 PC 에서 CERTIFICATE_VERIFY_FAILED 가 나지 않게 HTTPS 확인을 Windows(truststore)에 맡긴다 — 검사는 끄지 않는다."""
+        try:
+            import truststore
+        except ImportError:
+            self.skipTest("truststore 없음")
+        import ssl
+        from arena_core import net
+        try:
+            self.assertTrue(net.use_system_trust(windows=True))
+            ctx = ssl.create_default_context()
+            self.assertIsInstance(ctx, truststore.SSLContext)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        finally:
+            truststore.extract_from_ssl()

@@ -3,6 +3,8 @@ import hashlib
 import http.cookiejar
 import ipaddress
 import json
+import logging
+import os
 import re
 import socket
 import threading
@@ -14,6 +16,23 @@ from pathlib import Path
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RTS-Arena-Launcher"
 CHUNK = 1024 * 512
+
+
+def use_system_trust(windows=None) -> bool:
+    """HTTPS 인증서를 Windows 가 직접 확인하게 한다 (truststore — 프로세스 안의 모든 ssl 기본 설정에 적용).
+    Python 은 Windows 인증서 저장소에 '이미 들어 있는' 루트만 읽는다. Windows 는 루트·중간 인증서를 처음 필요할 때 내려받는데
+    (자동 루트 업데이트·AIA), Python 은 그 과정을 거치지 않아 새 PC 에서 'CERTIFICATE_VERIFY_FAILED unable to get issuer
+    certificate' 로 전적 사이트·에러리포트 서버에 못 붙었다 (2026-12-05 실제). Windows 의 확인을 쓰면 브라우저와 같이 붙는다.
+    검사를 끄지는 않는다. Windows 가 아니거나 truststore 가 없으면 그대로 둔다."""
+    if not (os.name == "nt" if windows is None else windows):
+        return False
+    try:
+        import truststore
+        truststore.inject_into_ssl()
+        return True
+    except Exception as exc:  # noqa: BLE001 — 없거나 실패하면 Python 기본 확인 그대로
+        logging.getLogger("arena").warning("system trust store unavailable: %r", exc)
+        return False
 
 
 class DownloadError(Exception):

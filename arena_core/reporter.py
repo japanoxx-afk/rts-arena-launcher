@@ -14,6 +14,8 @@ import logging
 import logging.handlers
 import platform
 import sys
+import time
+from pathlib import Path
 import urllib.error
 import urllib.request
 
@@ -137,6 +139,20 @@ def preview_text(report: dict) -> str:
     return "\n".join(lines)
 
 
+def save_unsent(report: dict, folder=None):
+    """보내지 못한 리포트를 다운로드 폴더에 파일로 남긴다 (서버에 못 붙는 PC 도 디스코드로 전할 수 있게). 실패하면 None."""
+    try:
+        folder = Path(folder) if folder else Path.home() / "Downloads"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / time.strftime("RTS-Arena-error-report-%Y%m%d-%H%M%S.json")
+        path.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+        log.info("unsent report saved: %s", path)
+        return path
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not save unsent report: %r", exc)
+        return None
+
+
 def send(report: dict, url: str = DEFAULT_REPORT_URL, token: str | None = None, timeout=30) -> str:
     """보내고 리포트 번호를 돌려준다. 실패하면 RuntimeError (사용자에게 보여 줄 문장)."""
     body = json.dumps(report, ensure_ascii=False).encode("utf-8")
@@ -157,7 +173,9 @@ def send(report: dict, url: str = DEFAULT_REPORT_URL, token: str | None = None, 
             msg = "서버가 토큰을 요구하는 예전 버전입니다 (NAS 의 전적 사이트 업데이트 필요)."
         raise RuntimeError(f"에러리포트를 보내지 못했습니다 (HTTP {e.code}). {msg}".strip())
     except (urllib.error.URLError, OSError) as e:
-        raise RuntimeError(f"에러리포트 서버에 연결할 수 없습니다: {getattr(e, 'reason', e)}")
+        saved = save_unsent(report)
+        raise RuntimeError(f"에러리포트 서버에 연결할 수 없습니다: {getattr(e, 'reason', e)}"
+                           + (f"\n\n리포트를 파일로 저장했습니다 — 디스코드에 이 파일을 올려 주세요:\n{saved}" if saved else ""))
     if not res.get("ok"):
         raise RuntimeError(res.get("message") or "에러리포트를 보내지 못했습니다.")
     log.info("report sent: %s", res.get("id"))

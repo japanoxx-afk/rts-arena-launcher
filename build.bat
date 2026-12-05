@@ -7,7 +7,7 @@ set "PY=python"
 where python >nul 2>&1 || set "PY=py"
 
 echo [0/3] Installing build tools (pyinstaller, sv-ttk, ziglang, pillow, pefile)...
-%PY% -m pip install --quiet pyinstaller sv-ttk ziglang pillow pefile
+%PY% -m pip install --quiet pyinstaller sv-ttk ziglang pillow pefile truststore
 echo       Building TaejoWanggeon hole punching DLL...
 %PY% arena_games\wanggun_p2p\build.py
 if errorlevel 1 (

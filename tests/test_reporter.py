@@ -138,8 +138,15 @@ class ReporterTest(unittest.TestCase):
             reporter.send(r, self.url + "/api/reports", token="bad")
         with self.assertRaisesRegex(RuntimeError, "NAS 업데이트"):
             reporter.send(r, self.url + "/missing", token="tok")
-        with self.assertRaisesRegex(RuntimeError, "연결할 수 없습니다"):
-            reporter.send(r, "http://127.0.0.1:9/api/reports", token="tok", timeout=2)
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
+            with self.assertRaisesRegex(RuntimeError, "연결할 수 없습니다(.|\n)*파일로 저장"):
+                reporter.send(r, "http://127.0.0.1:9/api/reports", token="tok", timeout=2)
+            saved = list((Path(home) / "Downloads").glob("RTS-Arena-error-report-*.json"))   # 못 보낸 리포트는 파일로
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(json.loads(saved[0].read_text(encoding="utf-8"))["kind"], r["kind"])
 
 
 if __name__ == "__main__":

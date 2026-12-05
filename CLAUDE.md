@@ -339,8 +339,11 @@
 
 ## 에러리포트
 
+- **HTTPS 확인은 Windows 가 한다** (`net.use_system_trust` = truststore, `arena.main` 맨 앞 — 2026-12-05 다른 PC 에서 `CERTIFICATE_VERIFY_FAILED unable to get issuer certificate`).
+  Python 은 Windows 저장소에 이미 있는 루트만 읽고, Windows 가 필요할 때 내려받는 루트·중간 인증서(자동 루트 업데이트·AIA)는 못 쓴다. 검사를 끄지 않는다.
+  빌드 의존성 `truststore` (release.yml·build.bat), self-test 가 exe 안에 있는지 확인.
 - `arena_core/reporter.py`: 리포트 만들기·보내기. 서버 = rtsarena `POST /api/reports` (X-Arena-Token = 업로드 토큰),
-  주소는 `arena.json` 의 `report_url`. 로그: `%LOCALAPPDATA%\RTS-Arena\arena.log`.
+  주소는 `arena.json` 의 `report_url`. 서버에 못 붙으면 리포트를 `다운로드\RTS-Arena-error-report-<시각>.json` 으로 저장하고 알린다 (`save_unsent`). 로그: `%LOCALAPPDATA%\RTS-Arena\arena.log`.
 - 게임 모듈은 `report_sections()` 로 진단 정보를 넣는다 (라크무 = 라크무 런처 `diag_report.build_report`).
   새 게임도 같은 방식으로 진단 정보를 제공한다. 비밀번호·토큰은 넣지 않는다.
 - 리포트 창: 문제 종류(게임 중 튕김·무승부 / 방 입장 튕김 / 실행 오류 / 기타) + **첨부할 경기 리플레이**(기본 = 최근 경기).

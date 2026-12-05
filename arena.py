@@ -1604,6 +1604,8 @@ def self_test(out_path):
                 result["lobby_host"] = False
         result["rkp2p"] = bool(result["rkp2p"] and result["lobby_host"])
         result["notes"] = bool(L.NOTES)
+        import truststore  # noqa: F401 — HTTPS 를 Windows 가 확인하게 하는 모듈이 exe 에 들어 있는가
+        result["truststore"] = True
         result["ok"] = (result["engine"] == L.APP_VERSION and result["viewport"] == 10 and result["minimap"] == 1
                         and result["cnc_ddraw"] and result["rkp2p"] and result["notes"]
                         and result["game_1000d"] is not False)
@@ -1693,6 +1695,8 @@ def self_test(out_path):
 
 
 def main():
+    from arena_core import net as _net
+    _net.use_system_trust()           # HTTPS 인증서는 Windows 가 확인 (새 PC 의 CERTIFICATE_VERIFY_FAILED)
     if len(sys.argv) > 1 and sys.argv[1] == "--samchun-replay":
         # 삼국지천명2 리플레이 엔진 (원래 samchun-replay-engine.exe) — 통합런처가 기록·재생·검사 때 이 exe 로 띄운다
         from arena_games import samchun_engine
