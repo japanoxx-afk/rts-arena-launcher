@@ -1,6 +1,6 @@
 # mmyth_core — 천년의신화 런처 소스 복사본
 
-- 원본: japanoxx-afk/1000year@3c6f197f6a080c6343632eebb7521739862ba66c (천년의신화 런처 v0.7.5)
+- 원본: japanoxx-afk/1000year@35331862c4ff6155f8bcb1023c2f023389c24105 (천년의신화 런처 v0.7.5)
 - `tools/sync_mmyth.py` 가 만든다. **직접 고치지 않는다** (다음 동기화 때 덮어써짐).
 - src/: C# 원본. `arena_games/mmyth_engine.py`·`mmyth.py` 에 이식
 - native/: 게임 엔진 MythReplay.dll 소스. 빌드 때 `tools/build_mmyth_engine.py` 로 컴파일

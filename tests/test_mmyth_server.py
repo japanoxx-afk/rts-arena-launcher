@@ -497,7 +497,7 @@ class RelayTest(unittest.TestCase):
         self.udp(host, 2350)                                            # DirectPlay 를 연 게임만 받는다
         joiner["sock"].sendall(b"ENUM 127.0.0.1 3400b0fa\n")
         self.assertEqual(host["reader"].readline().decode().split(), ["ENUM", joiner["vip"], "3400b0fa"])
-        self.assertEqual(joiner["reader"].readline().decode().split(), ["ENUMR", "127.0.0.1", "1"])
+        self.assertEqual(joiner["reader"].readline().decode().split(), ["ENUMR", "127.0.0.1", "1", host["vip"]])   # 방장의 가상 IP 도 (1.9)
         joiner["sock"].sendall(b"ENUM 9.9.9.9 3400b0fa\nPING\n")       # 그 주소에 아무도 없으면 아무에게도 안 간다
         self.assertEqual(joiner["reader"].readline().decode().split(), ["ENUMR", "9.9.9.9", "0"])   # → 게임이 직접 보낸다
         self.assertEqual(joiner["reader"].readline().strip(), b"PONG")

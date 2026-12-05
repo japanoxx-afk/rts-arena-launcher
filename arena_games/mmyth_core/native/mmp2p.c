@@ -74,7 +74,7 @@ static unsigned char g_key[4];
 static struct { u_short local_port; struct sockaddr_in peer; DWORD tick; } g_incoming[MAX_PEERS];
 
 /* 방 찾기: 마지막으로 물어본 주소와 서버의 답 (0 = 기다리는 중, 1 = 중계를 쓰는 게임이 있다, 2 = 없다 → 직접) */
-static u_long g_enum_ip;
+static u_long g_enum_ip, g_enum_vip;             /* g_enum_vip = 그 주소에서 중계에 붙은 게임(방장)의 가상 IP (서버 1.9+) */
 static volatile LONG g_enum_state;
 static HANDLE g_enum_event;
 static char g_enum_data[1024];
@@ -336,9 +336,10 @@ static DWORD WINAPI control_thread(LPVOID arg)
                 if (t) CloseHandle(t);
             }
         } else if (!strncmp(line, "ENUMR ", 6)) {
-            char ip[64];
+            char ip[64], vip[64] = "";
             int count = 0;
-            if (sscanf(line + 6, "%63s %d", ip, &count) == 2 && inet_addr(ip) == g_enum_ip) {
+            if (sscanf(line + 6, "%63s %d %63s", ip, &count, vip) >= 2 && inet_addr(ip) == g_enum_ip) {
+                if (count && vip[0] && is_vip(inet_addr(vip))) g_enum_vip = inet_addr(vip);
                 char data[sizeof g_enum_data];
                 int n;
                 EnterCriticalSection(&g_cs);
@@ -605,7 +606,7 @@ static int WINAPI h_bind(SOCKET s, const struct sockaddr *addr, int len)
 static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
 {
     const struct sockaddr_in *to = (const void *)name;
-    struct sockaddr_in me;
+    struct sockaddr_in me, redirected;
     char line[200], a[32];
     int nonblocking = 0, n = sizeof me, r, err = 0;
     sock_t *e;
@@ -620,6 +621,21 @@ static int WINAPI h_connect(SOCKET s, const struct sockaddr *name, int len)
         if (g_enum_state == 2) return connect(s, name, len);
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
+    }
+    if (!is_vip(to->sin_addr.s_addr) && g_enum_ip && to->sin_addr.s_addr == g_enum_ip) {
+        /* 방장의 공인 주소:게임 포트로 바로 가는 연결 (게임이 방 목록에서 받은 주소). 직접 닿으면 방장은 나를 공인 주소로,
+         * 중계로는 가상 IP 로 알게 되어 참가가 끝나지 않는다 (2026-12-06: 방에는 들어가는데 참여자가 안 보임) → 중계로 돌린다. */
+        static volatile LONG told;
+        if (!g_enum_state) WaitForSingleObject(g_enum_event, 700);
+        if (g_enum_state == 1 && g_enum_vip) {
+            char a[32], b[32];
+            redirected = *to;
+            redirected.sin_addr.s_addr = g_enum_vip;
+            if (InterlockedIncrement(&told) <= 5)
+                say("connect %s:%u → 방장의 가상 IP %s 로 돌림 (중계)", ip_text(to->sin_addr.s_addr, a), ntohs(to->sin_port),
+                    ip_text(g_enum_vip, b));
+            to = &redirected;
+        }
     }
     if (!is_vip(to->sin_addr.s_addr)) {
         outside("connect", to->sin_addr.s_addr, to->sin_port);
@@ -747,6 +763,8 @@ static int WINAPI h_sendto(SOCKET s, const char *buf, int n, int flags, const st
             say("ENUM → %s (%d바이트)", a, n);
             return n;
         }
+        if (!is_vip(ip) && g_enum_ip && ip == g_enum_ip && g_enum_state == 1 && g_enum_vip)
+            ip = g_enum_vip;                     /* 방장의 공인 주소로 가는 UDP 도 중계로 */
         if (is_vip(ip)) {
             char stack[1600], *p = n + 16 <= (int)sizeof stack ? stack : HeapAlloc(GetProcessHeap(), 0, n + 16);
             struct sockaddr_in me;

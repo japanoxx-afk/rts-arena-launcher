@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.8"
+VERSION = "1.9"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -668,7 +668,14 @@ class Lobby:
 
     def back_to_lobby(self, s, data):
         """21: 방 취소 또는 경기 뒤 복귀 (돌아올 때까지 3초마다 다시 보낸다) → 73 00 을 받아야 로비로 돌아간다."""
+        was = s.game
         self.leave_game(s)
+        if was is not None:
+            # 방에서 돌아온 게임은 방 목록을 비운 채로 로비를 다시 그린다 → 남아 있는 방을 다시 알려 준다
+            # (2026-12-06: 참가자가 방을 나오면 방장이 지우지 않은 방이 목록에서 사라져 보였다)
+            s.send(0x75, self.game_list())
+            s.send(0x08, self.counts())
+            LOG.info("ROOM %s: %s 나감 (%s)", was.name, s.name, "방장 — 방 닫힘" if was.host is s else "참가자")
         s.send(0x73, b"\0")
 
     def resync_games(self, s, data):
@@ -786,7 +793,9 @@ class Relay(asyncio.DatagramProtocol):
                         other.tell(f"ENUM {client.vip} {words[2]}")
                     if not targets:
                         self.stats["enum_misses"] += 1
-                    client.tell(f"ENUMR {words[1]} {len(targets)}")   # 0 = 그 주소에 중계를 쓰는 게임이 없다 → 게임이 직접 보낸다
+                    # 0 = 그 주소에 중계를 쓰는 게임이 없다 → 게임이 직접 보낸다. 있으면 그 게임의 가상 IP 도 알려 준다 (1.9):
+                    # DirectPlay 는 방장의 공인 주소:게임 포트로도 바로 접속한다 → 게임 쪽이 그 연결을 가상 IP(중계)로 돌린다.
+                    client.tell(f"ENUMR {words[1]} {len(targets)}" + (f" {targets[0].vip}" if targets else ""))
         finally:
             for table, key in ((self.clients, client.vip), (self.by_token, client.token), (self.by_key, client.key)):
                 table.pop(key, None)
