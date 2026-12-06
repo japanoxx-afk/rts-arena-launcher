@@ -1202,7 +1202,7 @@ class ChatWindow(tk.Toplevel):
                               relief="flat", font=font(11), highlightthickness=1, highlightbackground=C["line"],
                               highlightcolor=C["blue"])
         self.entry.pack(side="left", fill="x", expand=True, ipady=6)
-        self.entry.bind("<Return>", lambda e: self.send())
+        self.entry.bind("<Return>", lambda e: self._mention_complete() if self._popup is not None else self.send())
         self.var.trace_add("write", lambda *a: len(self.var.get()) > chatmod.MAX_TEXT
                            and self.var.set(self.var.get()[:chatmod.MAX_TEXT]))
 
@@ -1220,7 +1220,8 @@ class ChatWindow(tk.Toplevel):
         self.text.tag_configure("me", foreground=C["green"], font=font(10, "bold"))
         self.text.tag_configure("enter", foreground=C["gold"])
         self.text.tag_configure("room", foreground=C["green"])
-        self.text.tag_configure("mention", foreground=C["gold"], font=font(10, "bold"))
+        self.text.tag_configure("tag", foreground=C["blue_hi"], font=font(10, "bold"))
+        self.text.tag_configure("tag_me", foreground="#1a1a1a", background=C["gold"], font=font(10, "bold"))
         self.text.tag_configure("empty", foreground=C["dim"], justify="center", spacing1=40)
 
         self._seen = -1
@@ -1228,9 +1229,117 @@ class ChatWindow(tk.Toplevel):
         self.chat.active = True
         self.chat.poke()
         self.protocol("WM_DELETE_WINDOW", self.close)
-        self.bind("<Escape>", lambda e: self.close())
+        self.bind("<Escape>", self._escape)
+        self._popup = None                                  # '@' 를 치면 뜨는 접속자 고르기 목록
+        self.entry.bind("<KeyRelease>", self._mention_key, add="+")
+        self.entry.bind("<Tab>", self._mention_complete)
+        self.entry.bind("<Down>", lambda e: self._mention_move(1))
+        self.entry.bind("<Up>", lambda e: self._mention_move(-1))
+        self.entry.bind("<FocusOut>", lambda e: self.after(150, self._mention_close_if_unfocused))
+        self.bind("<Configure>", lambda e: self._mention_close(), add="+")
         self.entry.focus_set()
         self._tick()
+
+    def _escape(self, _event=None):
+        """Esc: 열린 것부터 하나씩 닫는다 — @목록 → 접속자 목록 → 채팅 창 (2026-12-06 사용자 지시)."""
+        if self._popup is not None:
+            self._mention_close()
+        elif self.users_window is not None and self.users_window.winfo_exists():
+            self.users_window.destroy()
+            self.users_window = None
+            self.entry.focus_set()
+        else:
+            self.close()
+        return "break"
+
+    # ── '@' 자동 완성 ─────────────────────────────────────
+    def _mention_query(self):
+        """입력 칸 커서 앞의 '@검색어' → (시작 위치, 검색어) 또는 None."""
+        text, cur = self.var.get(), self.entry.index("insert")
+        at = text.rfind("@", 0, cur)
+        if at < 0 or (at > 0 and not text[at - 1].isspace()):
+            return None
+        return at, text[at + 1:cur]
+
+    def _mention_key(self, event):
+        if event.keysym in ("Up", "Down", "Tab", "Return", "Escape", "Shift_L", "Shift_R"):
+            return
+        q = self._mention_query()
+        if q is None:
+            return self._mention_close()
+        names = chatmod.complete_candidates(self.chat.users or [], q[1], chatmod.nickname(self.app.settings))
+        if not names:
+            return self._mention_close()
+        self._mention_show(names)
+
+    def _mention_show(self, names):
+        if self._popup is None:
+            p = self._popup = tk.Toplevel(self, bg=C["line"])
+            p.overrideredirect(True)
+            p.attributes("-topmost", True)
+            self._popup_list = tk.Listbox(p, bg=C["card"], fg=C["text"], font=font(10), relief="flat", bd=0,
+                                          highlightthickness=0, activestyle="none", selectbackground=C["blue"],
+                                          selectforeground="#ffffff", exportselection=False)
+            self._popup_list.pack(fill="both", expand=True, padx=1, pady=1)
+            self._popup_list.bind("<ButtonRelease-1>", lambda e: self._mention_complete())
+        box = self._popup_list
+        old = box.get(box.curselection()[0]) if box.curselection() else None
+        box.delete(0, "end")
+        for n in names[:8]:
+            box.insert("end", n)
+        i = names.index(old) if old in names[:8] else 0
+        box.selection_set(i)
+        box.see(i)
+        rows = min(len(names), 8)
+        h = self.app.px(22) * rows + 4
+        x = self.entry.winfo_rootx()
+        y = self.entry.winfo_rooty() - h - 2
+        self._popup.geometry(f"{max(self.app.px(200), 120)}x{h}+{x}+{y}")
+        box.config(height=rows)
+
+    def _mention_move(self, step):
+        if self._popup is None:
+            return None
+        box = self._popup_list
+        cur = box.curselection()
+        i = max(0, min(box.size() - 1, (cur[0] if cur else 0) + step))
+        box.selection_clear(0, "end")
+        box.selection_set(i)
+        box.see(i)
+        return "break"
+
+    def _mention_complete(self, _event=None):
+        """Tab·Enter·클릭: 고른 닉네임으로 '@검색어' 를 채운다. 목록이 없으면 Tab 은 그대로 둔다."""
+        if self._popup is None:
+            return None if _event is None or getattr(_event, "keysym", "") != "Tab" else "break"
+        box = self._popup_list
+        cur = box.curselection()
+        q = self._mention_query()
+        if not cur or q is None:
+            self._mention_close()
+            return "break"
+        name, (at, query) = box.get(cur[0]), q
+        text = self.var.get()
+        end = at + 1 + len(query)
+        rest = text[end:]
+        self.var.set(text[:at] + "@" + name + " " + rest.lstrip(" "))
+        self.entry.icursor(at + len(name) + 2)
+        self._mention_close()
+        self.entry.focus_set()
+        return "break"
+
+    def _mention_close(self):
+        if self._popup is not None:
+            self._popup.destroy()
+            self._popup = None
+
+    def _mention_close_if_unfocused(self):
+        try:
+            focus = self.focus_get()
+        except (tk.TclError, KeyError):
+            focus = None
+        if self._popup is not None and focus is not self.entry and focus is not getattr(self, "_popup_list", None):
+            self._mention_close()
 
     def close(self):
         self.chat.active = False
@@ -1264,7 +1373,7 @@ class ChatWindow(tk.Toplevel):
         self.users_list.pack(side="left", fill="both", expand=True)
         self.users_list.bind("<Double-Button-1>", self._call_user)
         bar.pack(side="right", fill="y")
-        w.bind("<Escape>", lambda e: w.destroy())
+        w.bind("<Escape>", lambda e: self._escape())
         self._fill_users()
 
     def _fill_users(self):
@@ -1366,8 +1475,15 @@ class ChatWindow(tk.Toplevel):
             t.insert("end", time.strftime("%H:%M  ", time.localtime(m["t"])), "time")
             if m["kind"] == "chat":
                 t.insert("end", m["nick"], "me" if m["mine"] else "nick")
-                called = not m["mine"] and chatmod.mentions(m["text"], chatmod.nickname(self.app.settings))
-                t.insert("end", "  " + m["text"] + "\n", "mention" if called else ())
+                t.insert("end", "  ")
+                me = chatmod.nickname(self.app.settings)
+                pos, text = 0, m["text"]
+                for start, end, name in chatmod.tag_spans(text, list(self.chat.users or []) + [me]):
+                    t.insert("end", text[pos:start])
+                    # @멘션 강조: 나를 부른 것은 금색, 다른 사람을 부른 것은 파란색 (2026-12-06 사용자 지시)
+                    t.insert("end", text[start:end], "tag_me" if name.lower() == me.lower() and not m["mine"] else "tag")
+                    pos = end
+                t.insert("end", text[pos:] + "\n")
             else:
                 t.insert("end", ("▶ " if m["kind"] == "enter" else "★ ") + m["text"] + "\n",
                          "enter" if m["kind"] == "enter" else "room")

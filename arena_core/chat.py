@@ -42,6 +42,35 @@ def mentions(text: str, nick: str) -> bool:
     return bool(nick) and ("@" + nick) in str(text or "").lower()
 
 
+def tag_spans(text: str, names) -> list:
+    """글에서 '@닉네임' 부분의 (시작, 끝, 닉네임) — 아는 닉네임(접속자·나) 중 긴 것부터 맞춘다 ('@용감한 곰 12').
+    아는 이름에 없는 '@단어' 는 공백 앞까지를 태그로 본다."""
+    text, low = str(text or ""), str(text or "").lower()
+    known = sorted({str(n).strip() for n in names or () if str(n).strip()}, key=len, reverse=True)
+    spans, i = [], low.find("@")
+    while i >= 0:
+        hit = next((n for n in known if low.startswith("@" + n.lower(), i)), None)
+        if hit is None:
+            end = i + 1
+            while end < len(text) and not text[end].isspace() and text[end] != "@":
+                end += 1
+            if end > i + 1:
+                spans.append((i, end, text[i + 1:end]))
+        else:
+            end = i + 1 + len(hit)
+            spans.append((i, end, hit))
+        i = low.find("@", max(end, i + 1))
+    return spans
+
+
+def complete_candidates(names, query: str, me: str = "") -> list:
+    """'@' 뒤에 친 글자로 시작하는 접속자 닉네임 (대소문자 무시, 나는 뺌, 앞에서 맞는 것 먼저·가나다순)."""
+    q = str(query or "").lower()
+    out = [n for n in names or () if n and n != me and n.lower().startswith(q)]
+    out += [n for n in names or () if n and n != me and q and q in n.lower() and n not in out]
+    return out
+
+
 def nickname(settings, new=False) -> str:
     """이 PC 의 채팅 닉네임 (처음 한 번 무작위로 만들어 settings.json 에 둔다 — 그 뒤로는
     런처를 다시 켜도 그대로. 사용자가 set_nickname 으로 바꿀 수 있고, new=True 면 다시 뽑는다)."""

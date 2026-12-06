@@ -326,6 +326,54 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(labels[-1], "종료")
         app.show_from_tray()
 
+    def test_escape_order_and_at_completion(self):
+        """Esc 는 접속자 목록 → 채팅 창 순서로, '@' 는 접속자 고르기·Tab 채우기, 태그는 @이름만 강조 (2026-12-06)."""
+        app, arena = self.make_app()
+        app.settings["chat_nick"] = "나"
+        app.chat = C.Chat(lambda: "http://127.0.0.1:9/api/chat", ME, lambda: C.nickname(app.settings))
+        app.chat.users = ["나", "용감한 곰 12", "용사", "Bob"]
+        app.update()
+        app.open_chat()
+        w = app.chat_window
+        w.update()
+        w.show_users()
+        w.update()
+        self.assertIsNotNone(w.users_window)
+        w._escape()                                          # 1번째 Esc = 접속자 목록만
+        self.assertIsNone(w.users_window)
+        self.assertIs(app.chat_window, w)
+        # '@용' → 두 사람, Tab = 첫 사람으로 채움
+        w.var.set("안녕 @용")
+        w.entry.icursor("end")
+        w._mention_key(type("E", (), {"keysym": "ae"})())
+        self.assertIsNotNone(w._popup)
+        self.assertEqual(list(w._popup_list.get(0, "end")), ["용감한 곰 12", "용사"])
+        w._mention_move(1)
+        self.assertEqual(w._mention_complete(type("E", (), {"keysym": "Tab"})()), "break")
+        self.assertEqual(w.var.get(), "안녕 @용사 ")
+        self.assertIsNone(w._popup)
+        w.var.set("@zz")
+        w.entry.icursor("end")
+        w._mention_key(type("E", (), {"keysym": "z"})())
+        self.assertIsNone(w._popup)                          # 맞는 사람 없음 → 목록 없음
+        w.var.set("@b")
+        w.entry.icursor("end")
+        w._mention_key(type("E", (), {"keysym": "b"})())
+        self.assertIsNotNone(w._popup)
+        w._escape()                                          # 목록이 열려 있으면 Esc 는 목록만
+        self.assertIsNone(w._popup)
+        self.assertIs(app.chat_window, w)
+        # 강조: '@나' 는 tag_me, '@Bob' 은 tag — 나머지 글은 강조 없음
+        app.chat.messages = [{"n": 1, "t": 1700000000, "kind": "chat", "nick": "Bob", "text": "@나 하고 @Bob 한 판",
+                              "game": "", "mine": False}]
+        w._render()
+        tagged = {w.text.get(*r) for r in zip(*[iter(w.text.tag_ranges("tag_me"))] * 2)}
+        self.assertEqual(tagged, {"@나"})
+        tagged = {w.text.get(*r) for r in zip(*[iter(w.text.tag_ranges("tag"))] * 2)}
+        self.assertEqual(tagged, {"@Bob"})
+        w._escape()                                          # 남은 것이 없으면 채팅 창을 닫는다
+        self.assertIsNone(app.chat_window)
+
 
 class TrayTest(unittest.TestCase):
     def test_off_outside_windows(self):
@@ -383,6 +431,16 @@ class MentionTest(unittest.TestCase):
         self.assertTrue(c.mentions("hi @Bob", "bob"))
         self.assertFalse(c.mentions("용감한 곰 12 한 판", "용감한 곰 12"))
         self.assertFalse(c.mentions("@아무개", ""))
+
+    def test_tag_spans_and_candidates(self):
+        from arena_core import chat as c
+        text = "@용감한 곰 12 하고 @bob, 그리고 @모르는사람 메일@주소"
+        spans = c.tag_spans(text, ["용감한 곰 12", "용감한", "Bob"])
+        self.assertEqual([text[a:b] for a, b, _ in spans], ["@용감한 곰 12", "@bob", "@모르는사람", "@주소"])
+        self.assertEqual(spans[1][2], "Bob")
+        self.assertEqual(c.tag_spans("그냥 @ 글", []), [])
+        self.assertEqual(c.complete_candidates(["나", "bob", "Bobby", "abob"], "Bo", "나"), ["bob", "Bobby", "abob"])
+        self.assertEqual(c.complete_candidates(["나", "가", "다"], "", "나"), ["가", "다"])
 
     def test_notify_even_when_window_is_open(self):
         from types import SimpleNamespace
