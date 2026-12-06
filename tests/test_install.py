@@ -8,6 +8,7 @@ import unittest
 import os
 import zipfile
 from pathlib import Path
+os.environ.setdefault("ARENA_TEST_FILE_URLS", "1")   # 시험은 file:// 로 받기를 흉내 (unittest 로 돌 때도 — conftest 는 pytest 만)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
