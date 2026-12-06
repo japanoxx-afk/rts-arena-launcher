@@ -238,6 +238,39 @@ def recipe_name(mode: int, replay_patch_hash=None, classic_hud=False) -> str:
     return name
 
 
+# 같은 게임 규칙(시뮬레이션)의 실행본 묶음 — 화면 크기·HUD 만 다르다. 0.6.12 부터 원본·내부 해상도 모두 같은 집결지·채집·생성 규칙이고
+# 다른 해상도로 기록한 리플레이도 끝까지 같은 상태로 재생된다 (1000year analysis/SYNC.md — 실제 게임 6,880프레임 확인,
+# 재생 때 미니맵 기준점은 각 실행본이 다시 잡음). 그래서 리플레이는 보는 사람이 고른 해상도로 재생한다 (2026-12-06 사용자 지시).
+# 키 = 모드(0·1 은 같은 원본 실행본, 화면 배율만 다름). 0.6.11 이전 원본·0.6.0 넓은 화면은 규칙이 달라 기록 그대로만.
+RULE_SETS = [
+    {"current": {1: "Myth.PortableRecipe", 2: "Myth.HDRecipe", 3: "Myth.WideRecipe", 4: "Myth.SvgaRecipe"},
+     "classic": dict(CLASSIC_HUD),
+     "members": ("Myth.PortableRecipe", "Myth.HDRecipe", "Myth.WideRecipe", "Myth.SvgaRecipe",
+                 "Myth.LegacyHD075", "Myth.LegacyWide075", "Myth.LegacySvga075",
+                 "Myth.LegacyHD075H", "Myth.LegacyWide075H", "Myth.LegacySvga075H")},
+    {"current": {1: "Myth.LegacyPortable071", 2: "Myth.LegacyHD071", 3: "Myth.LegacyWide071", 4: "Myth.LegacySvga071"},
+     "members": ("Myth.LegacyPortable071", "Myth.LegacyHD071", "Myth.LegacyWide071", "Myth.LegacySvga071")},
+    {"current": {2: "Myth.LegacyHD0612", 3: "Myth.LegacyWide0612"},
+     "members": ("Myth.LegacyHD0612", "Myth.LegacyWide0612")},
+]
+
+
+def replay_view(recorded_mode: int, patch_hash: str, view_mode=None, classic_hud=False) -> tuple:
+    """리플레이를 어느 화면 모드·레시피로 재생할지 → (모드, 레시피 이름).
+    기록 실행본과 같은 규칙 묶음에 보는 사람의 모드가 있으면 그 모드로, 아니면 기록 그대로."""
+    recorded = (recorded_mode, recipe_name(recorded_mode, patch_hash))
+    if view_mode is None or view_mode == recorded_mode:
+        return recorded
+    for rules in RULE_SETS:
+        if not any(recipe(n)["OutputSHA256"] == patch_hash for n in rules["members"]):
+            continue
+        name = rules["current"].get(1 if view_mode in (0, 1) else view_mode)
+        if classic_hud and "classic" in rules:
+            name = rules["classic"].get(view_mode, name)
+        return (view_mode, name) if name else recorded
+    return recorded
+
+
 def target_name(mode: int) -> str:
     return {4: "MMyth.SVGA.exe", 3: "MMyth.Wide.exe", 2: "MMyth.HD.exe"}.get(mode, "MMyth.Portable.exe")
 
@@ -276,12 +309,13 @@ def _backup_graphics(file: Path):
 
 
 def prepare(directory, mode: int, fullscreen: bool, replay_patch_hash=None, stretch=False, single_cpu=False,
-            classic_hud=False) -> Path:
+            classic_hud=False, recipe_override=None) -> Path:
     """원본 MMyth.exe 로 그 화면 모드의 실행 파일을 만들고 cnc-ddraw 를 놓는다. 돌려주는 값 = 실행 파일."""
     if mode < 0 or mode > 4:
         raise MythError("지원하지 않는 해상도 설정입니다.")
     directory, source = game_folder(directory)
-    patched = patch(source.read_bytes(), recipe(recipe_name(mode, replay_patch_hash, classic_hud)))
+    name = recipe_override or recipe_name(mode, replay_patch_hash, classic_hud)
+    patched = patch(source.read_bytes(), recipe(name))
     target = directory / target_name(mode)
     try:
         _replace(target, patched)
@@ -689,16 +723,23 @@ def play_game(executable, settings: dict, online=None, note=None) -> Game:      
     return start(executable, "hud", settings, online, None, note)
 
 
-def play(file, directory, fullscreen: bool, stretch: bool, settings: dict, single_cpu=False, note=None) -> tuple:
-    """[Replays.Play] 리플레이를 재생한다 → (Game, 정보). 기록 때와 같은 실행 파일을 만들어 확인한 뒤 띄운다."""
+def play(file, directory, fullscreen: bool, stretch: bool, settings: dict, single_cpu=False, note=None,
+         view_mode=None, classic_hud=False) -> tuple:
+    """[Replays.Play] 리플레이를 재생한다 → (Game, 정보). 기록과 같은 규칙의 실행 파일을 만들어 확인한 뒤 띄운다.
+    view_mode = 보는 사람이 고른 화면 모드 — 같은 규칙 묶음에 그 모드가 있으면 그 해상도로 재생한다 (원본 런처는 기록 해상도만)."""
     if game_running(directory):
         raise MythError("게임을 종료한 뒤 리플레이를 재생하세요.")
     session = new_session()
     info, _ = read(file, session)
-    exe = prepare(directory, info["Mode"], fullscreen, info["PatchSHA256"], stretch, single_cpu)
-    if file_hash(Path(directory) / "MMyth.exe") != info["GameSHA256"] or file_hash(exe) != info["PatchSHA256"] \
+    mode, name = replay_view(info["Mode"], info["PatchSHA256"], view_mode, classic_hud)
+    want = info["PatchSHA256"] if name == recipe_name(info["Mode"], info["PatchSHA256"]) and mode == info["Mode"] \
+        else recipe(name)["OutputSHA256"]
+    exe = prepare(directory, mode, fullscreen, info["PatchSHA256"], stretch, single_cpu, recipe_override=name)
+    if file_hash(Path(directory) / "MMyth.exe") != info["GameSHA256"] or file_hash(exe) != want \
             or info.get("Rules") != 1:
         raise MythError("현재 게임·패치·리플레이 규칙이 기록과 다릅니다.")
+    if mode != info["Mode"]:
+        log(f"Replay recorded mode={info['Mode']} played as mode={mode} ({name})")
     return start(exe, "play", settings, None, session, note), info
 
 

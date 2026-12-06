@@ -741,7 +741,8 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertIs(m.list_replays()[0], row)                                 # 캐시
         with mock.patch.object(E, "prepare", return_value=exe) as prepare:
             game = m.play_replay(row["path"])
-        prepare.assert_called_once_with(self.game.resolve(), 3, False, E.sha(b"MZ wide"), False, False)
+        prepare.assert_called_once_with(self.game.resolve(), 3, False, E.sha(b"MZ wide"), False, False,
+                                        recipe_override="Myth.WideRecipe")
         env = self.popen.call_args[1]["env"]
         self.assertEqual(env["MYTH_REPLAY_MODE"], "play")
         self.assertNotIn("MYTH_HQNET_HOST", env)
@@ -920,3 +921,31 @@ class NoInjectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplayViewTest(unittest.TestCase):
+    """리플레이는 보는 사람이 고른 해상도로 — 같은 게임 규칙의 실행본일 때만 (2026-12-06 사용자 지시)."""
+
+    def test_replay_view(self):
+        from arena_games import mmyth_engine as E
+        h = lambda n: E.recipe(n)["OutputSHA256"]
+        portable = h("Myth.PortableRecipe")                       # 640×480·화면 확대로 기록
+        self.assertEqual(E.replay_view(1, portable, 3), (3, "Myth.WideRecipe"))
+        self.assertEqual(E.replay_view(1, portable, 4, classic_hud=True), (4, "Myth.LegacySvga075"))
+        self.assertEqual(E.replay_view(1, portable, 0), (0, "Myth.PortableRecipe"))
+        self.assertEqual(E.replay_view(1, portable, None), (1, "Myth.PortableRecipe"))
+        # 예전 HUD 로 기록한 넓은 화면 → 지금 고른 해상도 (같은 규칙)
+        self.assertEqual(E.replay_view(3, h("Myth.LegacyWide075H"), 1), (1, "Myth.PortableRecipe"))
+        # 0.7.1 규칙 묶음은 그 묶음 안에서만
+        self.assertEqual(E.replay_view(1, h("Myth.LegacyPortable071"), 2), (2, "Myth.LegacyHD071"))
+        # 규칙이 다른 옛 기록·묶음에 없는 모드는 기록 그대로
+        self.assertEqual(E.replay_view(1, h("Myth.LegacyPortable0611"), 3), (1, "Myth.LegacyPortable0611"))
+        self.assertEqual(E.replay_view(3, h("Myth.LegacyWide0612"), 4), (3, "Myth.LegacyWide0612"))
+        self.assertEqual(E.replay_view(3, "0" * 64, 2), (3, "Myth.WideRecipe"))   # 모르는 실행본 → 재생 때 거부
+
+    def test_rule_sets_name_real_recipes(self):
+        from arena_games import mmyth_engine as E
+        for rules in E.RULE_SETS:
+            for name in list(rules["members"]) + list(rules["current"].values()) + list(rules.get("classic", {}).values()):
+                self.assertIn(name, E.RECIPES)
+                self.assertIn(name, rules["members"])

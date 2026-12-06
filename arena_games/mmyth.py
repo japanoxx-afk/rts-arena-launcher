@@ -373,7 +373,8 @@ class Millennium(GameModule):
         s = self.state
         try:
             game, info = E.play(path, self.game_dir, bool(s.get("fullscreen", False)), bool(s.get("stretch", False)),
-                                self.engine_settings(), bool(s.get("single_cpu", False)), self._note)
+                                self.engine_settings(), bool(s.get("single_cpu", False)), self._note,
+                                view_mode=self._mode(None), classic_hud=self.hud() == "classic")
         except (E.MythError, OSError) as exc:
             raise NotReady(str(exc)) from None
         self._last_session = game.session
