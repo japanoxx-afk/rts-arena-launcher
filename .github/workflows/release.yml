@@ -176,6 +176,9 @@ jobs:
         run: |
           # 예전 단일 exe 런처·예전 다운로드 주소(…/RTS-Arena.exe)용으로 같은 설치 프로그램을 그 이름으로도 올린다
           Copy-Item dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe
+          # 브라우저로 받는 사람용: 설치 프로그램을 ZIP 에 한 번 넣는다 (2026-12-06 사용자 지시 — exe 를 바로 받으면 브라우저가 막는 일이 많다).
+          # 자체 업데이트(arena.json arena_url)는 그대로 RTS-Arena-Setup.exe.
+          Compress-Archive -Path dist/RTS-Arena-Setup.exe -DestinationPath dist/RTS-Arena-Setup.zip -CompressionLevel Optimal
           $f = Get-Item dist/RTS-Arena-Setup.exe
           $sha = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
           "size=$($f.Length)" >> $env:GITHUB_OUTPUT
@@ -207,11 +210,12 @@ jobs:
 
           - 라크무 엔진: 라크무 런처 v$engine 소스 내장
           - 태조왕건 엔진: 태조왕건 런처 v$wg 소스 내장
+          - 내려받기: RTS-Arena-Setup.zip (압축을 풀고 RTS-Arena-Setup.exe 실행)
           - 설치 프로그램: RTS-Arena-Setup.exe (RTS-Arena.exe 는 같은 파일 — 예전 런처의 자동 업데이트·예전 주소용)
           - 크기: ${{ steps.hash.outputs.size }} bytes
           - SHA256: ${{ steps.hash.outputs.sha }}
           "@
-          gh release create $env:TAG dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe --target $(git rev-parse HEAD) --title "RTS-Arena Launcher $env:TAG" --notes $notes
+          gh release create $env:TAG dist/RTS-Arena-Setup.zip dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe --target $(git rev-parse HEAD) --title "RTS-Arena Launcher $env:TAG" --notes $notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 사용자 런처가 읽는 arena.json 을 새 Release 로 (Release 가 생긴 뒤에 바꿔야 404 가 없다)
           git fetch origin main

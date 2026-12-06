@@ -71,6 +71,8 @@
 - 빌드: PyInstaller **폴더형** `dist\RTS-Arena\` (RTS-Arena.exe + `_internal\`, `sys._MEIPASS` = `_internal`) →
   Inno Setup `installer/RTSArena.iss` (UTF-8 BOM) → `dist\RTS-Arena-Setup.exe`. Release 에는 같은 파일을 `RTS-Arena.exe` 이름으로도 올린다
   (예전 다운로드 주소용).
+- **내려받기 = ZIP (2026-12-06 사용자 지시)**: 브라우저가 exe 를 바로 받으면 막는 일이 많아 Release 에 `RTS-Arena-Setup.zip`(설치 프로그램 하나) 도 올린다.
+  사람에게 주는 주소 = `releases/latest/download/RTS-Arena-Setup.zip` (README·전적 사이트). 자체 업데이트는 그대로 exe.
 - 설치 위치: `%LOCALAPPDATA%\Programs\RTS-Arena` (관리자 권한 없이 설치, 바탕화면·시작 메뉴 바로가기, 제어판에서 제거).
   설정·게임 모듈·로그는 예전 그대로 `%LOCALAPPDATA%\RTS-Arena` — 설치 폴더에 사용자 자료를 두지 않는다
   (업데이트 때 `_internal` 을 비우고 새로 넣는다).

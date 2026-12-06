@@ -1,6 +1,6 @@
 # RTS-Arena Launcher (통합 RTS 런처)
 
-> **다운로드: [RTS-Arena 설치 프로그램](https://github.com/japanoxx-afk/rts-arena-launcher/releases/latest/download/RTS-Arena-Setup.exe)** — 실행하면 `%LOCALAPPDATA%\Programs\RTS-Arena` 에 설치하고 바탕화면·시작 메뉴에 바로가기를 만든다 (v1.0.26~ 설치형).
+> **다운로드: [RTS-Arena 설치 프로그램 (ZIP)](https://github.com/japanoxx-afk/rts-arena-launcher/releases/latest/download/RTS-Arena-Setup.zip)** — 압축을 풀고 `RTS-Arena-Setup.exe` 를 실행하면 `%LOCALAPPDATA%\Programs\RTS-Arena` 에 설치하고 바탕화면·시작 메뉴에 바로가기를 만든다 (v1.0.26~ 설치형).
 >
 > 전적 웹 사이트([rtsarena](https://github.com/japanoxx-afk/rtsarena))와 별개 저장소. 버전을 올려 main 에 push 하면
 > GitHub Actions(`.github/workflows/release.yml`)가 Windows 에서 테스트·빌드하고 `v<버전>` Release 에 `RTS-Arena-Setup.exe` 를 올린다.
