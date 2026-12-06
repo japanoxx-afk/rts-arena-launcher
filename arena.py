@@ -54,6 +54,9 @@ def open_folder(path):
         subprocess.Popen(["xdg-open", str(path)])
 
 
+UPDATE_POLL_MS = 30 * 60 * 1000          # 켜 둔 동안 통합런처 새 버전을 다시 보는 간격
+
+
 class ArenaApp(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -93,6 +96,8 @@ class ArenaApp(tk.Tk):
         self.select(next((m for m in self.modules if m.id == sel and m.available), self.modules[0]))
         self.after(100, self._pump)
         self.after(300, self._startup_checks)
+        self._update_offered = self._update_ballooned = None
+        self.after(UPDATE_POLL_MS, self._poll_arena_update)
         # 실시간 접속자 (통합런처 사용자 수 + 게임별 프리서버 접속자): 전적 사이트에 30초마다 알리고 받음
         self.presence = presence.Presence(self._presence_url, reporter.upload_token,
                                           presence.install_id(self.settings),
@@ -650,10 +655,41 @@ class ArenaApp(tk.Tk):
             self.status.set(" / ".join(msgs) if msgs else "준비 완료")
             latest = updater.arena_update_available(self.catalog)
             if latest:
+                self._update_offered = latest
                 self._mark_arena_update(latest)
                 self._offer_arena_update(latest)
 
         self.run_task("업데이트 확인 중…", work, done, show_progress=False)
+
+    # 트레이에 둔 채 며칠씩 켜 두는 사람이 많다 → 시작할 때만 보면 새 버전을 영영 모른다 (2026-12-06: 1.0.40 을 켜 둔 채
+    # 1.0.41 의 고침(한글 ID)을 못 받음). 30분마다 다시 보고, 버전마다 한 번만 묻는다 (게임 중·트레이면 풍선 알림 후 창을 열 때).
+    def _poll_arena_update(self):
+        def work():
+            try:
+                cat, online = updater.load_catalog(online=True)
+            except Exception:  # noqa: BLE001 — 다음 번에 다시
+                return
+            if online:
+                self.events.put(("call", lambda: self._update_found(cat)))
+        threading.Thread(target=work, name="update-poll", daemon=True).start()
+        self.after(UPDATE_POLL_MS, self._poll_arena_update)
+
+    def _update_found(self, catalog=None):
+        if catalog is not None:
+            self.catalog = catalog
+        latest = updater.arena_update_available(self.catalog)
+        if not latest:
+            return
+        self._mark_arena_update(latest)
+        if self._update_offered == latest:
+            return
+        if self.running or self.tray.visible:
+            if self.tray.visible and self._update_ballooned != latest:
+                self._update_ballooned = latest
+                self.tray.balloon(ARENA_NAME, f"새 통합런처 v{latest} 가 나왔습니다. 창을 열면 업데이트할 수 있습니다.")
+            return
+        self._update_offered = latest
+        self._offer_arena_update(latest)
 
     # ── 설치 ─────────────────────────────────────────────
     def on_install(self, reinstall=False):
@@ -1029,6 +1065,8 @@ class ArenaApp(tk.Tk):
             self.focus_force()
         except tk.TclError:
             pass
+        if hasattr(self, "_update_offered"):                # 트레이에 있는 동안 나온 새 버전
+            self.after(500, self._update_found)
 
     def _toggle(self, key, default=True):
         self.settings.set(key, not self.settings.get(key, default))
