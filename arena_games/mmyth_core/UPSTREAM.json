@@ -1,11 +1,11 @@
 {
   "repo": "japanoxx-afk/1000year",
-  "source": "japanoxx-afk/1000year@0dc8504d3cf19338a8ddd715a3cedd0100dc6969",
-  "commit": "0dc8504d3cf19338a8ddd715a3cedd0100dc6969",
-  "launcher_version": "0.7.5",
-  "synced_at": "2026-12-06T16:00:42+0900",
+  "source": "japanoxx-afk/1000year@1fb9b4901428a52d1d59c2c03e4e85a075b2e9bf",
+  "commit": "1fb9b4901428a52d1d59c2c03e4e85a075b2e9bf",
+  "launcher_version": "0.7.6",
+  "synced_at": "2026-12-06T17:15:57+0900",
   "files": {
-    "src/Core.cs": "350137141cb3e09af043a96f74867a38e69ee37c14973f046eacdb189834b625",
+    "src/Core.cs": "2c375150c9f8287eb52858b6bcf1128f1338075cc219aa0900a0727322da5b0c",
     "src/Launcher.cs": "990e07b7eb65e6d07bddc6db2cc70122500c78533d907374217a431180f44221",
     "src/Replays.cs": "f7122d0779cab1b5460fa63007081766ece5b9350a533b3332554d4100a208a1",
     "src/ReplayArchive.cs": "645c525e0f5d47dab7bd36a8b04eaf6adf741cb3acd37d43c47a48f11cfde140",
@@ -44,16 +44,16 @@
     "third-party/ddraw.dll": "85e0f7d530dfda134793a57cb3e76b0287dcc96892ee57162dd68f47283b03a9",
     "third-party/LICENSE.cnc-ddraw": "a705144535bbfccc05e8310c4f8ab5f0b6f0ec2c9371b76ca5a522cf90e031f5",
     "third-party/SOURCE.txt": "ecac5b0f9223cc71140f973a500886f26ad48a76f96ce8ba37fcd3bffa62c407",
-    "PATCHNOTES.md": "9f8e9e0dec52f0683924fa0278c7fd7c4d765a0d198c72e06b280c6e4471a94f",
+    "PATCHNOTES.md": "e5d2fcb31b86ba52e680626132442c128269c4ef2059e4a7b471eb6a97af0741",
     "scripts/build.ps1": "79eec147c36cfb9e6f54437983151ec87b386117d602ee48aa16ec950b25a811"
   },
   "ported": {
-    "Core.cs": "350137141cb3e09af043a96f74867a38e69ee37c14973f046eacdb189834b625",
+    "Core.cs": "2c375150c9f8287eb52858b6bcf1128f1338075cc219aa0900a0727322da5b0c",
     "Launcher.cs": "990e07b7eb65e6d07bddc6db2cc70122500c78533d907374217a431180f44221",
     "Replays.cs": "f7122d0779cab1b5460fa63007081766ece5b9350a533b3332554d4100a208a1",
     "ReplayArchive.cs": "645c525e0f5d47dab7bd36a8b04eaf6adf741cb3acd37d43c47a48f11cfde140",
     "ReplayProcess.cs": "941ed7250974d1274b6ae3be116d1a1361850d45f1ed0ddd704ca8036adf4a5a",
     "Hotkeys.cs": "fffc2f298edba31a54e4fd081ffd974b14c83e31adc9af73696969762f98751c"
   },
-  "ported_version": "0.7.5"
+  "ported_version": "0.7.6"
 }

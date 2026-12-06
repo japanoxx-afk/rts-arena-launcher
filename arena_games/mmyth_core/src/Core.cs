@@ -46,7 +46,7 @@ namespace Myth {
   }
  }
  public static class Core {
-  public const string Version="0.7.5";
+  public const string Version="0.7.6";
   // Community server for "인터넷 대전" (HQnet lobby) and the DirectPlay relay. Server code: japanoxx-afk/rts-arena-launcher deploy/mmyth-live.
   public const string OnlineHost="akansas.synology.me",OnlineFallbackIp="112.159.73.235";public const int OnlinePort=6114,RelayPort=6116;
   public static string OnlineIp(){
