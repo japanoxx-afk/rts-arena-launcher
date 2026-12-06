@@ -14,6 +14,7 @@ import ctypes
 import logging
 import os
 import threading
+import time
 
 log = logging.getLogger("arena")
 
@@ -121,6 +122,7 @@ class Tray:
         self.on_open, self.on_balloon, self.menu_fn, self.post = on_open, on_balloon or on_open, menu_fn, post
         self.hwnd = None
         self.visible = False             # 아이콘이 떠 있나 = 통합런처 창이 트레이에 숨어 있나
+        self._temp, self._temp_until = False, 0.0   # 창이 열린 채 알림(@멘션)만 하려고 잠깐 띄운 아이콘
         self._thread = None
         self._ready = threading.Event()
         self._proc = None                # WNDPROC 을 살려 둔다 (GC 되면 죽는다)
@@ -242,19 +244,46 @@ class Tray:
         """아이콘을 띄운다. 띄우지 못하면 False (그때는 창을 숨기면 안 된다)."""
         if self.visible:
             return True
+        if self._temp:                   # 알림용으로 이미 떠 있다 → 그대로 트레이 아이콘이 된다
+            self._temp, self.visible = False, True
+            return True
         self.visible = self._notify(NIM_ADD)
         return self.visible
 
     def hide(self):
-        if self.visible:
+        if self.visible or self._temp:
             self._notify(NIM_DELETE)
-            self.visible = False
+            self.visible = self._temp = False
 
     def set_tooltip(self, text):
         if text != self.tooltip:
             self.tooltip = text
             if self.visible:
                 self._notify(NIM_MODIFY)
+
+    def notify(self, title, text, keep=15.0) -> bool:
+        """창이 열려 있어도 트레이에서 알린다 (@멘션): 아이콘이 없으면 잠깐 띄워 풍선을 보이고 keep 초 뒤 거둔다."""
+        if self.visible:
+            return self.balloon(title, text)
+        if not self.hwnd:
+            return False
+        if not self._temp:
+            if not self._notify(NIM_ADD):
+                return False
+            self._temp = True
+        d = self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO)
+        d.szInfoTitle, d.szInfo, d.dwInfoFlags = str(title)[:63], str(text)[:255], NIIF_INFO
+        shown = self._notify(NIM_MODIFY, d)
+        self._temp_until = time.monotonic() + keep
+        timer = threading.Timer(keep + 0.5, self._drop_temp)
+        timer.daemon = True
+        timer.start()
+        return shown
+
+    def _drop_temp(self):
+        if self._temp and not self.visible and time.monotonic() >= self._temp_until:
+            self._notify(NIM_DELETE)
+            self._temp = False
 
     def balloon(self, title, text) -> bool:
         """풍선 알림 (아이콘이 떠 있을 때만)."""

@@ -672,6 +672,7 @@ bool jump(uintptr_t where,void* target,size_t length){
 }
 #include "online.h"
 #include "button_keys.h"
+#include "hud_cancel.h"
 bool install(){
  wchar_t dir[32768],mode[16];
  if(!GetEnvironmentVariableW(L"MYTH_REPLAY_DIR",dir,32768))return true;
@@ -693,6 +694,7 @@ bool install(){
  }
  installOnline();
  if(!playback)installButtonKeys();
+ installHudCancel();
  if(hudOnly){
   if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;
   uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,call,5))return false;

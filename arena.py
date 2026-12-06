@@ -1019,8 +1019,17 @@ class ArenaApp(tk.Tk):
         self.chat_window = ChatWindow(self)
 
     def _chat_notify(self, online):
-        """트레이에 숨어 있을 때: 새 글·알림을 풍선으로, 아이콘 설명에 접속자 수."""
+        """트레이에 숨어 있을 때: 새 글·알림을 풍선으로, 아이콘 설명에 접속자 수.
+        '@내 닉네임' 이 들어간 글은 창이 열려 있어도 트레이 알림으로 (채팅 창을 보고 있을 때만 빼고)."""
         fresh = self.chat.take_fresh()
+        me = chatmod.nickname(self.settings)
+        called = [m for m in fresh if m.get("kind") == "chat" and chatmod.mentions(m.get("text"), me)]
+        if called and self.settings.get("mention_notify", True) and not self._chat_window_active():
+            m = called[-1]
+            more = f" (외 {len(called) - 1}개)" if len(called) > 1 else ""
+            self.tray.notify(f"RTS-Arena 채팅 — {m['nick']} 님이 불렀습니다{more}", m["text"])
+            if self.tray.visible:
+                return                                     # 같은 글로 풍선을 두 번 띄우지 않는다
         if not self.tray.visible:
             return
         self.tray.set_tooltip(ARENA_NAME + (f" — 접속 중 {online}명" if online is not None else ""))
@@ -1031,6 +1040,14 @@ class ArenaApp(tk.Tk):
             m = fresh[-1]
             more = f" (외 {len(fresh) - 1}개)" if len(fresh) > 1 else ""
             self.tray.balloon("RTS-Arena 채팅" + more, m["text"] if m["kind"] != "chat" else f"{m['nick']}: {m['text']}")
+
+    def _chat_window_active(self) -> bool:
+        """채팅 창이 앞에 떠서 입력을 받고 있나 (그때는 @멘션도 따로 알리지 않는다)."""
+        w = self.chat_window
+        try:
+            return bool(w is not None and w.winfo_exists() and w.state() == "normal" and w.focus_displayof() is not None)
+        except tk.TclError:
+            return False
 
     # ── 닫기 / 트레이 ────────────────────────────────────
     def on_close(self):
@@ -1203,6 +1220,7 @@ class ChatWindow(tk.Toplevel):
         self.text.tag_configure("me", foreground=C["green"], font=font(10, "bold"))
         self.text.tag_configure("enter", foreground=C["gold"])
         self.text.tag_configure("room", foreground=C["green"])
+        self.text.tag_configure("mention", foreground=C["gold"], font=font(10, "bold"))
         self.text.tag_configure("empty", foreground=C["dim"], justify="center", spacing1=40)
 
         self._seen = -1
@@ -1244,6 +1262,7 @@ class ChatWindow(tk.Toplevel):
                                      selectforeground=C["text"], yscrollcommand=bar.set)
         bar.config(command=self.users_list.yview)
         self.users_list.pack(side="left", fill="both", expand=True)
+        self.users_list.bind("<Double-Button-1>", self._call_user)
         bar.pack(side="right", fill="y")
         w.bind("<Escape>", lambda e: w.destroy())
         self._fill_users()
@@ -1267,6 +1286,18 @@ class ChatWindow(tk.Toplevel):
             if name == me:
                 box.itemconfig(i, fg=C["gold"])
         box.yview_moveto(top)
+
+    def _call_user(self, _event=None):
+        """접속자 목록에서 두 번 누르면 입력 칸에 '@닉네임 ' 을 넣는다 (그 사람에게 트레이 알림이 간다)."""
+        users = self.chat.users or []
+        sel = self.users_list.curselection()
+        if not sel or sel[0] >= len(users):
+            return
+        name = users[sel[0]]
+        if name and name != chatmod.nickname(self.app.settings):
+            self.var.set((self.var.get().rstrip() + " " if self.var.get().strip() else "") + f"@{name} ")
+            self.entry.focus_set()
+            self.entry.icursor("end")
 
     def rename(self):
         """닉네임 직접 정하기 → settings.json (다시 켜도 그대로)."""
@@ -1304,7 +1335,7 @@ class ChatWindow(tk.Toplevel):
         self.entry.focus_set()
 
     def _note(self):
-        self.note.config(text=self.chat.error or "Enter = 보내기 · 글은 서버에 저장되지 않고 최근 것만 보입니다",
+        self.note.config(text=self.chat.error or "Enter = 보내기 · @닉네임 = 그 사람에게 알림 · 최근 글만 보입니다",
                          fg=C["red"] if self.chat.error else C["muted"])
 
     def _tick(self):
@@ -1335,7 +1366,8 @@ class ChatWindow(tk.Toplevel):
             t.insert("end", time.strftime("%H:%M  ", time.localtime(m["t"])), "time")
             if m["kind"] == "chat":
                 t.insert("end", m["nick"], "me" if m["mine"] else "nick")
-                t.insert("end", "  " + m["text"] + "\n")
+                called = not m["mine"] and chatmod.mentions(m["text"], chatmod.nickname(self.app.settings))
+                t.insert("end", "  " + m["text"] + "\n", "mention" if called else ())
             else:
                 t.insert("end", ("▶ " if m["kind"] == "enter" else "★ ") + m["text"] + "\n",
                          "enter" if m["kind"] == "enter" else "room")
@@ -1467,8 +1499,19 @@ class ReportDialog:
         self.error = {k: v for k, v in (error or {}).items() if k in ("title", "message", "traceback")} or None
         d = self.d = Dialog(app, "에러리포트 보내기", width=600)
         d.heading("에러리포트 보내기",
-                  f"{module.name} 문제 분석을 위해 아래 정보를 전적 사이트 서버로 보냅니다.\n"
+                  "문제 분석을 위해 아래 정보를 전적 사이트 서버로 보냅니다.\n"
                   "통합런처·게임 버전, PC 사양, 게임 파일 상태, 설정(비밀번호·토큰은 가림), 최근 오류와 로그, 고른 경기 리플레이.")
+        # 어느 게임의 문제인가 — 기본 = 지금 보고 있는 게임 창의 게임 (2026-12-06 사용자 지시)
+        tk.Label(d.body, text="어느 게임인가요?", bg=C["panel"], fg=C["muted"], font=font(9),
+                 anchor="w").pack(fill="x", pady=(12, 4))
+        self.games = list(getattr(app, "modules", None) or [module])
+        if module not in self.games:
+            self.games.insert(0, module)
+        self.game_var = tk.StringVar(value=module.name)
+        game_box = ttk.Combobox(d.body, textvariable=self.game_var, values=[g.name for g in self.games],
+                                state="readonly", font=font(10), style="Arena.TCombobox")
+        game_box.pack(fill="x")
+        game_box.bind("<<ComboboxSelected>>", lambda e: self.set_game(self.game_var.get()))
         if self.error:
             tk.Label(d.body, text=f"함께 보낼 오류: {self.error.get('title', '')}", bg=C["panel"], fg=C["gold"],
                      font=font(9, "bold"), anchor="w", wraplength=540, justify="left").pack(fill="x", pady=(10, 0))
@@ -1490,8 +1533,8 @@ class ReportDialog:
         names = ["첨부 안 함"] + [f"{r['date']}  {r['map']}  {r['players']}"[:90] for r in self.replays]
         self.replay_var = tk.StringVar(value=names[1] if len(names) > 1 else names[0])
         self.replay_names = names
-        box = ttk.Combobox(d.body, textvariable=self.replay_var, values=names, state="readonly",
-                           font=font(9), style="Arena.TCombobox")
+        box = self.replay_box = ttk.Combobox(d.body, textvariable=self.replay_var, values=names, state="readonly",
+                                             font=font(9), style="Arena.TCombobox")
         box.pack(fill="x")
         self.hint = tk.Label(d.body, text="", bg=C["panel"], fg=C["dim"], font=font(8), anchor="w",
                              wraplength=540, justify="left")
@@ -1512,6 +1555,18 @@ class ReportDialog:
         d.add_button("취소", d.cancel)
         d.add_button("보내기", self.send, "primary")
         d.run()
+
+    def set_game(self, name):
+        """게임을 바꾸면 그 게임의 진단 정보·리플레이 목록으로 바뀐다."""
+        module = next((g for g in self.games if g.name == name), self.m)
+        if module is self.m:
+            return
+        self.m = module
+        self.replays = self._recent_replays()
+        self.replay_names = ["첨부 안 함"] + [f"{r['date']}  {r['map']}  {r['players']}"[:90] for r in self.replays]
+        self.replay_box.config(values=self.replay_names)
+        self.replay_var.set(self.replay_names[1] if len(self.replay_names) > 1 else self.replay_names[0])
+        self.set_kind(self.kind)
 
     def _recent_replays(self):
         try:

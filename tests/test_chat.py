@@ -372,3 +372,31 @@ class TrayTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MentionTest(unittest.TestCase):
+    """@닉네임 → 그 사람에게 트레이 알림 (2026-12-06 사용자 지시)."""
+
+    def test_mentions(self):
+        from arena_core import chat as c
+        self.assertTrue(c.mentions("@용감한 곰 12 한 판 해요", "용감한 곰 12"))
+        self.assertTrue(c.mentions("hi @Bob", "bob"))
+        self.assertFalse(c.mentions("용감한 곰 12 한 판", "용감한 곰 12"))
+        self.assertFalse(c.mentions("@아무개", ""))
+
+    def test_notify_even_when_window_is_open(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        import arena
+        tray = SimpleNamespace(visible=False, notify=mock.Mock(), balloon=mock.Mock(), set_tooltip=mock.Mock())
+        msgs = [{"kind": "chat", "nick": "철수", "text": "@영희 들어와", "mine": False},
+                {"kind": "chat", "nick": "철수", "text": "그냥 글", "mine": False}]
+        app = SimpleNamespace(chat=SimpleNamespace(take_fresh=lambda: list(msgs)), tray=tray,
+                              settings={"chat_nick": "영희"}, chat_window=None)
+        app.settings = SimpleNamespace(get=lambda k, d=None: {"chat_nick": "영희"}.get(k, d), set=lambda *a: None)
+        app._chat_window_active = lambda: False
+        arena.ArenaApp._chat_notify(app, 3)
+        tray.notify.assert_called_once()
+        self.assertIn("철수", tray.notify.call_args[0][0])
+        self.assertEqual(tray.notify.call_args[0][1], "@영희 들어와")
+        tray.balloon.assert_not_called()                     # 창이 열려 있으면 다른 글은 알리지 않는다

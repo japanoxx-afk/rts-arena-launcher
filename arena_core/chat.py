@@ -36,6 +36,12 @@ def random_nick(rng=random) -> str:
     return f"{rng.choice(ADJECTIVES)} {rng.choice(ANIMALS)} {rng.randint(10, 99)}"
 
 
+def mentions(text: str, nick: str) -> bool:
+    """글에 '@닉네임' 이 있나 (대소문자·앞뒤 공백 무시). 닉네임 안의 공백도 그대로 맞춘다 ('@용감한 곰 12')."""
+    nick = (nick or "").strip().lower()
+    return bool(nick) and ("@" + nick) in str(text or "").lower()
+
+
 def nickname(settings, new=False) -> str:
     """이 PC 의 채팅 닉네임 (처음 한 번 무작위로 만들어 settings.json 에 둔다 — 그 뒤로는
     런처를 다시 켜도 그대로. 사용자가 set_nickname 으로 바꿀 수 있고, new=True 면 다시 뽑는다)."""
