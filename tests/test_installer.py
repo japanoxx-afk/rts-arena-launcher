@@ -43,7 +43,8 @@ class BuildFilesTest(unittest.TestCase):
     def test_workflow_builds_tests_and_publishes_the_installer(self):
         wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         for text in ("installer\\RTSArena.iss", "'/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOLAUNCH'",
-                     "gh release create $env:TAG dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe",
+                     "gh release create $env:TAG dist/RTS-Arena-Setup.zip dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe",
+                     "Compress-Archive -Path dist/RTS-Arena-Setup.exe -DestinationPath dist/RTS-Arena-Setup.zip",
                      "Get-Item dist/RTS-Arena-Setup.exe", f"OpenExisting('{updater.MUTEX_NAME}')"):
             self.assertIn(text, wf)
 
