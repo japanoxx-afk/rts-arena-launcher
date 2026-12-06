@@ -101,9 +101,29 @@ def server_target(host, fallback_ip: str = "", **kw) -> tuple:
     return ip, ip
 
 
+def require_https(url: str) -> str:
+    """받는 주소는 https 만 (가로채기·바꿔치기 방지). localhost 는 시험용으로 허용."""
+    parts = urllib.parse.urlsplit(str(url))
+    if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")):
+        return url
+    if parts.scheme == "file" and os.environ.get("ARENA_TEST_FILE_URLS") == "1":     # 시험(tests/conftest.py)만
+        return url
+    raise DownloadError(f"안전하지 않은 주소입니다 (https 가 아님): {parts.scheme}://{parts.hostname or ''}")
+
+
+class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """https 에서 http 로 내려가는 되돌리기(redirect)는 따르지 않는다 — 중간에서 바꿔치기할 틈."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(req.full_url).scheme == "https" and \
+                urllib.parse.urlsplit(newurl).scheme != "https":
+            raise urllib.error.HTTPError(newurl, code, "https → http 되돌리기를 거부했습니다", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def make_opener():
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener = urllib.request.build_opener(_HttpsOnlyRedirect(), urllib.request.HTTPCookieProcessor(jar))
     opener.addheaders = [("User-Agent", USER_AGENT)]
     return opener
 
@@ -115,8 +135,8 @@ def no_cache(url: str) -> str:
 def fetch_json(url: str, timeout=8):
     req = urllib.request.Request(no_cache(url), headers={"User-Agent": USER_AGENT,
                                                          "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8-sig"))
+    with make_opener().open(req, timeout=timeout) as resp:          # https → http 되돌리기는 따르지 않는다
+        return json.loads(resp.read(8 << 20).decode("utf-8-sig"))
 
 
 # ── Synology ───────────────────────────────────────────────────
@@ -182,7 +202,8 @@ def resolve_synology(url: str, opener) -> str:
 # ── 다운로드 ───────────────────────────────────────────────────
 def download(url: str, dest: Path, progress=None, cancel=None,
              expected_size: int = 0, sha256: str = "", expect_zip=False, allow_html=False) -> Path:
-    """dest로 다운로드. .part 파일로 이어받기 지원, 크기/해시/ZIP 서명 검증."""
+    """dest로 다운로드. .part 파일로 이어받기 지원, 크기/해시/ZIP 서명 검증. https 만."""
+    require_https(url)
     opener = make_opener()
     if is_synology_share(url):
         if progress:

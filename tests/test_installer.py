@@ -5,6 +5,8 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -81,7 +83,7 @@ class UpdateTest(unittest.TestCase):
         self.exe.write_bytes(b"MZ")
         self.data = self.tmp / "data"
         self.payload = b"MZ" + os.urandom(64)
-        self.catalog = {"arena_version": "9.9.9", "arena_url": "https://example.invalid/RTS-Arena-Setup.exe",
+        self.catalog = {"arena_version": "9.9.9", "arena_url": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/download/v9.9.9/RTS-Arena-Setup.exe",
                         "arena_size": len(self.payload), "arena_sha256": hashlib.sha256(self.payload).hexdigest()}
         self.patches = [mock.patch.object(sys, "frozen", True, create=True),
                         mock.patch.object(sys, "executable", str(self.exe)),
@@ -164,3 +166,28 @@ class MutexTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpdateSourceTest(unittest.TestCase):
+    """카탈로그가 바꿔치기돼도 엉뚱한 실행 파일을 받지 않는다 (2026-12-06 보안 점검)."""
+
+    def test_update_source_rules(self):
+        good = {"arena_version": "1.2.3", "arena_url": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/x.exe",
+                "arena_sha256": "a" * 64}
+        self.assertEqual(updater.check_update_source(good), "")
+        self.assertEqual(updater.check_update_source({**good, "arena_url": "https://akansas.synology.me/download/arena/v1/x.exe"}), "")
+        for bad in ({"arena_url": "http://github.com/x.exe"}, {"arena_url": "https://evil.example/x.exe"},
+                    {"arena_url": "https://github.com.evil.example/x.exe"}, {"arena_sha256": ""},
+                    {"arena_sha256": "zz"}, {"arena_version": "1.0/../../x"}):
+            self.assertTrue(updater.check_update_source({**good, **bad}), bad)
+        self.assertIsNone(updater.arena_update_available({**good, "arena_version": "99.0", "arena_sha256": ""}))
+
+    def test_download_refuses_plain_http_and_downgrade_redirects(self):
+        from arena_core import net
+        with self.assertRaises(net.DownloadError):
+            net.download("http://akansas.synology.me/x.zip", Path(tempfile.mkdtemp()) / "x.zip")
+        handler = net._HttpsOnlyRedirect()
+        req = urllib.request.Request("https://github.com/a")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://github.com/b")
+        self.assertIsNotNone(handler.redirect_request(req, None, 302, "Found", {}, "https://objects.githubusercontent.com/b"))

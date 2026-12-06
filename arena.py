@@ -698,7 +698,8 @@ class ArenaApp(tk.Tk):
             resumed = part.stat().st_size if part.exists() else 0
             progress(0, 0, f"{m.name} 설치본 받는 중…" + (f" (이어 받기: {resumed / 2**20:,.0f} MB 받아 둔 것부터)"
                                                          if resumed else ""))
-            download(url, zip_path, progress, cancelled, expect_zip=True)
+            download(url, zip_path, progress, cancelled, expect_zip=True,      # arena.json setup_sha256 이 있으면 내용까지 확인
+                     sha256=str(m.catalog.get("setup_sha256") or ""))
             target, top = game_target(zip_path, Path(root), m.fallback_folder)   # rtsarena\<게임 폴더>
             progress(0, 0, f"압축 해제 중… ({target})")
             extract(zip_path, target, lambda d, t: progress(d, t, None), cancelled, strip=top)

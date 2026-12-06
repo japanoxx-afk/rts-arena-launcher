@@ -53,6 +53,15 @@ def sync(repo: str, ref: str, prefixes, dest: Path, progress=None, fallback_file
         return _sync(repo, ref, prefixes, Path(dest), progress, fallback_files, listing)
 
 
+def _inside(dest: Path, path: str) -> Path:
+    """dest 아래 경로만 (목록·manifest 의 '../' 같은 값으로 밖의 파일을 쓰거나 지우지 않게)."""
+    root = dest.resolve()
+    target = (root / path).resolve()
+    if target == root or root not in target.parents:
+        raise RuntimeError(f"안전하지 않은 파일 경로: {path}")
+    return target
+
+
 def _sync(repo, ref, prefixes, dest: Path, progress, fallback_files, listing) -> str:
     dest.mkdir(parents=True, exist_ok=True)
     manifest_path = dest / ".manifest.json"
@@ -84,7 +93,7 @@ def _sync(repo, ref, prefixes, dest: Path, progress, fallback_files, listing) ->
     total = sum(size for _, _, size in todo) or 0
     done = 0
     for i, (path, sha, size) in enumerate(todo):
-        target = dest / path
+        target = _inside(dest, path)
         if progress:
             progress(done, total, f"맵 에디터 파일 받는 중… ({i + 1}/{len(todo)})")
         url = RAW.format(repo=repo, ref=ref, path=urllib.parse.quote(path))
@@ -97,7 +106,10 @@ def _sync(repo, ref, prefixes, dest: Path, progress, fallback_files, listing) ->
         done += size
     for stale in [p for p in manifest                          # 저장소에서 지워진 파일 정리 (이번 범위만)
                   if mode is None and p not in listing and any(p.startswith(x) for x in prefixes)]:
-        (dest / stale).unlink(missing_ok=True)
+        try:
+            _inside(dest, stale).unlink(missing_ok=True)
+        except RuntimeError:
+            pass
         manifest.pop(stale)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
     return mode or ("updated" if todo else "ok")

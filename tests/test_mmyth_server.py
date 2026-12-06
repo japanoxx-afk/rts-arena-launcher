@@ -134,6 +134,24 @@ class LobbyTest(unittest.TestCase):
         s.sendall(bytes.fromhex("0700ff000d29ce"))                 # XOR 틀림 → 끊는다
         self.assertEqual(s.recv(16), b"")
 
+    def test_password_guessing_and_signup_flood_are_limited(self):
+        a = self.game()
+        a.join_channel()
+        a.send(0x14, a.cred("주인", "real"))
+        self.assertEqual(a.expect(0x64), bytes([0x64, 0]))
+        b = self.game()
+        b.join_channel()
+        for _ in range(srv.FAIL_LIMIT):
+            b.send(0x12, b.cred("주인", "guess"))
+            self.assertEqual(b.expect(0x62), bytes([0x62, 3]))
+        b.send(0x12, b.cred("주인", "real"))                                    # 잠깐 막힘: 맞아도 거절
+        self.assertEqual(b.expect(0x62), bytes([0x62, 3]))
+        for i in range(srv.SIGNUP_PER_HOUR):                                     # 위에서 하나 만들었음 → 마지막은 거절
+            c = self.game()
+            c.join_channel()
+            c.send(0x14, c.cred(f"new{i}", "pw"))
+            self.assertEqual(c.expect(0x64), bytes([0x64, 0 if i < srv.SIGNUP_PER_HOUR - 1 else 2]))
+
     def test_extended_hangul_name(self):
         """게임(Windows 한국어 = CP949)은 EUC-KR 밖의 한글(똠·햏 등)도 보낸다. 서버도 CP949 로 읽고 써야 한다 (1.11)."""
         name = "똠방햏자"

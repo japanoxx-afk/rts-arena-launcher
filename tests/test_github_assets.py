@@ -69,3 +69,14 @@ class SyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PathSafetyTest(unittest.TestCase):
+    def test_paths_outside_destination_are_refused(self):
+        import tempfile
+        from arena_core import github_assets
+        root = Path(tempfile.mkdtemp())
+        self.assertEqual(github_assets._inside(root, "a/b.txt"), (root / "a/b.txt").resolve())
+        for bad in ("../x.txt", "a/../../x.txt", ""):
+            with self.assertRaises(RuntimeError):
+                github_assets._inside(root, bad)

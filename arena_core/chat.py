@@ -139,8 +139,11 @@ class Chat:
             for m in data["messages"]:
                 if not isinstance(m, dict) or not isinstance(m.get("n"), int) or m["n"] <= have:
                     continue
-                row = {"n": m["n"], "t": m.get("t", 0), "kind": str(m.get("kind", "chat")),
-                       "nick": str(m.get("nick", "")), "text": str(m.get("text", "")), "game": str(m.get("game", ""))}
+                t = m.get("t", 0)
+                t = t if isinstance(t, (int, float)) and 0 <= t < 4e9 else 0          # 이상한 시각으로 화면이 멈추지 않게
+                row = {"n": m["n"], "t": t, "kind": str(m.get("kind", "chat"))[:16],
+                       "nick": str(m.get("nick", ""))[:40], "text": str(m.get("text", ""))[:MAX_TEXT * 2],
+                       "game": str(m.get("game", ""))[:40]}
                 row["mine"] = row["kind"] in ("chat", "enter") and row["nick"] == me     # 닉네임이 무작위라 겹칠 일이 거의 없다
                 added.append(row)
                 have = row["n"]

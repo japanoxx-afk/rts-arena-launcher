@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.11"
+VERSION = "1.12"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -73,6 +73,8 @@ WIN, LOSE = 1, 2
 IDLE_TIMEOUT = float(os.environ.get("MMYTH_IDLE_TIMEOUT", 12 * 3600))
 KEEPALIVE = (60, 20, 4)
 MATCH_KEEP = 20000
+FAIL_LIMIT, FAIL_WINDOW = 10, 600.0               # 비밀번호 틀림: 10분에 10번이면 잠깐 막음
+SIGNUP_PER_HOUR = 5                               # 한 주소에서 1시간에 만들 수 있는 계정 수
 GAME_TTL = 12 * 3600.0
 RANK_BASE = 0x00100000                          # 63 의 계급 기준값: 0 이면 모든 사람이 가장 낮은 계급으로 보인다
 ROLE_SAME_GAME = 0x0F                           # 76 의 종류: 참가자 목록에 보이는 값 (0x0F·0x10)
@@ -332,6 +334,23 @@ class Lobby:
         self.games = {}                          # 이름(소문자) -> Game
         self.tasks = set()
         self.started = time.time()
+        self.fails = {}                          # IP -> 비밀번호를 틀린 시각들 (맞히기 막기)
+        self.signups = {}                        # IP -> 계정을 만든 시각들 (계정 무더기 만들기 막기)
+
+    def _recent(self, book, ip, window):
+        now = time.monotonic()
+        times = book[ip] = [t for t in book.get(ip, []) if now - t < window]
+        if len(book) > 20000:
+            book.clear()
+            book[ip] = times
+        return times
+
+    def blocked(self, ip) -> bool:
+        """같은 IP 가 10분에 10번 비밀번호를 틀리면 그동안 확인하지 않는다 (비밀번호 확인은 무거워 로비 전체가 느려진다)."""
+        return len(self._recent(self.fails, ip, FAIL_WINDOW)) >= FAIL_LIMIT
+
+    def failed(self, ip):
+        self._recent(self.fails, ip, FAIL_WINDOW).append(time.monotonic())
 
     # ── 목록 ─────────────────────────────────────────
     def members(self, room=None) -> list:
@@ -527,8 +546,12 @@ class Lobby:
         row = self.accounts.get(name)
         if row is None:
             return s.send(0x62, b"\x02")
+        if self.blocked(s.ip):
+            LOG.info("LOGIN blocked (too many wrong passwords) %s from %s", name, s.ip)
+            return s.send(0x62, b"\x03")
         if not self.accounts.check(name, password):
             LOG.info("LOGIN bad password %s from %s", name, s.ip)
+            self.failed(s.ip)
             return s.send(0x62, b"\x03")
         other = self.find(name)
         if other is not None and other is not s:
@@ -559,8 +582,12 @@ class Lobby:
         name, password = text(data[1:22]), text(data[22:43])
         if not valid_name(name) or not password:
             return s.send(0x64, b"\x02")
+        if len(self._recent(self.signups, s.ip, 3600)) >= SIGNUP_PER_HOUR:
+            LOG.info("SIGNUP refused (too many from one address) %s from %s", name, s.ip)
+            return s.send(0x64, b"\x02")
         if not self.accounts.create(name, password):
             return s.send(0x64, b"\x01")
+        self.signups[s.ip].append(time.monotonic())
         LOG.info("SIGNUP %s from %s", name, s.ip)
         if not s.chat_socket and self.find(name) is None:
             self.enter(s, name)                   # 가입하면 바로 로그인된 것으로 본다
@@ -570,7 +597,12 @@ class Lobby:
         name, old, new = text(data[1:22]), text(data[22:43]), text(data[43:63])
         if self.accounts.get(name) is None:
             return s.send(0x66, b"\x03")
-        if not new or not self.accounts.check(name, old) or (s.authed and s.name.lower() != name.lower()):
+        if self.blocked(s.ip):
+            return s.send(0x66, b"\x02")
+        if not new or (s.authed and s.name.lower() != name.lower()) or not self.accounts.check(name, old):
+            self.failed(s.ip)
+            return s.send(0x66, b"\x02")
+        if len(new.encode("cp949", "replace")) > 20:
             return s.send(0x66, b"\x02")
         self.accounts.set_password(name, new)
         LOG.info("PASSWORD changed %s", name)

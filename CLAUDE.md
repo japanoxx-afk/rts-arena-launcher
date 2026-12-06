@@ -52,6 +52,20 @@
 - 아직 남은 큰 요인 (사용자 결정 필요): 코드 서명 없음, 항상 관리자 권한(`uac_admin=True`),
   게임 폴더의 프록시 DLL(wsock32.dll·TG_Net.dll·WG_Net.dll)·게임 exe 패치 — 기능에 필요한 것들.
 
+## 보안 점검 (2026-12-06 사용자 지시 '해킹 취약점 점검·개선')
+
+- **받기는 https 만**: `net.download`·`fetch_json` 은 `require_https` + `_HttpsOnlyRedirect`(https → http 되돌리기 거부). 시험은 file:// 을 쓰므로
+  `tests/conftest.py` 가 `ARENA_TEST_FILE_URLS=1` 을 켠다 (실제 런처에는 없음).
+- **자체 업데이트**: `updater.check_update_source` — 버전 형식, https + `UPDATE_HOSTS`(github 릴리스·akansas.synology.me), SHA-256 64자리 **필수**.
+  하나라도 어긋나면 업데이트를 알리지도 받지도 않는다 (arena.json 이 바꿔치기돼도 엉뚱한 실행 파일을 받지 않게).
+- 게임 설치본 ZIP: `arena.json games.<id>.setup_sha256` 이 있으면 내용까지 확인 (NAS 설치본은 아직 값 없음 — 넣으면 바로 적용). ZIP 경로 탈출은 원래 막혀 있었다.
+- `github_assets._inside`: 저장소 목록·manifest 의 경로가 받는 폴더 밖이면 쓰지도 지우지도 않는다. 채팅: 서버가 준 시각·글 길이를 걸러 화면이 멈추지 않게.
+- 서버: rtsarena 0.8.2 — `client_ip` 는 X-Real-IP / X-Forwarded-For **맨 뒤**(프록시가 붙인 값)만 믿는다(꾸민 헤더로 IP 한도 피하기 막음),
+  관리 화면 비밀번호 10분 10번 틀리면 잠깐 막음. 천년의신화 서버 1.12 — 비밀번호 10분 10번 틀리면 잠깐 막음(로그인·암호 바꾸기),
+  한 주소 1시간 계정 5개까지, 새 암호 20바이트까지.
+- 그대로인 것(설계상): 업로드 토큰은 배포된 exe 안에 있어 비밀이 아니다 → 서버는 리플레이를 해석·경기에 붙일 때만 쓰고 IP 한도·크기 한도로 막는다.
+  채팅 닉네임은 계정이 없어 남이 같은 이름을 쓸 수 있다. 런처는 늘 관리자 권한(UAC)으로 돈다.
+
 ## 설치형 배포 (v1.0.26~, 2026-12-05 사용자 지시)
 
 - 빌드: PyInstaller **폴더형** `dist\RTS-Arena\` (RTS-Arena.exe + `_internal\`, `sys._MEIPASS` = `_internal`) →

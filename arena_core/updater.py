@@ -172,9 +172,29 @@ def retire_single_exe(source, tries=40, wait=3.0) -> list:
     return gone
 
 
+# 자체 업데이트를 받을 수 있는 곳 (카탈로그가 바꿔치기돼도 엉뚱한 곳의 실행 파일을 받지 않게).
+UPDATE_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+                "akansas.synology.me")
+
+
+def check_update_source(catalog) -> str:
+    """자체 업데이트 정보가 믿을 만한지: 버전 형식, https + 정해 둔 주소, SHA-256 (64자리) 필수. 문제가 있으면 까닭 글."""
+    import urllib.parse
+    version = str(catalog.get("arena_version") or "")
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
+        return f"버전 형식이 올바르지 않습니다: {version[:40]!r}"
+    url = urllib.parse.urlsplit(str(catalog.get("arena_url") or ""))
+    host = (url.hostname or "").lower()
+    if url.scheme != "https" or not any(host == h or host.endswith("." + h) for h in UPDATE_HOSTS):
+        return f"업데이트 주소가 허용된 곳이 아닙니다: {url.scheme}://{host}"
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", str(catalog.get("arena_sha256") or "")):
+        return "업데이트 파일의 SHA-256 값이 없습니다."
+    return ""
+
+
 def arena_update_available(catalog):
     latest = catalog.get("arena_version", ARENA_VERSION)
-    if catalog.get("arena_url") and version_key(latest) > version_key(ARENA_VERSION):
+    if catalog.get("arena_url") and version_key(latest) > version_key(ARENA_VERSION) and not check_update_source(catalog):
         return latest
     return None
 
@@ -184,6 +204,9 @@ def apply_arena_update(catalog, progress=None):
     설치 프로그램이 런처가 꺼지기를 기다렸다가 파일을 바꾸고 새 런처를 띄운다."""
     if not getattr(sys, "frozen", False):
         raise RuntimeError("개발 모드(python 실행)에서는 자체 업데이트를 하지 않습니다.")
+    problem = check_update_source(catalog)
+    if problem:
+        raise RuntimeError("업데이트를 받지 않았습니다 — " + problem)
     folder = update_dir()
     folder.mkdir(parents=True, exist_ok=True)
     setup = folder / f"RTS-Arena-Setup-{catalog.get('arena_version', 'new')}.exe"
