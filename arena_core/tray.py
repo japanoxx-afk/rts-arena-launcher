@@ -5,7 +5,11 @@
     풍선 알림 클릭 = on_balloon.
   - 콜백은 트레이 스레드에서 불리므로 post(fn) 으로 화면 스레드에 넘긴다 (arena.py 는 events 큐).
   - 탐색기가 다시 시작되면(TaskbarCreated) 아이콘을 다시 넣는다.
-  - 통합런처를 한 번 더 실행하면(find_and_show) 트레이에 숨어 있는 창을 다시 보여 주고 새 프로세스는 끝낸다.
+  - 통합런처를 한 번 더 실행하면(find_and_show) 이미 켜진 창을 보여 주고 새 프로세스는 끝낸다 (트레이에 숨어 있든 아니든 —
+    통합런처가 둘 뜨면 트레이 아이콘도 둘이 된다).
+  - 아이콘은 고정 GUID(NIF_GUID)로 넣고, 넣기 전에 같은 GUID 를 지운다: 강제 종료·튕김·Windows 끄기로 지우지 못하고 끝난
+    예전 프로세스의 아이콘(마우스를 올려야 사라지는 '유령')이 여러 개 쌓이지 않게 (2026-12-08 사용자 지시 '트레이 아이콘 한 개만').
+    GUID 로 넣지 못하는 PC(다른 경로의 같은 GUID 가 등록된 경우 등)는 예전처럼 uID 로 넣는다.
 Windows 가 아니면 available() 이 False 이고 아무 일도 하지 않는다.
 """
 from __future__ import annotations
@@ -26,7 +30,9 @@ SHOWN = 0x52A
 WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU = 0x0202, 0x0203, 0x0205, 0x007B
 NIN_BALLOONUSERCLICK = 0x0405
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
-NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 0x10
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO, NIF_GUID = 1, 2, 4, 0x10, 0x20
+WM_QUERYENDSESSION, WM_ENDSESSION = 0x0011, 0x0016
+ICON_GUID = (0x5D3A2C71, 0x9B4E, 0x4F2A, (0x8C, 0x61, 0x3E, 0x52, 0xA7, 0x19, 0xD0, 0x4B))   # 통합런처 트레이 아이콘
 NIIF_INFO = 1
 MF_STRING, MF_SEPARATOR, MF_CHECKED = 0, 0x800, 0x8
 TPM_RIGHTBUTTON, TPM_NONOTIFY, TPM_RETURNCMD = 0x2, 0x80, 0x100
@@ -110,7 +116,7 @@ def find_and_show(timeout_ms: int = 1500) -> bool:
         if not hwnd:
             return False
         out = ctypes.c_size_t(0)
-        ok = u.SendMessageTimeoutW(hwnd, WM_SHOWME, 0, 0, 0x0002, timeout_ms, ctypes.byref(out))   # SMTO_ABORTIFHUNG
+        ok = u.SendMessageTimeoutW(hwnd, WM_SHOWME, 1, 0, 0x0002, timeout_ms, ctypes.byref(out))   # SMTO_ABORTIFHUNG
         return bool(ok) and out.value == SHOWN
     except Exception:  # noqa: BLE001
         return False
@@ -127,6 +133,8 @@ class Tray:
         self._ready = threading.Event()
         self._proc = None                # WNDPROC 을 살려 둔다 (GC 되면 죽는다)
         self._icon = None
+        self._guid = True                # 고정 GUID 로 넣는다 (안 되면 False → uID)
+        self.closing = False             # 끝나는 중: 새로 켠 통합런처가 이 창을 띄우려 하지 않게
 
     # ── 숨은 창 (트레이 스레드) ───────────────────────────
     def start(self, wait: float = 3.0) -> bool:
@@ -185,13 +193,16 @@ class Tray:
                 elif event in (WM_RBUTTONUP, WM_CONTEXTMENU):
                     self._menu(hwnd)
                 return 0
-            if msg == WM_SHOWME:
-                if self.visible:
+            if msg == WM_SHOWME:          # wParam 1 = 창이 열려 있어도 앞으로 (새 버전), 0 = 숨어 있을 때만 (옛 버전)
+                if self.visible or (wparam == 1 and not self.closing):
                     self._call(self.on_open)
                     return SHOWN
                 return 0
-            if msg == getattr(self, "_taskbar", -1) and self.visible:     # 탐색기가 다시 시작됨
-                self._notify(NIM_ADD)
+            if msg == WM_ENDSESSION and wparam:                         # Windows 를 끄거나 로그아웃 → 아이콘을 지우고 끝남
+                self.hide()
+                return 0
+            if msg == getattr(self, "_taskbar", -1) and (self.visible or self._temp):     # 탐색기가 다시 시작됨
+                self._add()
                 return 0
             if msg == WM_CLOSE:
                 self._u.DestroyWindow(hwnd)
@@ -232,7 +243,24 @@ class Tray:
         d = NOTIFYICONDATAW()
         d.cbSize, d.hWnd, d.uID, d.uFlags = ctypes.sizeof(NOTIFYICONDATAW), self.hwnd, 1, flags
         d.uCallbackMessage, d.hIcon, d.szTip = WM_TRAY, self._icon, self.tooltip[:127]
+        if self._guid:
+            d.uFlags |= NIF_GUID
+            a, b, c, rest = ICON_GUID
+            d.guidItem.a, d.guidItem.b, d.guidItem.c = a, b, c
+            d.guidItem.d[:] = rest
         return d
+
+    def _add(self) -> bool:
+        """아이콘 넣기. 같은 GUID 의 남은 아이콘(유령)을 먼저 지운다. GUID 로 안 되면 uID 로."""
+        if not self.hwnd:
+            return False
+        if self._guid:
+            self._notify(NIM_DELETE, self._data(0))
+            if self._notify(NIM_ADD):
+                return True
+            log.info("트레이 아이콘을 GUID 로 넣지 못해 예전 방식으로 넣습니다")
+            self._guid = False
+        return self._notify(NIM_ADD)
 
     def _notify(self, action, data=None) -> bool:
         if not self.hwnd:
@@ -247,7 +275,7 @@ class Tray:
         if self._temp:                   # 알림용으로 이미 떠 있다 → 그대로 트레이 아이콘이 된다
             self._temp, self.visible = False, True
             return True
-        self.visible = self._notify(NIM_ADD)
+        self.visible = self._add()
         return self.visible
 
     def hide(self):
@@ -268,7 +296,7 @@ class Tray:
         if not self.hwnd:
             return False
         if not self._temp:
-            if not self._notify(NIM_ADD):
+            if not self._add():
                 return False
             self._temp = True
         d = self._data(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO)
@@ -294,6 +322,7 @@ class Tray:
         return self._notify(NIM_MODIFY, d)
 
     def stop(self):
+        self.closing = True
         if not self.hwnd:
             return
         self.hide()

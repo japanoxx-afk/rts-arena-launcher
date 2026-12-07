@@ -1947,7 +1947,7 @@ def main():
         except Exception:
             pass
     relaunch_as_admin()
-    if tray.find_and_show():          # 이미 켜져 트레이에 숨어 있음 → 그 창을 다시 보여 주고 끝낸다
+    if tray.find_and_show():          # 이미 켜져 있음(트레이에 숨어 있든 아니든) → 그 창을 앞으로 보여 주고 끝낸다
         return
     reporter.setup_logging()
     reporter.log.info("RTS-Arena %s start (frozen=%s)", ARENA_VERSION, getattr(sys, "frozen", False))

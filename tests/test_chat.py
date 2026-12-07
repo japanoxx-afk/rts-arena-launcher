@@ -387,6 +387,27 @@ class TrayTest(unittest.TestCase):
         t.hide()
         t.stop()
 
+    def test_one_icon_per_guid(self):
+        """넣기 전에 같은 GUID 를 지운다 (유령 아이콘), GUID 로 못 넣으면 uID 로 (2026-12-08)."""
+        class Shell:
+            def __init__(self, guid_ok=True):
+                self.calls, self.guid_ok = [], guid_ok
+
+            def Shell_NotifyIconW(self, action, data):
+                d = data._obj
+                self.calls.append((action, bool(d.uFlags & T.NIF_GUID), d.guidItem.a))
+                return 0 if action == T.NIM_ADD and d.uFlags & T.NIF_GUID and not self.guid_ok else 1
+        if not T.available():
+            self.skipTest("NOTIFYICONDATAW 는 Windows 에서만 만든다")
+        for ok in (True, False):
+            t = T.Tray("x.ico", "tip", lambda: None, lambda: [], lambda fn: fn())
+            t.hwnd, t._s, t._icon = 1, Shell(ok), None
+            self.assertTrue(t.show())
+            g = T.ICON_GUID[0]
+            want = [(T.NIM_DELETE, True, g), (T.NIM_ADD, True, g)] + ([] if ok else [(T.NIM_ADD, False, 0)])
+            self.assertEqual(t._s.calls, want)
+            self.assertEqual(t._guid, ok)
+
     @unittest.skipUnless(os.name == "nt", "Windows 전용")
     def test_real_window_messages(self):
         import ctypes
@@ -404,8 +425,16 @@ class TrayTest(unittest.TestCase):
             send(T.WM_TRAY, T.WM_LBUTTONUP)
             send(T.WM_TRAY, T.NIN_BALLOONUSERCLICK)
             self.assertEqual(calls, ["open", "balloon"])
-            self.assertFalse(T.find_and_show())              # 숨어 있지 않으면 새로 켠 쪽이 그대로 뜬다
+            self.assertTrue(T.find_and_show())               # 창이 열려 있어도 그 창을 앞으로 → 새로 켠 쪽은 끝 (아이콘 둘 방지)
+            self.assertEqual(calls[-1], "open")
+            t.closing = True
+            self.assertFalse(T.find_and_show())              # 끝나는 중인 통합런처(자체 업데이트)는 새로 켠 쪽이 그대로 뜬다
+            t.closing = False
             shown = t.show()                                 # 작업 표시줄이 없는 환경에서는 False 일 수 있다
+            if shown:
+                self.assertTrue(t.show())
+                t.hide()
+                self.assertTrue(t.show())                    # 지우고 다시 넣어도 (같은 GUID) 하나
             t.visible = True
             self.assertTrue(T.find_and_show())               # 숨어 있으면 창을 다시 보여 주고 새로 켠 쪽은 끝
             self.assertEqual(calls[-1], "open")
