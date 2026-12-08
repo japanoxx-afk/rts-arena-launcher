@@ -148,4 +148,22 @@ bool onlineKoreanNames(){
  if(memcmp((void*)0x4ae6ee,"\xa8\x80\x75\x6d",4))return false;
  const uint8_t nops[4]={0x90,0x90,0x90,0x90};return patch(0x4ae6ee,nops,4);
 }
-void installOnline(){if(playback)return;onlineAddress();onlineEditBoxes();onlineRelayHooks();onlineTurnDelay();onlineKoreanNames();}
+// Score board after leaving an online match. The in-game menu's quit button (41E268) sends command
+// 0x55 and 20 ticks later (46C6C7) calls 00472F20. Its online branch (F6F3D8 == 1) wrote the result
+// (B8DD2C/B90068) and went straight to the post-game lobby screen 0x140, so a player who left never
+// saw the score board. Victory and defeat reach it through state 0x1C (472770: display mode, 4397E0)
+// and 0x1D (4727D0: board 439CC0, then the same online result with A6EF5C != 1 and 0x140). The
+// offline branch of 00472E90 takes that route for quitting already (A6EF5C = 0, next 0x1C). Do the
+// same online: the board first, the result afterwards (unchanged apart from tick 1500 itself, which
+// 4727D0 counts as too short). Local screens only; nothing is sent differently.
+bool onlineScoreboard(){
+ if(memcmp((void*)0x472f20,"\xa1\xd8\xf3\xf6\x00\x56\xbe\x01\x00\x00\x00\x3b\xc6\x0f\x85\x5f\x01\x00\x00\x81\x3d\x50\xea\xa6\x00\xdc\x05\x00\x00\x73\x35",31))return false;
+ uint8_t code[36]={0x66,0xc7,0x05,0x5c,0xef,0xa6,0x00,0x00,0x00, // mov word [A6EF5C],0
+  0x66,0xc7,0x05,0x38,0xcc,0xce,0x00,0x1c,0x00,                   // mov word [CECC38],0x1C
+  0x66,0xc7,0x05,0x90,0xec,0x4d,0x00,0x8c,0x00,                   // mov word [4DEC90],0x8C
+  0xe8,0,0,0,0,                                                   // call 0046C8B0
+  0x8b,0xc6,0x5e,0xc3};                                           // mov eax,esi / pop esi / ret
+ mem<int32_t>((uintptr_t)code+28)=(int32_t)(0x46c8b0-(0x472f33+32));
+ return patch(0x472f33,code,sizeof(code));
+}
+void installOnline(){if(playback)return;onlineAddress();onlineEditBoxes();onlineRelayHooks();onlineTurnDelay();onlineKoreanNames();onlineScoreboard();}

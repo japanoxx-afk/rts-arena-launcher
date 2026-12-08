@@ -364,12 +364,23 @@ uint32_t __cdecl observerHud(){serviceBattleMusic();attachLocalInput();confineCu
 #ifdef MYTH_PERF_TEST
  auto started=counterNow();drawResources();profileRender(1,started);started=counterNow();drawTimer();profileRender(2,started);
 #else
- drawQueuedBuildings();drawResources();drawTimer();drawHeroes();
+ drawQueuedBuildings();drawResources();drawTimer();
 #endif
 #if defined(MYTH_OBSERVER_CAMERA_TEST) || defined(MYTH_HUD_TEST)
  dumpObserverFrame();
 #endif
 auto result=((uint32_t(__cdecl*)())0x46c380)();restoreHeroes();restoreTimer();restoreResources();return result;}
+// The hero bar is painted inside the selection stage (46BEA0) right before
+// the hero arrival portrait: 46C353 asks 452AB0 (thiscall on 78D028, no
+// stack arguments) whether an announcement is active and 46C368 draws it.
+// Painting the bar at the last stage put it on top of that animation. The
+// underlay is still restored after presentation (observerHud).
+bool patch(uintptr_t where,const void* bytes,size_t n);
+int __fastcall heroLayer(void* notice,void*){heroSurface=nullptr;heroUnderlay.clear();drawHeroes();return ((int(__thiscall*)(void*))0x452ab0)(notice);}
+bool installHeroLayer(){
+ if(memcmp((void*)0x46c34e,"\xb9\x28\xd0\x78\x00\xe8",6)||0x46c358+mem<int32_t>(0x46c354)!=0x452ab0)return true;
+ uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)heroLayer-0x46c358);return patch(0x46c353,call,5);
+}
 bool write(const void* p,size_t n){if(failed)return false;if(!output||ftell(output)<0||ftell(output)+n>128u*1024*1024||fwrite(p,1,n,output)!=n){fail("ERROR: replay write failed or size limit reached");return false;}return true;}
 bool read(void* p,size_t n){if(cursor>input.size()||n>input.size()-cursor){fail("ERROR: truncated replay");return false;}memcpy(p,input.data()+cursor,n);cursor+=n;return true;}
 void finish(){
@@ -698,6 +709,7 @@ bool install(){
  if(hudOnly){
   if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;
   uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,call,5))return false;
+  if(!installHeroLayer())return false;
 #ifdef MYTH_HUD_TEST
   if(!jump(0x470cd1,(void*)loopHook,7)||!jump(0x48d170,(void*)pathHook,5))return false;
 #endif
@@ -769,7 +781,7 @@ bool install(){
   if(!memcmp((void*)0x45e8e2,"\xa1\x3c\xdc\xcb\x00\x0f\xbe\x4e\x76\x3b\xc8\x75\x5a",13)&&!patch(0x45e8ed,"\x90\x90",2))return false;
   if(!memcmp((void*)0x40e54f,"\x0f\xbe\x46\x76\x3b\x05\x3c\xdc\xcb\x00\x0f\x85\x92\x00\x00\x00",16)&&!patch(0x40e559,"\x90\x90\x90\x90\x90\x90",6))return false;
  }
- if(!playback){if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;uint8_t hud[5]={0xe8};mem<int32_t>((uintptr_t)hud+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,hud,5))return false;}
+ if(!playback){if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;uint8_t hud[5]={0xe8};mem<int32_t>((uintptr_t)hud+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,hud,5)||!installHeroLayer())return false;}
 #ifdef MYTH_PERF_TEST
  if(!playback)for(auto site:{std::pair<uintptr_t,uintptr_t>{0x46c68d,(uintptr_t)observerFog},{0x471f02,(uintptr_t)observerBackground}}){uint8_t code[5]={0xe8};mem<int32_t>((uintptr_t)code+1)=(int32_t)(site.second-site.first-5);if(!patch(site.first,code,5))return false;}
  // Keep benchmark commands/camera independent of physical desktop input.

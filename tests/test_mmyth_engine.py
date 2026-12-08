@@ -271,6 +271,19 @@ class PrepareTest(Home, unittest.TestCase):
         self.assertIn("patch(0x4858b2,&none,4)", text)
         self.assertRegex(text, r"void installOnline\(\)\{[^}]*onlineTurnDelay\(\);")
 
+    def test_engine_scoreboard_after_leaving_and_hero_layer(self):
+        """나가기로 끝낸 인터넷 대전도 스코어보드(0x1C)를 거치고, 장수 초상화 막대는 장수 등장 알림 아래에 그린다 (2026-12-09)."""
+        online = (E.CORE / "native" / "online.h").read_text(encoding="utf-8")
+        self.assertIn("memcmp((void*)0x472f20,", online)
+        self.assertIn("patch(0x472f33,code,sizeof(code))", online)
+        self.assertRegex(online, r"void installOnline\(\)\{[^}]*onlineScoreboard\(\);")
+        replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
+        self.assertIn("patch(0x46c353,call,5)", replay)
+        hud = replay[replay.index("uint32_t __cdecl observerHud()"):]
+        hud = hud[:hud.index("return result;}")]
+        self.assertNotIn("drawHeroes()", hud)
+        self.assertIn("restoreHeroes()", hud)
+
     @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
     def test_command_delay_on_the_real_game(self):
         """실제 게임 코드(4858B0 → 486580)를 Unicorn 으로 돌려 핑별 지연(턴 수)을 본다: 100 ms 미만 5턴 → 4턴, 그 위는 같음."""
