@@ -111,6 +111,11 @@
 - **리플레이 자동 업로드**: 태조왕건 런처에는 없던 기능. `arena_core/replay_upload.py` 가 Replays\*.wgr 를
   rtsarena `POST /api/wanggun/replays`(X-Arena-Token = 업로드 토큰)로 올린다 (30초마다 + 게임 끝날 때, 처음엔 최근 3일).
   서버가 더미서버 경기(같은 사람·끝 시각)에 붙인다. 자체 업로더가 없는 새 게임도 이 모듈을 쓴다 (임팩트 오브 파워 .ioprep).
+- **리플레이 세션 폴더는 영문 경로에 (2026-12-08 사용자 리포트 20261208-130016-72b913 '리플레이 폴더 경로에 한글')**: 태조왕건 코드는 세션을
+  `%LOCALAPPDATA%\WGReplay\sessions` 에 두고 게임·WGReplay.dll 이 ANSI 이름을 써서 영문이 아니면 '리플레이 임시 폴더에 영문 경로가 필요합니다' 로 멈춘다
+  (Windows 사용자 이름이 한글). `wanggun_engine.session_root()` = LOCALAPPDATA 가 영문이면 그대로, 아니면 `%ProgramData%\RTS-Arena`(그것도 아니면 `C:\RTS-Arena`).
+  `_ascii_sessions` 가 원본 `replay_runtime.start_session` 을 감싸 그 안에서만 LOCALAPPDATA 를 그 경로로 보이게 한다 (복사본은 그대로, 게임 환경 변수도 그대로).
+  8.3 짧은 이름은 원본의 `Path.resolve()` 가 긴 한글 이름으로 되돌려 쓸 수 없다. 시험 `AsciiSessionTest`.
 - 경기 결과: 더미서버 2.3+ 는 0x24FF 의 'Results:Win/Lose' 글자로 판단 (첫 바이트는 결과가 아님 — 2026-11-29 실제 확인).
 - 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처

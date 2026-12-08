@@ -50,7 +50,59 @@ def mod(name: str):
     if name.split(".")[0] in SHADOWED:
         raise ValueError(f"{name}: 라크무 런처와 이름이 같은 모듈은 core() 로 불러옵니다.")
     _add_path()
-    return importlib.import_module(name)
+    module = importlib.import_module(name)
+    if name == "replay_runtime":
+        _ascii_sessions(module)
+    return module
+
+
+def session_root() -> Path:
+    """리플레이 세션 폴더를 둘 곳 (영문 경로만).
+
+    태조왕건 코드는 세션을 %LOCALAPPDATA%\WGReplay\sessions 에 두는데, 게임·WGReplay.dll 이 ANSI 파일 이름을 써서 경로에 영문이 아닌
+    글자가 있으면 '리플레이 임시 폴더에 영문 경로가 필요합니다' 로 멈춘다 (Windows 사용자 이름이 한글인 PC — 2026-12-08 사용자 리포트).
+    → LOCALAPPDATA 가 영문이면 그대로, 아니면 %ProgramData%\RTS-Arena, 그것도 아니면 시스템 드라이브의 RTS-Arena 폴더.
+    (8.3 짧은 이름은 태조왕건 코드의 Path.resolve() 가 다시 긴 한글 이름으로 바꿔 쓸 수 없다.)"""
+    def ok(p):
+        return bool(p) and str(p).isascii()
+    local = os.environ.get("LOCALAPPDATA", "")
+    if ok(local):
+        return Path(local)
+    data = os.environ.get("ProgramData") or os.environ.get("PROGRAMDATA") or ""
+    if ok(data):
+        return Path(data) / "RTS-Arena"
+    drive = os.environ.get("SystemDrive", "C:")
+    return Path((drive if ok(drive) else "C:") + "\\") / "RTS-Arena"
+
+
+class _Env:
+    """replay_runtime 안에서만 LOCALAPPDATA 를 영문 경로로 보이게 하는 os 대신 (나머지는 진짜 os)."""
+
+    def __init__(self, root):
+        self.environ = dict(os.environ, LOCALAPPDATA=str(root))
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+def _ascii_sessions(runtime):
+    """replay_runtime.start_session 이 세션 폴더를 session_root() 아래에 만들게 한다 (원본 코드는 그대로 — 감싸기만)."""
+    if getattr(runtime.start_session, "_arena_ascii", False):
+        return
+    original = runtime.start_session
+
+    def start_session(base, config, mode, archive=None):
+        root = session_root()
+        if str(root) == os.environ.get("LOCALAPPDATA"):
+            return original(base, config, mode, archive)
+        saved = runtime.os
+        runtime.os = _Env(root)            # 게임·작업 프로세스는 진짜 환경 변수를 그대로 받는다 (independent_popen 은 env 를 넘기지 않음)
+        try:
+            return original(base, config, mode, archive)
+        finally:
+            runtime.os = saved
+    start_session._arena_ascii = True
+    runtime.start_session = start_session
 
 
 def _load(name: str, path: Path):

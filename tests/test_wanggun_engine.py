@@ -212,3 +212,46 @@ class EngineContractTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AsciiSessionTest(unittest.TestCase):
+    """Windows 사용자 이름이 한글이어도 리플레이 세션 폴더는 영문 경로에 (2026-12-08 사용자 리포트)."""
+
+    def test_session_root(self):
+        from unittest import mock
+        from arena_games import wanggun_engine as E
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "C:\\Users\\bob\\AppData\\Local", "ProgramData": "C:\\ProgramData"}):
+            self.assertEqual(str(E.session_root()), "C:\\Users\\bob\\AppData\\Local")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "C:\\Users\\홍길동\\AppData\\Local", "ProgramData": "C:\\ProgramData"}):
+            self.assertEqual(E.session_root(), Path("C:\\ProgramData") / "RTS-Arena")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "C:\\Users\\홍길동\\AppData\\Local", "ProgramData": "D:\\데이터",
+                                          "SystemDrive": "C:"}):
+            self.assertEqual(E.session_root(), Path("C:\\") / "RTS-Arena")
+
+    def test_start_session_uses_ascii_root(self):
+        """원본 start_session 은 그대로, 그 안에서만 LOCALAPPDATA 가 영문 경로로 보인다 (진짜 환경 변수는 그대로)."""
+        import tempfile
+        from unittest import mock
+        from arena_games import wanggun_engine as E
+        rr = E.mod("replay_runtime")
+        self.assertTrue(rr.start_session._arena_ascii)
+        E._ascii_sessions(rr)                                    # 두 번 감싸지 않음
+        seen = {}
+        root = Path(tempfile.mkdtemp())
+
+        def fake(base, config, mode, archive=None):
+            seen["local"] = rr.os.environ.get("LOCALAPPDATA")
+            seen["name"] = rr.os.name
+            return "s"
+        korean = "C:\\Users\\홍길동\\AppData\\Local"
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": korean}), mock.patch.object(E, "session_root", lambda: root):
+            original = rr.start_session
+            try:
+                rr.start_session = fake
+                E._ascii_sessions(rr)
+                self.assertEqual(rr.start_session("b", {}, "800x600"), "s")
+                self.assertEqual(seen, {"local": str(root), "name": os.name})
+                self.assertIs(rr.os, os)
+                self.assertEqual(os.environ["LOCALAPPDATA"], korean)
+            finally:
+                rr.start_session = original

@@ -310,7 +310,8 @@ class TaejoWanggeon(GameModule):
             out.append("홀펀칭 (마지막 실행): " + self._engine.p2p_status)
         if self.portmap_result:
             out.append("P2P 포트 (게임 시작 때): " + " / ".join(self.portmap_result.get("lines", [])))
-        sessions = Path(os.environ.get("LOCALAPPDATA", str(self.base_dir))) / "WGReplay" / "sessions"
+        from . import wanggun_engine
+        sessions = wanggun_engine.session_root() / "WGReplay" / "sessions"
         try:
             recent = sorted((p for p in sessions.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[-5:]
         except OSError:
