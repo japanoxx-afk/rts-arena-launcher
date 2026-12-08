@@ -116,6 +116,11 @@
   (Windows 사용자 이름이 한글). `wanggun_engine.session_root()` = LOCALAPPDATA 가 영문이면 그대로, 아니면 `%ProgramData%\RTS-Arena`(그것도 아니면 `C:\RTS-Arena`).
   `_ascii_sessions` 가 원본 `replay_runtime.start_session` 을 감싸 그 안에서만 LOCALAPPDATA 를 그 경로로 보이게 한다 (복사본은 그대로, 게임 환경 변수도 그대로).
   8.3 짧은 이름은 원본의 `Path.resolve()` 가 긴 한글 이름으로 되돌려 쓸 수 없다. 시험 `AsciiSessionTest`.
+- **'게임 설치가 잘못 되었습니다. 다시 인스톨 하세요.' (2026-12-07 리포트 20261207-235834-b811c5, D:\WangGun 에 압축만 푼 PC)**: WangGun.exe 는 시작할 때(0x451A60)
+  HKLM\Software\TRIGGER\Wang 의 GamePath 를 읽어 그 폴더로 옮기고, 없으면 0x451BD5 에서 이 창을 띄우고 끝난다. 원래는 설치 프로그램·DGGL 이
+  게임 폴더 `DOOGIE\_WangGun.reg` 를 넣었다. `arena_games/wanggun_reg.ensure` 가 게임·리플레이 시작 전에 GamePath = 통합런처의 게임 폴더(없거나 다르면),
+  나머지 값은 없을 때만 (DOOGIE reg → 없으면 DEFAULTS; 제품 번호 TitleNO·CN 은 저장소에 넣지 않음). 32비트 보기(WOW6432Node), winreg 로 직접.
+  진단 리포트에 레지스트리 줄. 시험 `tests/test_wanggun_reg.py`.
 - 경기 결과: 더미서버 2.3+ 는 0x24FF 의 'Results:Win/Lose' 글자로 판단 (첫 바이트는 결과가 아님 — 2026-11-29 실제 확인).
 - 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처

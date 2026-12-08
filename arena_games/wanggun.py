@@ -159,6 +159,7 @@ class TaejoWanggeon(GameModule):
         if engine.running():
             raise NotReady("태조왕건이 이미 실행 중입니다. 게임을 끈 뒤 다시 실행하세요.")
         engine.server_ip, engine.server_name = self.server_target()   # games.wanggeon.server_host(도메인)를 푼 IP, 도메인
+        self._ensure_registry()
         engine.play(resolution or self.default_resolution)
         return SessionHandle(engine, self._poke_upload), True
 
@@ -231,6 +232,7 @@ class TaejoWanggeon(GameModule):
         engine = self.engine()
         if engine.running():
             raise NotReady("태조왕건이 실행 중입니다. 게임을 끈 뒤 다시 재생하세요.")
+        self._ensure_registry()
         engine.play_replay(path)
         return SessionHandle(engine)
 
@@ -332,7 +334,24 @@ class TaejoWanggeon(GameModule):
                                               if any(d in l for d in L.DEFAULT_DOMAINS) and not l.strip().startswith("#")))
         except Exception:  # noqa: BLE001
             pass
+        try:
+            from . import wanggun_reg
+            out.append(wanggun_reg.report())
+        except Exception as e:  # noqa: BLE001
+            out.append(f"레지스트리: 읽지 못함 ({e})")
         return "\n".join(out)
+
+    def _ensure_registry(self):
+        """게임이 시작할 때 읽는 설치 정보(HKLM\\Software\\TRIGGER\\Wang GamePath)가 없으면 '다시 인스톨 하세요' 로 끝난다 → 채운다."""
+        from arena_core import reporter
+        from . import wanggun_reg
+        try:
+            done = wanggun_reg.ensure(self.game_dir)
+        except OSError as e:
+            reporter.log.warning("태조왕건 설치 정보(레지스트리)를 쓰지 못함: %s", e)
+            return
+        if done:
+            reporter.log.info(done)
 
     # ── 리플레이 자동 업로드 ─────────────────────────────
     def uploader(self):
