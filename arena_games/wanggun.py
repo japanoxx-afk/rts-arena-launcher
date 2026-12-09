@@ -339,19 +339,33 @@ class TaejoWanggeon(GameModule):
             out.append(wanggun_reg.report())
         except Exception as e:  # noqa: BLE001
             out.append(f"레지스트리: 읽지 못함 ({e})")
+        try:
+            from . import wanggun_wsk
+            out.append(wanggun_wsk.report(self.game_dir))
+        except Exception as e:  # noqa: BLE001
+            out.append(f"wsk.dat: 읽지 못함 ({e})")
         return "\n".join(out)
 
     def _ensure_registry(self):
-        """게임이 시작할 때 읽는 설치 정보(HKLM\\Software\\TRIGGER\\Wang GamePath)가 없으면 '다시 인스톨 하세요' 로 끝난다 → 채운다."""
+        """게임이 시작할 때 읽는 설치 정보(HKLM\\Software\\TRIGGER\\Wang GamePath)가 없으면 '다시 인스톨 하세요' 로 끝난다 → 채운다.
+        CD 키(wsk.dat 수정 시각 + TitleNO)도 맞춘다 (wanggun_wsk)."""
         from arena_core import reporter
         from . import wanggun_reg
         try:
             done = wanggun_reg.ensure(self.game_dir)
         except OSError as e:
             reporter.log.warning("태조왕건 설치 정보(레지스트리)를 쓰지 못함: %s", e)
-            return
+            done = ""
         if done:
             reporter.log.info(done)
+        from . import wanggun_wsk
+        try:
+            fixed = wanggun_wsk.repair(self.game_dir)
+        except OSError as e:
+            reporter.log.warning("태조왕건 wsk.dat 시각을 되돌리지 못함 (CD-KEY 오류가 날 수 있음): %s", e)
+            return
+        if fixed:
+            reporter.log.info("태조왕건 wsk.dat 수정 시각을 원래대로 (CD-KEY): %s", ", ".join(fixed))
 
     # ── 리플레이 자동 업로드 ─────────────────────────────
     def uploader(self):

@@ -1,4 +1,6 @@
 """ZIP 설치본 압축 해제 (한글 파일명, 경로 탈출 방지, 용량 확인, 진행률)."""
+import os
+import time
 import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -84,9 +86,20 @@ def extract(zip_path: Path, target: Path, progress=None, cancel=None, strip: str
                     done += len(block)
                     if progress:
                         progress(done, total)
+            _keep_time(dest, info)
             if cancel and cancel():
                 raise Cancelled()
     return root
+
+
+def _keep_time(dest: Path, info) -> None:
+    """ZIP 에 적힌 수정 시각(지역 시간)을 그대로 남긴다. 시각을 키에 쓰는 게임이 있다
+    (태조왕건 wsk.dat — 풀 때 시각이 남으면 'Not available CD-KEY', wanggun_wsk)."""
+    try:
+        t = time.mktime(tuple(info.date_time) + (0, 0, -1))
+        os.utime(dest, (t, t))
+    except (OSError, ValueError, OverflowError):
+        pass
 
 
 def find_dir_with(root: Path, required: list, max_depth=4):

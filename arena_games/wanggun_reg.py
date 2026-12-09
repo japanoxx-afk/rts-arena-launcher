@@ -53,15 +53,27 @@ def parse_reg(text: str) -> dict:
     return out
 
 
-def wanted(game_dir) -> dict:
-    """채울 값: DEFAULTS 위에 게임 폴더 DOOGIE\\_WangGun.reg ('%path%' 는 게임 폴더로), GamePath = 게임 폴더."""
-    want = dict(DEFAULTS)
+# 그 게임 폴더와 짝인 값: 다른 값이 있으면 바꾼다 (나머지는 없을 때만 채움).
+# TitleNO·CN 은 CD 키의 뒷부분이고 앞부분은 같은 폴더의 wsk.dat 이다 (wanggun_wsk) — 다른 설치(예: C:\\Program Files
+# 의 정품 1.016)가 남긴 TitleNO 와 섞이면 'Not available CD-KEY' (2026-12-09 리포트 20261209-021612-d48eb4).
+# GameVer 도 그 설치의 것이라 함께 맞춘다. 게임 폴더의 .reg 에 있는 값만 이렇게 한다.
+FOLDER_BOUND = ("TitleNO", "CN", "GameVer")
+
+
+def folder_values(game_dir) -> dict:
+    """게임 폴더 DOOGIE\\_WangGun.reg 의 값 (없으면 {})."""
     try:
         raw = Path(game_dir, *REG_FILE).read_bytes()
         text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("cp949", "replace")
-        want.update(parse_reg(text))
+        return parse_reg(text)
     except (OSError, UnicodeError):
-        pass
+        return {}
+
+
+def wanted(game_dir) -> dict:
+    """채울 값: DEFAULTS 위에 게임 폴더 DOOGIE\\_WangGun.reg ('%path%' 는 게임 폴더로), GamePath = 게임 폴더."""
+    want = dict(DEFAULTS)
+    want.update(folder_values(game_dir))
     want["GamePath"] = str(game_dir)
     return want
 
@@ -107,16 +119,22 @@ def ensure(game_dir, registry=None) -> str:
     if not game_dir or not Path(game_dir, "WangGun.exe").is_file():
         return ""
     have = registry.read() or {}
+    bound = {k for k in folder_values(game_dir) if k in FOLDER_BOUND}
     done = []
     for name, value in wanted(game_dir).items():
         old = have.get(name)
         if name == "GamePath":
             if isinstance(old, str) and _same_dir(old, value):
                 continue
+        elif name in bound:
+            if old == value:
+                continue
         elif name in have:
             continue
         registry.write(name, value)
-        done.append(f"{name}={value!r}" + (f" (예전 {old!r})" if name == "GamePath" and old else ""))
+        secret = name in ("TitleNO", "CN")
+        done.append((f"{name} (게임 폴더 값으로)" if secret else f"{name}={value!r}")
+                    + (f" (예전 {old!r})" if name in ("GamePath", "GameVer") and old is not None and old != value else ""))
     return ("태조왕건 설치 정보(레지스트리)를 채움: " + ", ".join(done)) if done else ""
 
 

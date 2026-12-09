@@ -49,6 +49,18 @@ class WangGunRegTest(unittest.TestCase):
         reg.values["GamePath"] = str(game).upper() + "\\"
         self.assertEqual(R.ensure(game, reg), "")                            # 대소문자·끝 \\ 만 다르면 같은 폴더
 
+    def test_key_values_follow_the_game_folder(self):
+        """다른 설치(정품 1.016)가 남긴 TitleNO·GameVer 는 이 폴더의 값으로 — wsk.dat 와 짝 (2026-12-09 CD-KEY 리포트)."""
+        game = self.game()
+        reg = FakeRegistry({"GamePath": str(game), "TitleNO": "OTHER", "CN": "9", "GameVer": 1016, "GameSpeed": 3})
+        done = R.ensure(game, reg)
+        self.assertEqual((reg.values["TitleNO"], reg.values["GameVer"], reg.values["GameSpeed"]), ("T-x", 1000, 3))
+        self.assertEqual(reg.values["CN"], "9")                              # .reg 에 없는 값은 그대로
+        self.assertNotIn("T-x", done)                                        # 기록에 제품 번호를 남기지 않음
+        self.assertNotIn("OTHER", done)
+        self.assertIn("TitleNO (게임 폴더 값으로)", done)
+        self.assertEqual(R.ensure(game, reg), "")
+
     def test_not_a_game_folder(self):
         reg = FakeRegistry()
         self.assertEqual(R.ensure(Path(tempfile.mkdtemp()), reg), "")

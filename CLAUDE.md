@@ -121,6 +121,12 @@
   게임 폴더 `DOOGIE\_WangGun.reg` 를 넣었다. `arena_games/wanggun_reg.ensure` 가 게임·리플레이 시작 전에 GamePath = 통합런처의 게임 폴더(없거나 다르면),
   나머지 값은 없을 때만 (DOOGIE reg → 없으면 DEFAULTS; 제품 번호 TitleNO·CN 은 저장소에 넣지 않음). 32비트 보기(WOW6432Node), winreg 로 직접.
   진단 리포트에 레지스트리 줄. 시험 `tests/test_wanggun_reg.py`.
+- **'Error / Not available CD-KEY' (2026-12-09 리포트 20261209-021612-d48eb4, 통합런처로 설치한 PC)**: KAURI.dll CD 키 검사(0x10060582, 실패 → 0x1005C059 MessageBox 후 종료)의
+  키 = 앞 6글자 + '-' + 레지스트리 TitleNO. 앞 6글자는 게임 폴더 `wsk.dat`(정수 6개)에서 각각 `iCARUS_GetFileAge("wsk.dat")`(= 마지막 수정 시각, 지역 시간 DOS 날짜·시간)를 뺀 값이다
+  (0x10060344) → **파일 시각이 바뀌면 키가 깨진다.** 1.0.49 까지 `installer.extract` 가 시각을 풀 때 시각으로 남겼다 → 이제 ZIP 시각을 남긴다(`_keep_time`, 모든 게임).
+  이미 설치된 것은 `arena_games/wanggun_wsk.repair` 가 게임·리플레이 시작 전에 게임 폴더와 `.wanggun-launcher\*\replay-*` 의 아는 wsk.dat(SHA-256)를 원래 시각(DGGL 판 2014-01-04 17:25:00)으로.
+  또 그 PC 에는 예전 정품 설치(C:\Program Files, GameVer 1016)의 TitleNO 가 남아 있었다 → `wanggun_reg.FOLDER_BOUND`(TitleNO·CN·GameVer)는 게임 폴더 DOOGIE reg 값과 다르면 바꾼다.
+  기록·리포트에 제품 번호를 남기지 않는다. 진단 리포트에 wsk.dat 줄. 시험 `tests/test_wanggun_wsk.py`. 실제 PC 확인 전.
 - 경기 결과: 더미서버 2.3+ 는 0x24FF 의 'Results:Win/Lose' 글자로 판단 (첫 바이트는 결과가 아님 — 2026-11-29 실제 확인).
 - 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처
