@@ -5,9 +5,12 @@
 - 인터넷 대전: 게임 안 HQnet → ESL 이 정한 서버(hqnet.cqcq.kr, 다른 분이 운영). 통합런처는 주소를 바꾸지 않는다.
 - 경기 연결은 DirectPlay(TCP/IP) — Windows 기능 DirectPlay 가 꺼져 있으면 알린다 (천년의신화와 같은 안내).
 - 설치본: NAS (arena.json games.esl.setup_url), 기본 폴더 Downloads\\rtsarena\\ESL.
-- 리플레이: 아직 없다 (천년의신화 엔진 이식 검토 중 — CLAUDE.md '조선의반격').
+- 리플레이: 준비 중 (천년의신화 엔진 이식). ESL DLL 이 실행 중에 게임 코드를 고치므로 먼저 '코드 변경 기록'
+  (esl_probe.dll, 게임 메모리를 읽기만 함)으로 실제 게임에서 바뀐 자리를 모은다 — 에러리포트에 들어간다.
 """
 import os
+import shutil
+import time
 from pathlib import Path
 
 from .base import GameModule, NotReady
@@ -71,6 +74,17 @@ class JoseonEsl(GameModule):
                 "인터넷 대전은 게임 안 HQnet 에서 합니다 (ESL 이 정한 서버).\n\n"
                 "리플레이 기능은 준비 중입니다.")
 
+    def options(self) -> list:
+        return [{"type": "check", "label": "리플레이 준비: 게임 코드 변경 기록 (게임 메모리를 읽기만 함, 에러리포트에 들어감)",
+                 "value": self.probe_enabled(), "set": lambda v: self._set("probe", v)}]
+
+    def _set(self, key, value):
+        self.state[key] = value
+        self.save()
+
+    def probe_enabled(self) -> bool:
+        return bool(self.state.get("probe", True))
+
     def launch(self, action, resolution, ip=None):
         game = self.game_dir
         if not game:
@@ -78,11 +92,58 @@ class JoseonEsl(GameModule):
         if game_running(game):
             raise NotReady("선택한 폴더의 게임이 이미 실행 중입니다.")
         self._directplay_warning()
+        env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+        if self.probe_enabled():
+            try:
+                env.update(self._probe_env(game))
+            except Exception as exc:  # noqa: BLE001 — 기록이 안 돼도 게임은 그대로 띄운다
+                from arena_core import reporter
+                reporter.log.warning("조선의반격 코드 변경 기록 준비 실패: %s", exc)
         try:
-            proc = self._popen([game / EXE], game)
+            import subprocess
+            proc = subprocess.Popen([str(game / EXE)], cwd=str(game), env=env)
         except OSError as exc:
             raise NotReady(f"게임을 실행하지 못했습니다: {exc}") from None
         return proc, True
+
+    # ── 리플레이 준비: 코드 변경 기록 (esl_probe) ────────────────────────
+    @staticmethod
+    def probe_root() -> Path:
+        from arena_core.paths import modules_dir
+        return modules_dir("esl") / "probe"
+
+    def _probe_env(self, game) -> dict:
+        """천년의신화와 같은 불러오기 DLL(게임 폴더 wsock32.dll — 원래 것은 wsock32_org.dll 로 두고 넘김)이
+        게임 창이 뜬 뒤 esl_probe.dll 을 불러온다. 결과는 세션 폴더의 probe-*.txt."""
+        from . import mmyth_engine as E
+        source = E.bundled("esl_probe", "esl_probe.dll")
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        engine = self.probe_root().parent / "esl_probe.dll"
+        if not engine.is_file() or engine.read_bytes() != source.read_bytes():
+            shutil.copyfile(source, engine)
+        E.install_loader(game)
+        session = self.probe_root() / time.strftime("%Y%m%d-%H%M%S")
+        session.mkdir(parents=True, exist_ok=True)
+        old = sorted(p for p in self.probe_root().iterdir() if p.is_dir())
+        for stale in old[:-10]:                      # 최근 10번만 남긴다
+            shutil.rmtree(stale, ignore_errors=True)
+        return {"MYTH_ENGINE": str(engine), "MYTH_REPLAY_DIR": str(session)}
+
+    def probe_report(self) -> str:
+        """가장 최근 기록 (메뉴·전투). 에러리포트용 — 큰 파일은 앞부분만."""
+        root = self.probe_root()
+        sessions = sorted((p for p in root.iterdir() if p.is_dir()), reverse=True) if root.is_dir() else []
+        for session in sessions:
+            parts = []
+            for name in ("engine.txt", "probe-menu.txt", "probe-battle.txt"):
+                f = session / name
+                if f.is_file():
+                    text = f.read_text(encoding="utf-8", errors="replace")
+                    parts.append(f"[{name}]\n" + (text[:60000] + "\n… (줄임)" if len(text) > 60000 else text))
+            if parts:
+                return f"세션 {session.name}\n" + "\n".join(parts)
+        return "기록 없음 (톱니 메뉴의 '게임 코드 변경 기록'을 켜고 게임을 메뉴·전투까지 실행하면 생깁니다)"
 
     def _directplay_warning(self):
         """인터넷 대전 방 만들기·참가는 Windows 기능 DirectPlay 가 있어야 한다 — 게임은 그대로 띄우고 한 번 알린다."""
@@ -116,4 +177,5 @@ class JoseonEsl(GameModule):
                 else:
                     lines.append(f"  {name}: 없음")
         return [{"name": "조선의반격 설치 정보", "text": "\n".join(lines)},
-                {"name": "Windows DirectPlay 확인", "text": E.directplay_report()}]
+                {"name": "Windows DirectPlay 확인", "text": E.directplay_report()},
+                {"name": "조선의반격 게임 코드 변경 기록 (리플레이 준비)", "text": self.probe_report()}]

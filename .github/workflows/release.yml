@@ -47,6 +47,9 @@ jobs:
       - name: Build mmyth loader (Millennium Myth engine loader wsock32.dll)
         run: python arena_games/mmyth_loader/build.py
 
+      - name: Build ESL probe (Joseon ESL game code change recorder, read-only)
+        run: python arena_games/esl_probe/build.py
+
       - name: Millennium Myth game engine (MythReplay.dll, compiled from the vendored C++ source with MSVC x86)
         run: python tools/build_mmyth_engine.py
 

@@ -115,6 +115,11 @@ mmyth_loader = os.path.join('arena_games', 'mmyth_loader', 'wsock32.dll')
 if not os.path.isfile(mmyth_loader):
     raise SystemExit('mmyth_loader/wsock32.dll 없음: 먼저 python arena_games/mmyth_loader/build.py')
 datas.append((mmyth_loader, 'mmyth_loader'))
+# 조선의반격(ESL): 게임 코드 변경 기록 DLL (arena_games/esl_probe/build.py, zig — 저장소에 넣음)
+esl_probe = os.path.join('arena_games', 'esl_probe', 'esl_probe.dll')
+if not os.path.isfile(esl_probe):
+    raise SystemExit('esl_probe/esl_probe.dll 없음: 먼저 python arena_games/esl_probe/build.py')
+datas.append((esl_probe, 'esl_probe'))
 
 # 임팩트 오브 파워: iop_core(원본 Python 런처)를 .py 그대로 넣고 iop_engine 이 그 폴더를 sys.path 에 넣어 실행한다.
 # 원본이 sys._MEIPASS 에서 찾는 웹 맵 에디터(map_editor_web)·cnc-ddraw(game-assets)는 exe 최상위에도 둔다.

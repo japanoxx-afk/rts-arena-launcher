@@ -75,6 +75,7 @@ jobs:
           python arena_games/iop_p2p/build.py
           python tools/build_samchun_controls.py
           python arena_games/mmyth_loader/build.py
+          python arena_games/esl_probe/build.py
           python tools/build_mmyth_engine.py
           python -m unittest discover -s tests -v
 
