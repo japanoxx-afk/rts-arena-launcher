@@ -459,6 +459,16 @@
   - 게임 폴더의 `MMyth.Online.exe`·`mmp2p.dll`·`mmp2p.ini` 는 시험용이었다 (런처 0.7.5 로 실행하면 필요 없다).
 - 남은 일: 실제 게임 두 대로 서버·중계·엔진 확인, 리플레이 업로드(rtsarena 받는 곳 + `arena_core/replay_upload.py`).
 
+## 조선의반격(ESL) 구조 (2026-12-11 사용자 지시 '조선의반격(ESL) 추가')
+
+- `arena_games/esl.py` (`JoseonEsl`): 게임 폴더의 `[ESL]Syw2plus.exe` 를 **그대로** 띄운다 (옆 `[ESL]Syw2plus.dll` 이 ESL 기능을 넣는다 — ESL 쪽에서 자주 새 판이 나오므로 실행 파일·DLL 을 고치지 않는다).
+  폴더 판별 = exe + DLL. 기본 폴더 `Downloads\rtsarena\ESL`, 이미 설치 후보 `Downloads\[ESL]Syw2plus`. 설치본 NAS arena.json `games.esl.setup_url` = sharing/VULMU00Y0.
+- 인터넷 대전 = ESL 이 정한 **hqnet.cqcq.kr** (Jeongyong-park 님이 운영하는 HQnet — 우리 서버 아님, 그 저장소 코드는 복사하지 않는다). `external_server = True` →
+  server_key·server_host 없음(접속자 수 표시 없음), 전적 사이트 단추 = `https://hq.cqcq.kr/ranking/syw2plus_esl` (arena.json `games.esl.stats_url` 로 바꿀 수 있음).
+- 경기 연결은 DirectPlay — 꺼져 있으면 천년의신화와 같은 안내(`mmyth_engine.directplay_installed`). 게임 폴더의 dpwsockx.dll·wsock32.dll(IPXWrapper)은 ESL 배포물 그대로 둔다.
+- 대표 그림 = 사용자가 준 표지(420×493 → 위 150px 부터 4:3 으로 잘라 380×284 등), 아이콘 = exe 의 256색 32×32 를 키움.
+- 리플레이: 아직 없다 (천년의신화 엔진 이식 검토 — 아래 작업 기록). 시험 `tests/test_esl.py`.
+
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
 - 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2 · IOP · MMyth).

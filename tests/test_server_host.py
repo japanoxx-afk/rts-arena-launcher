@@ -62,6 +62,8 @@ class ResolveTest(unittest.TestCase):
         from arena_games import MODULES
         self.assertTrue(MODULES)
         for cls in MODULES:
+            if cls.external_server:                                                       # 조선의반격 ESL: 게임이 정한 서버 그대로
+                continue
             game = updater.DEFAULT_CATALOG["games"][cls.id]
             self.assertEqual(game.get("server_host"), HOST, cls.id)                     # 모든 게임: 도메인
             m = cls(Settings(), lambda: updater.DEFAULT_CATALOG)
@@ -73,7 +75,8 @@ class ResolveTest(unittest.TestCase):
         import json
         remote = json.loads((ROOT / "arena.json").read_text(encoding="utf-8"))
         for cls in MODULES:
-            self.assertEqual(remote["games"][cls.id].get("server_host"), HOST, cls.id)
+            if not cls.external_server:
+                self.assertEqual(remote["games"][cls.id].get("server_host"), HOST, cls.id)
 
 
 class ProxySourceTest(unittest.TestCase):
