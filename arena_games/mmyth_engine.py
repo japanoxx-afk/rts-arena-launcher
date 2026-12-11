@@ -1064,8 +1064,10 @@ def publish(session) -> Path:
             existing, _ = read(target)
             if existing["CommandsSHA256"] != file_hash(session / "commands.partial"):
                 raise MythError("기존 리플레이와 기록이 다릅니다.")
+            _mark_published(session, target)
             return target
         create(target, session, info)
+        _mark_published(session, target)
         log(f"리플레이 저장 완료: {target}")
         return target
     finally:
@@ -1076,18 +1078,47 @@ def publish(session) -> Path:
             pass
 
 
+# 보관함에 한 번 넣은 세션 표시. 원본 Replays.Recover 는 끝난 세션마다 보관함에 파일이 없으면 다시 만든다 →
+# 사용자가 리플레이를 지워도 런처를 켜거나 목록을 열 때마다 되살아났다 (2026-12-11 사용자 리포트).
+# 이제 한 번 넣은 세션은 다시 만들지 않는다. 표시가 생기기 전의 세션(MARKERS_FROM 이 없던 때)은
+# 하루가 지났으면 이미 넣은 것으로 본다 — 그 사이 못 넣은 것은 게임이 끝난 직후에 recover 가 이미 넣었다.
+PUBLISHED = "published.txt"
+MARKERS_FROM = "markers.txt"
+OLD_SESSION_SECONDS = 24 * 3600
+
+
+def _mark_published(session: Path, target: Path) -> None:
+    try:
+        (session / PUBLISHED).write_text(target.name, encoding="utf-8")
+    except OSError as exc:
+        log(f"리플레이 저장 표시 실패: {exc}")
+
+
 def recover() -> list:
-    """게임이 끝났는데 보관함에 못 들어간 기록(런처가 먼저 꺼진 경우 등)을 마저 저장한다."""
+    """게임이 끝났는데 보관함에 못 들어간 기록(런처가 먼저 꺼진 경우 등)을 마저 저장한다.
+    한 번 보관함에 넣은 기록은 사용자가 지웠어도 다시 만들지 않는다."""
     root, done = user_home() / "R", []
     if not root.is_dir():
         return done
+    first = not (root / MARKERS_FROM).is_file()
     for session in root.iterdir():
         try:
-            if session.is_dir() and (session / "identity.json").is_file() and (session / "commands.partial").is_file() \
-                    and _read_text(session / "status.txt") == "COMPLETE":
-                done.append(publish(session))
+            if not (session.is_dir() and (session / "identity.json").is_file() and (session / "commands.partial").is_file()
+                    and _read_text(session / "status.txt") == "COMPLETE"):
+                continue
+            if (session / PUBLISHED).is_file():
+                continue
+            if first and time.time() - (session / "status.txt").stat().st_mtime > OLD_SESSION_SECONDS:
+                _mark_published(session, Path("(표시 전에 저장됨)"))
+                continue
+            done.append(publish(session))
         except Exception as exc:  # noqa: BLE001
             log(f"리플레이 복구 확인 필요: {exc}")
+    if first:
+        try:
+            (root / MARKERS_FROM).write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+        except OSError:
+            pass
     return done
 
 

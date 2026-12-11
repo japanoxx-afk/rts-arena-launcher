@@ -483,7 +483,8 @@ class ArchiveTest(Home, unittest.TestCase):
     def test_publish_read_stage_and_recover(self):
         s = self.session(["길동", "철수", "", "", "", "", "", ""])
         self.assertEqual(E.recover(), [E.library() / f"{E.parse_time('2026-12-04T15:04:57.7119915Z'):%Y%m%d-%H%M%S}-{s.name}.mythreplay"])
-        target = E.recover()[0]                                                 # 다시 해도 같은 파일
+        self.assertEqual(E.recover(), [])                                       # 한 번 넣은 기록은 다시 안 만듦
+        target = E.publish(s)                                                   # 직접 다시 하면 같은 파일
         info, details = E.read(target)
         self.assertEqual((info["Frames"], info["FirstTick"], info["LastTick"], info["Players"], info["TickMilliseconds"]),
                          (3, 10, 12, [0, 1], 50))
@@ -522,6 +523,24 @@ class ArchiveTest(Home, unittest.TestCase):
             E.publish(s)
         with self.assertRaisesRegex(E.MythError, "세션 경로"):
             E.publish(self.tmp)
+
+    def test_deleted_replay_stays_deleted(self):
+        """보관함에서 지운 리플레이를 런처가 되살리지 않는다 (2026-12-11 사용자 리포트)."""
+        s = self.session()
+        target = E.recover()[0]
+        target.unlink()
+        self.assertEqual((E.recover(), target.exists()), ([], False))
+        # 표시가 생기기 전의 세션: 하루 지난 것은 이미 넣은 것으로, 최근 것은 넣는다
+        (s / E.PUBLISHED).unlink()
+        (E.user_home() / "R" / E.MARKERS_FROM).unlink()
+        old = time.time() - 2 * 24 * 3600
+        os.utime(s / "status.txt", (old, old))
+        self.assertEqual(E.recover(), [])
+        self.assertTrue((s / E.PUBLISHED).is_file())
+        (s / E.PUBLISHED).unlink()
+        (E.user_home() / "R" / E.MARKERS_FROM).unlink()
+        os.utime(s / "status.txt")
+        self.assertEqual(E.recover(), [target])
 
     def test_unfinished_session_is_kept(self):
         s = self.session()

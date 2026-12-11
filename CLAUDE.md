@@ -264,6 +264,9 @@
   설정(화면 모드·확인란·단축키)은 통합런처 settings (원본 `settings.json` 은 읽지도 쓰지도 않는다).
 - 리플레이 저장: 원본은 `--replay-watch` 프로세스를 따로 띄웠다 → 통합런처는 `Game` 의 감시 스레드가 첫 경기가 끝나면(`status.txt` = COMPLETE)
   보관함에 넣고, 못 넣은 것은 다음에 통합런처를 켜거나 리플레이 목록을 열 때 `recover()` 가 마저 넣는다.
+- **지운 리플레이가 되살아남 (2026-12-11 사용자 리포트)**: 원본 `Replays.Recover`(= `recover()`)는 `R\<id>` 의 끝난 세션마다 보관함에 파일이 없으면 다시 만든다 →
+  보관함에서 지워도 런처를 켜거나 리플레이 목록을 열 때마다 되살아났다 (원본 1000year 런처도 같음). 이제 `publish` 가 세션에 `published.txt` 를 남기고
+  `recover` 는 그 세션을 건너뛴다. 표시 전의 세션은 처음 한 번(`R\markers.txt` 없음) 하루 지난 것을 이미 넣은 것으로 표시. 시험 `test_deleted_replay_stays_deleted`.
 - 인터넷 대전: arena.json `games.mmyth` `server_host`(akansas.synology.me) · `lobby_port` 6114 · `relay_port` 6116 → 엔진 환경 변수
   (`MYTH_HQNET_*`·`MYTH_RELAY_*`, 엔진 `native/online.h` 가 실행 중인 게임 메모리에 적용 — 실행 파일·hosts 는 그대로). 톱니 메뉴에서 끌 수 있다.
   `mmyth_net.py`·`mmyth_edit.py`(실행 파일을 고치는 방식)는 엔진 방식이 나오기 전 시험용으로, 게임 모듈은 쓰지 않는다.
