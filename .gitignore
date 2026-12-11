@@ -33,4 +33,3 @@ arena_games/mmyth_loader/thunks.inc
 arena_games/mmyth_loader/test/*.dll
 arena_games/mmyth_loader/test/*.exe
 arena_games/mmyth_bin/
-arena_games/esl_probe/esl_probe.dll

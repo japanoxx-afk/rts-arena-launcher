@@ -459,23 +459,11 @@
   - 게임 폴더의 `MMyth.Online.exe`·`mmp2p.dll`·`mmp2p.ini` 는 시험용이었다 (런처 0.7.5 로 실행하면 필요 없다).
 - 남은 일: 실제 게임 두 대로 서버·중계·엔진 확인, 리플레이 업로드(rtsarena 받는 곳 + `arena_core/replay_upload.py`).
 
-## 조선의반격(ESL) 구조 (2026-12-11 사용자 지시 '조선의반격(ESL) 추가')
+## 조선의반격(ESL) — 넣었다가 뺐다 (2026-12-11 추가 v1.0.51 → 2026-12-12 사용자 지시로 제거)
 
-- `arena_games/esl.py` (`JoseonEsl`): 게임 폴더의 `[ESL]Syw2plus.exe` 를 **그대로** 띄운다 (옆 `[ESL]Syw2plus.dll` 이 ESL 기능을 넣는다 — ESL 쪽에서 자주 새 판이 나오므로 실행 파일·DLL 을 고치지 않는다).
-  폴더 판별 = exe + DLL. 기본 폴더 `Downloads\rtsarena\ESL`, 이미 설치 후보 `Downloads\[ESL]Syw2plus`. 설치본 NAS arena.json `games.esl.setup_url` = sharing/VULMU00Y0.
-- 인터넷 대전 = ESL 이 정한 **hqnet.cqcq.kr** (Jeongyong-park 님이 운영하는 HQnet — 우리 서버 아님, 그 저장소 코드는 복사하지 않는다). `external_server = True` →
-  server_key·server_host 없음(접속자 수 표시 없음), 전적 사이트 단추 = `https://hq.cqcq.kr/ranking/syw2plus_esl` (arena.json `games.esl.stats_url` 로 바꿀 수 있음).
-- 경기 연결은 DirectPlay — 꺼져 있으면 천년의신화와 같은 안내(`mmyth_engine.directplay_installed`). 게임 폴더의 dpwsockx.dll·wsock32.dll(IPXWrapper)은 ESL 배포물 그대로 둔다.
-- 대표 그림 = 사용자가 준 표지(420×493 → 위 150px 부터 4:3 으로 잘라 380×284 등), 아이콘 = exe 의 256색 32×32 를 키움.
-- **리플레이 (2026-12-11 사용자 지시 '천년의신화처럼', 이식 진행 중)**: 1000year 엔진(native/replay.cpp)을 ESL 주소로 옮긴다.
-  - Syw2plus.exe 는 MMyth.exe 와 같은 엔진 계열이라 명령어 8개 묶음으로 맞춰 보면 대부분 자리가 1:1 로 대응한다 (예: 전투 한 틱 46C5A0→41C770,
-    패킷 받기 4353A1→4AE8EF, 명령 입력 435040→4AE550, 상태 분기 470CD1→4233B8, 세이브 경로 48D170→440A80, 상태 변수 4DEC90→4ED818).
-    엔진 주소 219개 중 158개 자동 대응. 다른 점: 패킷 크기 0x68 → **0x3C**, 유닛·플레이어 구조체 크기 확인 필요.
-  - ⚠ **ESL DLL 이 같은 자리를 이미 고친다**: 자체 hook 표(검증 포함)로 4AE8EF(패킷 받기, jmp 6바이트)·4AE550 안쪽(4AE556·4AE835·4AE880) 등.
-    ESL 새 판마다 바뀔 수 있다 → 먼저 `arena_games/esl_probe/probe.c`(zig, `build.py` — 게임 메모리를 **읽기만**)가 메뉴·전투 때 실행 중 .text 와
-    파일의 차이를 세션 폴더(`%LOCALAPPDATA%\RTS-Arena\modules\esl\probe\<시각>\probe-*.txt`)에 남기고, 에러리포트 '게임 코드 변경 기록' 칸에 들어간다.
-    불러오기는 천년의신화의 mmyth_loader(게임 폴더 wsock32.dll, ESL 의 IPXWrapper 는 wsock32_org.dll 로 넘김). 톱니 메뉴로 끌 수 있다(기본 켬).
-  - 다음: 그 기록으로 ESL hook 과 안 겹치게(또는 이어 붙여) 기록·재생 hook 을 정하고 엔진을 만든다. 시험 `tests/test_esl.py`.
+- 1.0.51 에 게임 모듈(`arena_games/esl.py`)·코드 변경 기록 DLL(`esl_probe`)·MMyth→ESL 주소 대응표가 있었다 — 필요하면 git 기록(커밋 4ff01c2·e5e2b32·5c2ff07)에서 되살린다.
+  인터넷 대전은 hqnet.cqcq.kr(다른 분 운영), ESL DLL 이 패킷 받기(4AE8EF)·명령 입력(4AE550 안쪽) 등을 실행 중에 고쳐 리플레이 이식이 어렵다는 분석도 그 기록에 있다.
+- 1.0.51 로 조선의반격을 실행한 PC 의 게임 폴더에는 통합런처 wsock32.dll(원래 것은 wsock32_org.dll)이 남아 있을 수 있다 (MYTH_ENGINE 없이 뜨면 아무 일도 하지 않고 넘김).
 
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 

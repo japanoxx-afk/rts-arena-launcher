@@ -46,9 +46,6 @@ DEFAULT_CATALOG = {
             "lobby_port": 6114,                                    # deploy/mmyth-live 로비
             "relay_port": 6116,                                    # 경기 중계 (TCP+UDP)
         },
-        "esl": {
-            "setup_url": "https://akansas.synology.me:5001/sharing/VULMU00Y0",   # 조선의반격(ESL) 설치본
-        },
     },
 }
 

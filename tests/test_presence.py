@@ -79,9 +79,6 @@ class PresenceTest(unittest.TestCase):
     def test_every_game_has_server_key(self):
         """새 게임도 프리서버 접속자를 보여 주도록 server_key 를 정한다 (rtsarena <KEY>_ONLINE_URL)."""
         for cls in MODULES:
-            if cls.external_server:                                    # 다른 분이 운영하는 서버 (조선의반격 ESL)
-                self.assertIsNone(cls.server_key, cls.__name__)
-                continue
             self.assertTrue(cls.server_key, f"{cls.__name__}.server_key 가 없습니다")
 
 
