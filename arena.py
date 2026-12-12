@@ -912,13 +912,24 @@ class ArenaApp(tk.Tk):
                               "subtitle": "받기가 끝나면 설치 프로그램이 새 버전으로 바꾸고 통합런처를 다시 시작합니다."})
 
     def on_replay(self):
-        m = self.current
+        self.open_replays(self.current)
+
+    def open_replays(self, m, topmost=False):
+        """리플레이 창. topmost = 게임 위에 (조선의반격: 게임 메뉴의 '리플레이' 단추 — esl.JoseonEsl._replay_button)."""
         try:
             rows = m.list_replays()
         except NotReady as exc:
             alert(self, "리플레이", str(exc))
             return
-        ReplayWindow(self, m, rows)
+        w = ReplayWindow(self, m, rows)
+        if topmost:
+            try:
+                w.attributes("-topmost", True)
+                w.deiconify()
+                w.lift()
+                w.focus_force()
+            except tk.TclError:
+                pass
 
     def on_map_editor(self):
         m = self.current
@@ -1587,7 +1598,7 @@ class ReplayWindow(tk.Toplevel):
         if not sel:
             return
         row = self.rows[sel[0]]
-        if self.m.id in self.app.running:
+        if self.m.id in self.app.running and not getattr(self.m, "plays_in_running_game", False):
             alert(self, "리플레이", "게임이 실행 중입니다. 게임을 끈 뒤 다시 재생하세요.")
             return
         try:
@@ -1905,6 +1916,16 @@ def self_test(out_path):
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["mmyth_error"] = repr(exc)
+    try:   # 조선의반격: 게임 안 DLL(esl_menu.dll)·불러오기 DLL·원본 버전 정보가 exe 안에 있는지
+        from arena_games import esl_engine as EE
+        from arena_games.esl import JoseonEsl
+        result["esl_source"] = JoseonEsl.engine_info(None).get("launcher_version", "")
+        result["esl_engine_dll"] = EE.engine_source().is_file() and EE.engine_source().read_bytes()[:2] == b"MZ"
+        result["esl_loader"] = EE.loader_path().is_file() and EE.LOADER_MARK in EE.loader_path().read_bytes()
+        result["ok"] = bool(result["ok"] and result["esl_source"] and result["esl_engine_dll"] and result["esl_loader"])
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["esl_error"] = repr(exc)
     try:                                              # 트레이 아이콘 창 (Win32) 이 exe 안에서 만들어지는지
         t = tray.Tray(asset("app.ico"), ARENA_NAME, lambda: None, lambda: [], lambda fn: fn())
         result["tray"] = bool(t.start()) and bool(t._icon)

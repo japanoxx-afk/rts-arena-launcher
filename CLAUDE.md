@@ -459,22 +459,45 @@
   - 게임 폴더의 `MMyth.Online.exe`·`mmp2p.dll`·`mmp2p.ini` 는 시험용이었다 (런처 0.7.5 로 실행하면 필요 없다).
 - 남은 일: 실제 게임 두 대로 서버·중계·엔진 확인, 리플레이 업로드(rtsarena 받는 곳 + `arena_core/replay_upload.py`).
 
-## 조선의반격(ESL) — 넣었다가 뺐다 (2026-12-11 추가 v1.0.51 → 2026-12-12 사용자 지시로 제거)
+## 조선의반격(ESL) 구조 (2026-12-13 다시 넣음 — 사용자 지시 "ESL 런처 기능을 이식, 둘을 같이 운영, ESL 런처가 업데이트되면 통합런처도 자동으로")
 
-- 1.0.51 에 게임 모듈(`arena_games/esl.py`)·코드 변경 기록 DLL(`esl_probe`)·MMyth→ESL 주소 대응표가 있었다 — 필요하면 git 기록(커밋 4ff01c2·e5e2b32·5c2ff07)에서 되살린다.
-  인터넷 대전은 hqnet.cqcq.kr(다른 분 운영), ESL DLL 이 패킷 받기(4AE8EF)·명령 입력(4AE550 안쪽) 등을 실행 중에 고쳐 리플레이 이식이 어렵다는 분석도 그 기록에 있다.
-- 1.0.51 로 조선의반격을 실행한 PC 의 게임 폴더에는 통합런처 wsock32.dll(원래 것은 wsock32_org.dll)이 남아 있을 수 있다 (MYTH_ENGINE 없이 뜨면 아무 일도 하지 않고 넘김).
+ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 이다. 게임 = `[ESL]Syw2plus.exe`. ESL 런처 exe 는 받지도, 실행하지도 않는다.
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/esl_core/` | esl 복사본 (`tools/sync_esl.py`, **직접 고치지 않음**). src/ = C# 원본, native/ = 게임 안 DLL C 소스·build.cmd, PATCHNOTES.md. `UPSTREAM.json` = 원본 커밋·버전·해시·`ported`(이식 기준 C# 해시) |
+| `arena_games/esl_engine.py` | **C# 이식**: 리플레이 파일(ReplayFile — ESLRPL01·섹션·맵 이름·플레이어 표), 목록(ReplayLibrary — %LOCALAPPDATA%\ESL\Replays + 게임 폴더 Replays), 재생 확인(같은 exe SHA-256), 업로드 판정(ArenaUpload.Inspect — net=1·사람 둘), DxWnd 창모드·와이드(WindowMode·WideScreen.PrepareDxWnd), 게임 환경 변수(GameSession.Start), 실행 중 게임에 재생 요청(PlayReplay 이벤트 + play-request-<pid>.txt), 게임의 '리플레이' 단추(OpenReplays 이벤트) |
+| `arena_games/esl.py` | 화면 ↔ 엔진 (`JoseonEsl`, server_key `esl`): 게임 시작, 해상도 800×600 / 1024×600(와이드), 톱니(인트로 건너뛰기·자동 녹화·재생 배속·창모드·창 크기·마우스 가두기), 리플레이 목록·재생(게임이 켜져 있으면 게임 안에서 — `plays_in_running_game`), 업로드(/api/esl/replays), 진단 |
+| `arena_games/esl_loader/` | **불러오기 DLL** (게임 폴더 `wsock32.dll`, 원래 것은 `wsock32_org.dll` 로 넘김, `build.py`, zig) — 아래 |
+| `tools/build_esl_engine.py` | 빌드 때 원본 `native/build.cmd` 의 gcc 줄(소스·라이브러리·옵션)을 읽어 zig 로 `arena_games/esl_bin/esl_menu.dll` |
+| `tests/test_esl_engine.py` | 복사본 무수정, **이식 계약**(인트로·와이드 주소·메인 메뉴 상태·환경 변수·이벤트 이름·리플레이 형식·배속·창 크기·업로드 규칙·기본값을 원본 글에서 확인), 리플레이 파일, 창모드 ini, 불러오기 설치 |
+
+- **넣는 방법만 원본과 다르다 (백신 규칙)**: 원본 GameSession 은 게임을 멈춘 채 띄워 WriteProcessMemory 로 인트로 call 2곳(0x424790·0x424760 → NOP5)·화면 모드 표(0x464B68, 1024×600)를
+  고치고, 메인 메뉴(WORD [0x4ED818] == 9)에서 CreateRemoteThread(LoadLibraryW) 로 esl_menu.dll 을 넣는다. 통합런처는 `esl_loader` 가 게임 프로세스 안 DllMain 에서
+  같은 주소·같은 원래 바이트 확인으로 고치고(`ESL_SKIP_INTRO`·`ESL_WIDE`), 새 스레드가 메인 메뉴를 기다렸다가(상태 분기 0x4233B8 의 바이트로 주소 확인, 60초) `LoadLibraryW(ESL_ENGINE)`.
+  결과 = 세션(`%LOCALAPPDATA%\ESL\arena\<시각>`) `engine.txt`. `ESL_ENGINE` 없이 뜬 게임(원본 ESL 런처·직접 실행)에서는 아무것도 하지 않는다 → 두 런처를 같이 써도 된다.
+  1.0.51 의 코드 변경 기록용 wsock32.dll(mmyth 표시)은 바꿔 끼운다 (원래 것 wsock32_org.dll 은 그대로).
+- 게임 안 DLL 은 `%LOCALAPPDATA%\ESL\bin\esl_menu-<해시12>.dll` 로 복사해 쓴다. 자료 위치는 원본과 같다 (Replays, launcher.log·menu-hook.log — 통합런처 줄은 `[RTS-Arena]`).
+  설정은 통합런처 settings (원본 settings.json 은 읽지 않는다).
+- 인터넷 대전 주소(akansas.synology.me 로비 6118·중계 6120)는 게임 안 DLL(esl_net.c)이 정한다 — 통합런처가 따로 하는 일 없음. 전적 사이트 /esl/ (rtsarena `arena/games/esl.py`, ESL_ONLINE_URL :6119).
+- **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이, 남은 게임 강제 종료.
+- **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
+  게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.
+  변수 `ESL_AUTO_RELEASE=true` 는 사용자가 켜는 설정 (켜면 main·Release 까지, 아니면 `sync/esl-v<버전>` 브랜치 + 이슈).
+  build.cmd 컴파일 줄 형식이 바뀌면 `build_esl_engine.py` 가 멈춘다 (새 소스 파일 추가는 자동으로 따라감).
+- 아이콘·대표 그림은 1.0.51 때 사용자가 준 것 (`icon_esl*.png`·`logo_esl.png`·`hero_esl_*.png`). 설치 폴더 기본 `Downloads\rtsarena\[ESL]Syw2plus` (+ `Downloads\[ESL]Syw2plus` 자동 찾기).
+- **실제 게임으로 확인하지 못한 것**: 불러오기 DLL 이 인트로·와이드를 고치고 메인 메뉴에서 esl_menu.dll 을 올리는지 (원본 GameSession 과 같은 주소·확인이지만, [ESL]Syw2plus.dll 이 그 전에 같은 곳을 고치면 '바이트가 달라 건너뜀' 으로 기록된다).
 
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
-- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2 · IOP · MMyth).
+- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2 · IOP · MMyth · [ESL]Syw2plus).
   NAS ZIP 을 그 폴더에 풀고(ZIP 이 폴더 하나로 감싸져 있으면 벗김 — `installer.game_target` + `extract(strip=)`)
   설치 경로를 자동으로 지정한다. 설치 창에서 rtsarena 대신 다른 상위 폴더를 고를 수 있다.
 
 ## 전적 사이트 링크 (모든 게임 공통, 2026-12-04 사용자 지시)
 
 - 게임 화면 오른쪽 위 `🏆 전적 사이트` = `GameModule.stats_url()` = `arena.json site_url` + `/<server_key>/`
-  (rakmu · wanggun · samchun · iop · mmyth). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
+  (rakmu · wanggun · samchun · iop · mmyth · esl). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
 
 ## 에러리포트
 

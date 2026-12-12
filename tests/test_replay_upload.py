@@ -159,6 +159,6 @@ class IopUploadTest(UploadTest):
         urls = {x.id: x.stats_url() for x in (M(Settings(), lambda: cat) for M in MODULES) if x.available}
         self.assertEqual(urls, {"rhakmu": self.url + "/rakmu/", "wanggeon": self.url + "/wanggun/",
                                 "cheonmyeong2": self.url + "/samchun/", "iop": self.url + "/iop/",
-                                "mmyth": self.url + "/mmyth/"})
+                                "mmyth": self.url + "/mmyth/", "esl": self.url + "/esl/"})
         cat["games"] = {"iop": {"stats_url": "https://example.org/x"}}
         self.assertEqual(m.stats_url(), "https://example.org/x")

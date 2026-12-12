@@ -1,0 +1,20 @@
+/* Shared helpers for the ESL launcher hook DLL. */
+#ifndef ESL_HOOK_H
+#define ESL_HOOK_H
+#include <windows.h>
+
+#define THISCALL __attribute__((thiscall))
+
+void logLine(const char *fmt,...);
+int  callTarget(DWORD site,DWORD *target);
+int  patchCall(DWORD site,void *hook);
+
+void replayInstall(void);   /* after the menu hooks are in place */
+void replayOnTitle(void);   /* every time the main menu is (re)built */
+void replayShutdown(void);  /* DLL_PROCESS_DETACH */
+
+void wideInstall(void);     /* 1024x600: full-size map view, centred command panel (esl_wide.c) */
+void screenInstall(void);   /* stretched menu screens, no Windows pointer over the game (esl_screen.c) */
+void windowInstall(void);   /* Alt+Enter: window <-> full screen (esl_window.c) */
+void netInstall(void);      /* HQNET -> NAS server + DirectPlay relay (esl_net.c, esl_p2p.c) */
+#endif

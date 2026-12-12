@@ -35,6 +35,11 @@
       "server_ip": "112.159.73.235",
       "lobby_port": 6114,
       "relay_port": 6116
+    },
+    "esl": {
+      "server_host": "akansas.synology.me",
+      "server_ip": "112.159.73.235",
+      "setup_url": "https://akansas.synology.me:5001/sharing/VULMU00Y0"
     }
   },
   "arena_url_github": "https://github.com/japanoxx-afk/rts-arena-launcher/releases/download/v1.0.51/RTS-Arena-Setup.exe"
