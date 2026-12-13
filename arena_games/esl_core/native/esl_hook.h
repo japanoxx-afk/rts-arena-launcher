@@ -13,6 +13,11 @@ void replayInstall(void);   /* after the menu hooks are in place */
 void replayOnTitle(void);   /* every time the main menu is (re)built */
 void replayShutdown(void);  /* DLL_PROCESS_DETACH */
 
+void heroInstall(void);     /* hero portraits at the top left (esl_hero.c) */
+void heroDraw(int all);
+void heroHide(void);
+void heroInput(void);
+
 void wideInstall(void);     /* 1024x600: full-size map view, centred command panel (esl_wide.c) */
 void screenInstall(void);   /* stretched menu screens, no Windows pointer over the game (esl_screen.c) */
 void windowInstall(void);   /* Alt+Enter: window <-> full screen (esl_window.c) */

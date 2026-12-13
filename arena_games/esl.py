@@ -64,6 +64,8 @@ class JoseonEsl(GameModule):
              "set": lambda v: self._set("skip_intro", v)},
             {"type": "check", "label": "전투 자동 녹화 (리플레이)", "value": s["record"],
              "set": lambda v: self._set("record", v)},
+            {"type": "check", "label": "장수 프로필 표시 (왼쪽 위 초상화, 체력·마나)", "value": s["hero_profile"],
+             "set": lambda v: self._set("hero_profile", v)},
             {"type": "choice", "label": "리플레이 시작 배속", "value": s["replay_speed"],
              "choices": [(v, f"{v // 100}배") for v in E.SPEEDS], "set": lambda v: self._set("replay_speed", v)},
             {"type": "check", "label": "창모드", "value": s["windowed"], "set": lambda v: self._set("windowed", v)},

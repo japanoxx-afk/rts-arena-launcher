@@ -123,7 +123,7 @@
 #define TAG_HASHES 3u
 #define TAG_INFO   4u
 #define TAG_END    0xFFFFFFFFu
-#define HASH_VERSION 7      /* bump when hashRanges/hashSkip change: older files only warn on a mismatch */
+#define HASH_VERSION 8      /* bump when hashRanges/hashSkip change: older files only warn on a mismatch */
 
 /* journal records (tmp\\session-<pid>.dat), used to rebuild a recording after a crash */
 #define JR_CMDS    2u
@@ -291,6 +291,12 @@ static const struct { DWORD lo,hi; } hashSkip[]={
 /* Click marker of a move order (object 0x8929B4): shown flag and animation frame, one step per drawn
  * frame (0x438840); the last frame number stays behind. Only the player who clicked has it. */
 #define CLICK_MARK 0x008929C0u
+/* What the command panel shows of a selected hero: the four items and a shown flag (0x49B6D0, 0x498F3D).
+ * Only written, never read, and different as soon as the viewer selects another unit. Hashed as zero
+ * since version 8; in older files chunk ITEM_CHUNK is not compared. */
+#define ITEM_LO 0x00975968u
+#define ITEM_HI 0x0097597Cu
+#define ITEM_CHUNK 31
 static int skipped(DWORD a) {
     for(unsigned i=0;i<sizeof hashSkip/sizeof *hashSkip;i++)if(a>=hashSkip[i].lo&&a<hashSkip[i].hi)return 1;
     return 0;
@@ -312,6 +318,7 @@ static void hashState(DWORD *out,int asVersion6) {
                 DWORD v=*(const DWORD*)a;
                 if(!asVersion6&&a==CLICK_MARK)v=0;
                 else if(!asVersion6&&a+3>=MSG_LO&&a<MSG_HI)v=a>=MSG_LO?0:v&(0xFFFFFFFFu>>(8*(a+4-MSG_LO)));
+                if(a+3>=ITEM_LO&&a<ITEM_HI)for(int i=0;i<4;i++)if(a+i>=ITEM_LO&&a+i<ITEM_HI)v&=~(0xFFu<<(8*i));
                 h=(h^v)*16777619u;
             }
             for(;a<e;a++)if(!skipped(a))h=(h^*(const BYTE*)a)*16777619u;
@@ -726,8 +733,10 @@ static void playTick(DWORD tick) {
         const HashRec *r=&play.hashes[play.hcur];
         if(play.hashVersion==6)hashState(old,1);   /* recorded with the message lines and click marker */
         char diff[HASH_CHUNKS*3+1]; int nd=0,len=0;
-        for(int i=0;i<HASH_CHUNKS&&i<(int)r->count;i++)
+        for(int i=0;i<HASH_CHUNKS&&i<(int)r->count;i++) {
+            if(i==ITEM_CHUNK&&play.hashVersion<8)continue;
             if(h[i]!=r->h[i]&&(play.hashVersion!=6||old[i]!=r->h[i])) { nd++; len+=sprintf(diff+len,"%d,",i); play.chunkBad[i]++; }
+        }
         play.checks++;
         /* A few UI values differ for a moment (selection, camera); a real desync stays different. */
         if(nd) {
@@ -739,7 +748,7 @@ static void playTick(DWORD tick) {
                 /* A real desync means what follows is no longer the recorded game: stop and say so.
                  * Files from an older hash layout only log it (their hashes cover different memory);
                  * version 6 differs only in chunk 0, which holds the message lines and the click marker. */
-                if(play.hashVersion==HASH_VERSION||(play.hashVersion==6&&strcmp(diff,"0,"))) { play.paused=1; play.notice=2; }
+                if(play.hashVersion>=7||(play.hashVersion==6&&strcmp(diff,"0,"))) { play.paused=1; play.notice=2; }
             }
         } else play.streak=0;
     }
@@ -892,6 +901,7 @@ static DWORD inputOrig,unitPanelOrig,hudOrig,mapTextOrig;
 static int hookInput(void) {   /* pointing at and selecting units of the other players */
     revealOn();
     int r=((Fn0)inputOrig)();
+    heroInput();
     revealOff();
     return r;
 }
@@ -905,7 +915,8 @@ static int THISCALL hookUnitPanel(void *self,DWORD unit,void *surface) {
     return r;
 }
 static int hookHud(void) {
-    if(!play.active||!play.hideHud)return ((Fn0)hudOrig)();
+    if(!play.active||!play.hideHud) { int r=((Fn0)hudOrig)(); heroDraw(play.active&&play.fogOff); return r; }
+    heroHide();
     void *surf=*(void**)BACK_SURFACE; HDC dc;
     if(!surf)return 0;
     /* Outside 1024x600 the map ends above the command panel; clear what the panel left there. */
@@ -983,6 +994,7 @@ static void installSpectator(void) {
         {SITE_HUD,&hudOrig,(void*)hookHud},{SITE_MAP_TEXT,&mapTextOrig,(void*)hookMapText}};
     for(int i=0;i<4;i++)
         if(!callTarget(kept[i].site,kept[i].orig)||!patchCall(kept[i].site,kept[i].hook))logLine("replay: no call at %08lX",kept[i].site);
+    heroInstall();
     BYTE *p=(BYTE*)HERO_CHECK; DWORD old;
     if(!memcmp(p,hero,6)&&VirtualProtect(p,6,PAGE_EXECUTE_READWRITE,&old)) {
         p[0]=0xE8; *(LONG*)(p+1)=(LONG)((DWORD)eslHeroStub-(HERO_CHECK+5)); p[5]=0x90;

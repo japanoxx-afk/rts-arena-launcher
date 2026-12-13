@@ -129,7 +129,7 @@ class ContractTest(unittest.TestCase):
         s = cs("Settings.cs")
         for cs_name, ours in (("RecordReplays", "record"), ("SkipIntro", "skip_intro"), ("ReplaySpeed", "replay_speed"),
                               ("WideScreen", "wide"), ("Windowed", "windowed"), ("WindowScale", "window_scale"),
-                              ("LockMouse", "lock_mouse")):
+                              ("LockMouse", "lock_mouse"), ("HeroProfile", "hero_profile")):
             m = re.search(rf"\b{cs_name}\s*=\s*(\w+)", s)
             self.assertIsNotNone(m, cs_name)
             want = {"true": True, "false": False}.get(m.group(1), m.group(1))

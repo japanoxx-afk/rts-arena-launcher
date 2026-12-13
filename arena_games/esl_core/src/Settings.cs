@@ -9,6 +9,7 @@ namespace Esl {
         public bool AutoUpdate=true;
         public bool RecordReplays=true;
         public bool SkipIntro=true;
+        public bool HeroProfile=true; // 게임 화면 왼쪽 위의 장수 초상화
         public int ReplaySpeed=100;   // 리플레이 시작 배속(%)
         public bool WideScreen=false; // 1024×600 와이드 화면
         public bool Windowed=false;   // 창모드

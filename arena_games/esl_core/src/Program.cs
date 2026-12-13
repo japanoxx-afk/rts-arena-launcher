@@ -218,6 +218,7 @@ namespace Esl {
             s.OpenReplaysRequested+=()=>ui.BeginInvoke((Action)(()=>ShowReplays(null)));
             s.Exited+=()=>{ try { ui.BeginInvoke((Action)OnGameExited); } catch {} };
             Environment.SetEnvironmentVariable("ESL_REPLAY_SPEED",settings.ReplaySpeed.ToString());
+            Environment.SetEnvironmentVariable("ESL_HERO_PROFILE",settings.HeroProfile?"1":"0");
             try { s.Start(gameFolder,settings.RecordReplays,playReplay,settings); session=s; }
             catch(Exception ex) {
                 Log.Write("게임 실행/메뉴 확장 실패: "+ex);

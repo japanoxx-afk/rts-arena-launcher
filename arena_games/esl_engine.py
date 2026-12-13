@@ -42,7 +42,7 @@ SCALES = (100, 150, 200, 250, 300)     # 창 크기(%)
 
 # [Settings] 기본값
 DEFAULTS = {"record": True, "skip_intro": True, "replay_speed": 100, "wide": False, "windowed": False,
-            "window_scale": 150, "lock_mouse": True}
+            "window_scale": 150, "lock_mouse": True, "hero_profile": True}
 
 
 class EslError(Exception):
@@ -549,6 +549,7 @@ def environment(game_dir, s: dict, play_replay=None, session=None, engine=None, 
         "ESL_WINDOW_SIZE": f"{w}x{h}",
         "ESL_WINDOW_LOCK": "1" if s.get("lock_mouse", True) else "0",
         "ESL_REPLAY_SPEED": str(int(s.get("replay_speed", 100))),
+        "ESL_HERO_PROFILE": "1" if s.get("hero_profile", True) else "0",
         # 불러오기(esl_loader)가 읽는다 — 원본 런처에는 없음
         "ESL_ENGINE": str(engine or ""),
         "ESL_SKIP_INTRO": "1" if s.get("skip_intro", True) else "0",
