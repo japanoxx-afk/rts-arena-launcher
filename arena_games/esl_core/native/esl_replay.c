@@ -44,6 +44,14 @@
 #define FN_LOAD         0x00440FF0u
 #define FN_POSTLOAD     0x004C70D0u
 #define SITE_CONSUMER   0x0041C86Cu
+#define FN_BATTLE_CLEAR 0x0041CA80u
+#define GAME_STATE      0x004ED818u
+#define STATE_WON       0x18
+#define STATE_LOST      0x1A
+#define HQNET_ON        0x00C4B7E0u  /* 1 while logged in to HQNET */
+#define WIN_TIME        0x0097590Cu  /* set when the battle is decided, some seconds before it ends */
+#define LOSE_TIME       0x00975910u
+#define CONNECTION_LOST 0x00B93970u
 #define SITE_BATTLE     0x004245D2u
 #define SITE_TITLE_MENU 0x004248C0u
 #define SITE_LOAD_DLG   0x004A3001u
@@ -152,6 +160,7 @@ typedef struct {
     char ver[32],sha[80];
     char map[96];            /* UTF-8 */
     char players[1024];      /* UTF-8 JSON array */
+    char result[128];        /* "server=..\nme=..\nresult=..\nteams=..\n", empty when the game was not on HQNET */
     WCHAR dir[MAX_PATH];     /* output folder ("" = default) */
     Buf start,cmds,hashes;
 } Session;
@@ -398,12 +407,12 @@ static int writeReplay(Session *s,const char *why) {
     swprintf(tmp,MAX_PATH,L"%ls.partial",path);
     for(char *c=s->ver;*c;c++)if(*c=='"'||*c=='\\'||*c<0x20)*c='_';
     for(char *c=s->sha;*c;c++)if(*c=='"'||*c=='\\'||*c<0x20)*c='_';
-    char meta[2048],info[320];
+    char meta[2048],info[512];
     int ml=snprintf(meta,sizeof meta,"{\"FormatVersion\":1,\"LauncherVersion\":\"%s\",\"GameExeSha256\":\"%s\",\"Recorded\":\"%04d-%02d-%02dT%02d:%02d:%02d\",\"Map\":\"%s\",\"DurationSeconds\":%lu,\"Ticks\":%lu,\"Players\":%s}",
         s->ver,s->sha,t->wYear,t->wMonth,t->wDay,t->wHour,t->wMinute,t->wSecond,s->map,secs,ticks,s->players[0]?s->players:"[]");
     if(ml<0||ml>=(int)sizeof meta) { logLine("replay: meta too long"); return 0; }
-    int il=sprintf(info,"engine=2\nhashv=%d\nstartTick=%lu\nlastTick=%lu\nhashEvery=%d\nhashChunks=%d\nreload=%d\nnet=%d\ntickMs=%lu\nend=%s\n",
-        HASH_VERSION,s->startTick,s->lastTick,HASH_EVERY,HASH_CHUNKS,s->reload,s->net,s->tickMs,why);
+    int il=sprintf(info,"engine=2\nhashv=%d\nstartTick=%lu\nlastTick=%lu\nhashEvery=%d\nhashChunks=%d\nreload=%d\nnet=%d\ntickMs=%lu\nend=%s\n%s",
+        HASH_VERSION,s->startTick,s->lastTick,HASH_EVERY,HASH_CHUNKS,s->reload,s->net,s->tickMs,why,s->result);
 
     HANDLE h=CreateFileW(tmp,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
     if(h==INVALID_HANDLE_VALUE) { logLine("replay: cannot create output (%lu)",GetLastError()); return 0; }
@@ -545,6 +554,26 @@ static void recoverJournals(void) {
     FindClose(fh);
 }
 
+/* Who won, for the record site: the server of the match keeps its own records, so the replay carries
+ * the result the game itself would report to HQNET (0x424EF0, 0x425650): win, loss, or void for an
+ * observer, a lost connection or a battle of a minute and a half. Teams are the alliance numbers. */
+static void describeResult(Session *s) {
+    s->result[0]=0;
+    if(!s->net||*(int*)HQNET_ON!=1)return;
+    DWORD me=*(DWORD*)LOCAL_PLAYER,tick=*(DWORD*)TICK; WORD state=*(WORD*)GAME_STATE;
+    if(me>=8)return;
+    int nation=*(BYTE*)(PLAYER_TABLE+me*PLAYER_STRIDE);
+    int won=state==STATE_WON||(state!=STATE_LOST&&*(int*)WIN_TIME&&!*(int*)LOSE_TIME);
+    const char *r=won?(tick>1700?"win":"void"):tick>1500&&*(int*)CONNECTION_LOST!=1?"lose":"void";
+    if(nation<1||nation>3)r="void";
+    int o=sprintf(s->result,"server=%s\nme=%lu\nresult=%s\nteams=",netOriginal?"chungmugong":"rtsarena",me,r);
+    for(int i=0;i<8;i++) {
+        const BYTE *row=(const BYTE*)(PLAYER_TABLE+i*PLAYER_STRIDE);
+        o+=sprintf(s->result+o,i?",%d":"%d",row[0]>=1&&row[0]<=3?row[5]:-1);
+    }
+    strcpy(s->result+o,"\n");
+}
+
 static void recordFinish(const char *why) {
     if(!rec.active)return;
     rec.active=0;
@@ -552,6 +581,13 @@ static void recordFinish(const char *why) {
     sessionFree(&rec.s);
     journalClose();
     DeleteFileW(rec.pathW);
+}
+
+/* The game clears the battle here on every way out of it: won, lost, left, or closed. */
+static void (*battleClear)(void);
+static void hookBattleClear(void) {
+    if(rec.active) { describeResult(&rec.s); recordFinish("battle over"); }
+    battleClear();
 }
 
 /* Returns 1 when this frame must be skipped (the state was just reloaded). */
@@ -1221,6 +1257,9 @@ void replayInstall(void) {
     sprintf(name,"Local\\ESL.Launcher.PlayReplay.%lu",GetCurrentProcessId());
     play.requestEvent=CreateEventA(NULL,FALSE,FALSE,name);
     installSpectator();
+    static const BYTE clear[5]={0xA1,0x98,0x95,0x66,0x00};
+    battleClear=(void(*)(void))detourEntry(FN_BATTLE_CLEAR,clear,5,(void*)hookBattleClear);
+    if(!battleClear)logLine("replay: unexpected code at the end of the battle; replays carry no result");
     installed=1;
     recoverJournals();
 

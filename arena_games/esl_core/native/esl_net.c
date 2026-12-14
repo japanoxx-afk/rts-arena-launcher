@@ -140,15 +140,20 @@ static DWORD WINAPI netThread(LPVOID unused)
     return 0;
 }
 
+int netOriginal;
+
 void netInstall(void)
 {
-    char ini[MAX_PATH + 16], *slash;
+    char ini[MAX_PATH + 16], choice[32] = "", *slash;
     HANDLE t;
+    /* 런처의 '대전 서버' 선택. 충무공넷이면 게임의 원래 서버·IPX 를 그대로 둔다. */
+    GetEnvironmentVariableA("ESL_NET_SERVER", choice, sizeof choice);
+    if (!lstrcmpA(choice, "chungmugong")) { netOriginal = 1; logLine("net: original server (hqnet.cqcq.kr) chosen in the launcher"); return; }
     GetModuleFileNameA(NULL, g_dir, sizeof g_dir);             /* 게임 폴더 (mmp2p.log 도 여기에) */
     slash = strrchr(g_dir, '\\');
     if (slash) slash[1] = 0; else g_dir[0] = 0;
     wsprintfA(ini, "%sesl_net.ini", g_dir);
-    if (!GetPrivateProfileIntA("net", "enabled", 1, ini)) { logLine("net: disabled by esl_net.ini"); return; }
+    if (!GetPrivateProfileIntA("net", "enabled", 1, ini)) { netOriginal = 1; logLine("net: disabled by esl_net.ini"); return; }
     GetPrivateProfileStringA("net", "server", g_server, g_server, sizeof g_server, ini);
     g_port = GetPrivateProfileIntA("net", "port", g_port, ini);
     g_relay = GetPrivateProfileIntA("net", "relay", g_relay, ini);

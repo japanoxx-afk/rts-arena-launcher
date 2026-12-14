@@ -11,7 +11,7 @@ namespace Esl {
     // 인터넷 대전 리플레이를 전적 사이트 RTS ARENA(rtsarena, POST /api/esl/replays)에 자동으로 올립니다.
     // 30초마다 리플레이 폴더를 살펴 '네트워크 대전이고 사람이 둘 이상'인 기록만 보냅니다.
     // 혼자하기·시나리오·컴퓨터전, 끝 표시가 없는(비정상 종료) 기록은 보내지 않습니다.
-    // 승패는 사이트가 ESL NAS 서버의 전적(matches.json)에서 가져오고, 리플레이는 맵·진영·경기 시간을 채웁니다.
+    // 승패는 rtsarena 서버 경기면 그 서버 전적(matches.json)에서, 충무공넷 경기면 리플레이에 적힌 결과(result=)에서 읽습니다.
     public static class ArenaUpload {
         public const string DefaultSite="http://112.159.73.235:30013";
         public const string PublicSite="https://akansas.synology.me";   // 사람이 브라우저로 여는 주소(리버스 프록시, HTTPS)

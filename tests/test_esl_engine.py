@@ -127,6 +127,11 @@ class ContractTest(unittest.TestCase):
 
     def test_settings_defaults(self):
         s = cs("Settings.cs")
+        m = re.search(r'RtsArena="(\w+)",Chungmugong="(\w+)"', s)
+        self.assertEqual({m.group(1), m.group(2)}, set(E.MATCH_SERVERS))
+        self.assertIn("MatchServer=Chungmugong", s)
+        self.assertEqual(E.DEFAULTS["match_server"], m.group(2))
+        self.assertIn('lstrcmpA(choice, "chungmugong")', (CORE / "native" / "esl_net.c").read_text(encoding="utf-8"))
         for cs_name, ours in (("RecordReplays", "record"), ("SkipIntro", "skip_intro"), ("ReplaySpeed", "replay_speed"),
                               ("WideScreen", "wide"), ("Windowed", "windowed"), ("WindowScale", "window_scale"),
                               ("LockMouse", "lock_mouse"), ("HeroProfile", "hero_profile")):

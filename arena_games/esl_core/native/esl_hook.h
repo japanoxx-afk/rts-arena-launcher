@@ -21,5 +21,6 @@ void heroInput(void);
 void wideInstall(void);     /* 1024x600: full-size map view, centred command panel (esl_wide.c) */
 void screenInstall(void);   /* stretched menu screens, no Windows pointer over the game (esl_screen.c) */
 void windowInstall(void);   /* Alt+Enter: window <-> full screen (esl_window.c) */
+extern int netOriginal;     /* 1 = the original HQNET server, not the NAS server */
 void netInstall(void);      /* HQNET -> NAS server + DirectPlay relay (esl_net.c, esl_p2p.c) */
 #endif

@@ -479,7 +479,8 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   1.0.51 의 코드 변경 기록용 wsock32.dll(mmyth 표시)은 바꿔 끼운다 (원래 것 wsock32_org.dll 은 그대로).
 - 게임 안 DLL 은 `%LOCALAPPDATA%\ESL\bin\esl_menu-<해시12>.dll` 로 복사해 쓴다. 자료 위치는 원본과 같다 (Replays, launcher.log·menu-hook.log — 통합런처 줄은 `[RTS-Arena]`).
   설정은 통합런처 settings (원본 settings.json 은 읽지 않는다).
-- 인터넷 대전 주소(akansas.synology.me 로비 6118·중계 6120)는 게임 안 DLL(esl_net.c)이 정한다 — 통합런처가 따로 하는 일 없음. 전적 사이트 /esl/ (rtsarena `arena/games/esl.py`, ESL_ONLINE_URL :6119).
+- 인터넷 대전: 톱니 `대전 서버` (settings `match_server`, ESL 0.5.19 기본 = chungmugong 충무공넷 hqnet.cqcq.kr·원래 IPX / rtsarena = akansas.synology.me 로비 6118·중계 6120) → `ESL_NET_SERVER`, 게임 안 DLL(esl_net.c)이 적용. 충무공넷 경기도 리플레이(result=)로 rtsarena 에 올라간다.
+- **1.0.52 는 게임이 안 떴다 (리포트 20261214-052758-951b4b)**: `JoseonEsl.settings()` 가 `GameModule.settings`(설정 객체)에 가려 "'Settings' object is not callable" → `prefs()`. `ModuleRunTest` 가 실행 길 전체를 돌린다 — 새 모듈 메서드 이름이 base 의 인스턴스 속성(settings·_catalog)과 겹치지 않게. 전적 사이트 /esl/ (rtsarena `arena/games/esl.py`, ESL_ONLINE_URL :6119).
 - **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이, 남은 게임 강제 종료.
 - **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
   게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.

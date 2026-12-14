@@ -60,6 +60,9 @@ class JoseonEsl(GameModule):
         from . import esl_engine as E
         s = self.prefs()
         return [
+            {"type": "choice", "label": "대전 서버 (같은 서버를 고른 사람끼리 만납니다)", "value": s["match_server"],
+             "choices": [("chungmugong", "충무공넷 (기존 프리배틀넷) — 기본"), ("rtsarena", "rtsarena — 포트를 열지 않아도 되는 중계")],
+             "set": lambda v: self._set("match_server", v)},
             {"type": "check", "label": "인트로 영상 건너뛰기", "value": s["skip_intro"],
              "set": lambda v: self._set("skip_intro", v)},
             {"type": "check", "label": "전투 자동 녹화 (리플레이)", "value": s["record"],

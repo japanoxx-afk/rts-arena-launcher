@@ -19,19 +19,19 @@ namespace Esl {
     public sealed class LauncherForm : Form {
         static readonly Color Back=Color.FromArgb(28,24,18),Gold=Color.FromArgb(214,180,110),Text1=Color.FromArgb(230,220,195),Dim=Color.FromArgb(190,180,150);
         static readonly int[] Speeds={100,200,400,800},Scales={100,150,200,250,300};
-        readonly RadioButton normal=new RadioButton(),wide=new RadioButton(),full=new RadioButton(),windowed=new RadioButton();
+        readonly RadioButton normal=new RadioButton(),wide=new RadioButton(),full=new RadioButton(),windowed=new RadioButton(),arena=new RadioButton(),chungmu=new RadioButton();
         readonly CheckBox intro=new CheckBox(),lockMouse=new CheckBox(),record=new CheckBox(),hero=new CheckBox(),autoUpdate=new CheckBox();
         readonly ComboBox speed=new ComboBox(),scale=new ComboBox();
         readonly TextBox folder=new TextBox();
         readonly Label status=new Label();
         readonly Button start=new DarkButton(),replays=new DarkButton(),change=new DarkButton(),update=new DarkButton(),history=new DarkButton(),site=new DarkButton();
-        readonly Panel modes=new Panel();
+        readonly Panel modes=new Panel(),servers=new Panel();
         bool gameRunning,busy,filling;
 
         public event Action StartRequested,ReplaysRequested,FolderRequested,UpdateRequested;
 
         public LauncherForm(Settings settings) {
-            Text="ESL 런처 "+PatchNotes.CurrentLabel; ClientSize=new Size(480,592);
+            Text="ESL 런처 "+PatchNotes.CurrentLabel; ClientSize=new Size(480,654);
             FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
             BackColor=Back; ForeColor=Text1; Font=new Font("맑은 고딕",9f);
 
@@ -52,26 +52,32 @@ namespace Esl {
             FillScales(settings.WideScreen); scale.SelectedIndex=Math.Max(0,Array.IndexOf(Scales,settings.WindowScale));
             Option(lockMouse,"마우스를 창 안에 가두기 (Alt+Tab으로 빠져나감)",226,settings.LockMouse);
 
-            Title("게임",262);
-            Option(intro,"인트로 영상 건너뛰기",288,settings.SkipIntro);
-            Option(record,"전투 자동 녹화",314,settings.RecordReplays);
-            Option(hero,"장수 프로필 표시 (왼쪽 위 초상화, 체력·마나)",340,settings.HeroProfile);
-            Controls.Add(new Label{Text="리플레이 시작 배속",Bounds=new Rectangle(30,371,130,20)});
-            speed.DropDownStyle=ComboBoxStyle.DropDownList; speed.Bounds=new Rectangle(164,368,80,24);
+            Title("대전 서버",262);
+            servers.Bounds=new Rectangle(0,286,480,28); Controls.Add(servers);
+            bool original=settings.MatchServer!=Settings.RtsArena;
+            Option(chungmu,"충무공넷 (기존 프리배틀넷)",2,original,servers); chungmu.Width=220;
+            Option(arena,"rtsarena",2,!original,servers); arena.Left=260; arena.Width=110;
+
+            Title("게임",324);
+            Option(intro,"인트로 영상 건너뛰기",350,settings.SkipIntro);
+            Option(record,"전투 자동 녹화",376,settings.RecordReplays);
+            Option(hero,"장수 프로필 표시 (왼쪽 위 초상화, 체력·마나)",402,settings.HeroProfile);
+            Controls.Add(new Label{Text="리플레이 시작 배속",Bounds=new Rectangle(30,433,130,20)});
+            speed.DropDownStyle=ComboBoxStyle.DropDownList; speed.Bounds=new Rectangle(164,430,80,24);
             foreach(int v in Speeds)speed.Items.Add((v/100)+"배");
             speed.SelectedIndex=Math.Max(0,Array.IndexOf(Speeds,settings.ReplaySpeed)); Controls.Add(speed);
 
-            Title("게임 폴더",408);
-            folder.Bounds=new Rectangle(30,435,344,23); folder.ReadOnly=true; folder.BackColor=Color.FromArgb(40,34,26); folder.ForeColor=Text1; folder.BorderStyle=BorderStyle.FixedSingle; folder.TabStop=false; Controls.Add(folder);
-            Style(change,"변경",new Rectangle(382,433,80,27));
+            Title("게임 폴더",470);
+            folder.Bounds=new Rectangle(30,497,344,23); folder.ReadOnly=true; folder.BackColor=Color.FromArgb(40,34,26); folder.ForeColor=Text1; folder.BorderStyle=BorderStyle.FixedSingle; folder.TabStop=false; Controls.Add(folder);
+            Style(change,"변경",new Rectangle(382,495,80,27));
 
-            Option(autoUpdate,"자동으로 업데이트 확인",472,settings.AutoUpdate); autoUpdate.Width=230;
-            Style(history,"업데이트 내역 보기",new Rectangle(140,536,134,40));
-            Style(update,"지금 업데이트 확인",new Rectangle(322,470,140,27));
+            Option(autoUpdate,"자동으로 업데이트 확인",534,settings.AutoUpdate); autoUpdate.Width=230;
+            Style(history,"업데이트 내역 보기",new Rectangle(140,598,134,40));
+            Style(update,"지금 업데이트 확인",new Rectangle(322,532,140,27));
 
-            status.Bounds=new Rectangle(18,508,444,20); status.ForeColor=Dim; status.AutoEllipsis=true; Controls.Add(status);
-            Style(replays,"리플레이 목록",new Rectangle(18,536,114,40));
-            Style(start,"게임 시작",new Rectangle(282,536,180,40)); start.Font=new Font("맑은 고딕",12f,FontStyle.Bold);
+            status.Bounds=new Rectangle(18,570,444,20); status.ForeColor=Dim; status.AutoEllipsis=true; Controls.Add(status);
+            Style(replays,"리플레이 목록",new Rectangle(18,598,114,40));
+            Style(start,"게임 시작",new Rectangle(282,598,180,40)); start.Font=new Font("맑은 고딕",12f,FontStyle.Bold);
             AcceptButton=start;
 
             EventHandler save=delegate {
@@ -79,12 +85,13 @@ namespace Esl {
                 settings.Windowed=windowed.Checked; settings.WindowScale=Scales[scale.SelectedIndex]; settings.LockMouse=lockMouse.Checked;
                 scale.Enabled=lockMouse.Enabled=windowed.Checked;
                 settings.WideScreen=wide.Checked; settings.SkipIntro=intro.Checked; settings.RecordReplays=record.Checked; settings.HeroProfile=hero.Checked;
+                settings.MatchServer=chungmu.Checked?Settings.Chungmugong:Settings.RtsArena;
                 settings.AutoUpdate=autoUpdate.Checked; settings.ReplaySpeed=Speeds[speed.SelectedIndex]; settings.Save();
                 if(gameRunning)SetStatus("바꾼 설정은 게임을 껐다가 다시 켜면 적용됩니다.");
             };
             scale.Enabled=lockMouse.Enabled=settings.Windowed;
             wide.CheckedChanged+=delegate { filling=true; int i=scale.SelectedIndex; FillScales(wide.Checked); scale.SelectedIndex=i; filling=false; };
-            windowed.CheckedChanged+=save; scale.SelectedIndexChanged+=save; lockMouse.CheckedChanged+=save;
+            windowed.CheckedChanged+=save; chungmu.CheckedChanged+=save; scale.SelectedIndexChanged+=save; lockMouse.CheckedChanged+=save;
             wide.CheckedChanged+=save; intro.CheckedChanged+=save; record.CheckedChanged+=save; hero.CheckedChanged+=save; autoUpdate.CheckedChanged+=save; speed.SelectedIndexChanged+=save;
             start.Click+=delegate { if(StartRequested!=null)StartRequested(); };
             replays.Click+=delegate { if(ReplaysRequested!=null)ReplaysRequested(); };

@@ -6,7 +6,7 @@
 
 ## 실행
 
-`ESLLauncher.exe`를 실행하면 **런처 창**이 뜹니다. 화면 크기, 인트로 건너뛰기, 전투 자동 녹화, 장수 프로필 표시(기본 켜짐), 리플레이 시작 배속, 게임 폴더를 고르고 **게임 시작**을 누르면 `[ESL]Syw2plus.exe`가 실행됩니다. 옵션은 바꾸는 즉시 저장됩니다. 오른쪽 위 **조선의반격 전적사이트**를 누르면 브라우저에서 전적 사이트(`https://akansas.synology.me/esl/`)가 열립니다. 게임 폴더는 저장된 경로, 런처 폴더, 런처 상위 폴더, `다운로드\[ESL]Syw2plus`, `다운로드\rtsarena\[ESL]Syw2plus` 순서로 찾고, 없으면 게임을 다운로드할지 묻습니다(`src/GameDownload.cs`, 통합런처와 같은 방식: NAS 공유 링크 → 이어받기 → `다운로드\rtsarena\[ESL]Syw2plus`에 압축 풀기). 이미 설치했다면 폴더를 직접 고를 수 있습니다.
+`ESLLauncher.exe`를 실행하면 **런처 창**이 뜹니다. 화면 크기, 대전 서버(기본 충무공넷), 인트로 건너뛰기, 전투 자동 녹화, 장수 프로필 표시(기본 켜짐), 리플레이 시작 배속, 게임 폴더를 고르고 **게임 시작**을 누르면 `[ESL]Syw2plus.exe`가 실행됩니다. 옵션은 바꾸는 즉시 저장됩니다. 오른쪽 위 **조선의반격 전적사이트**를 누르면 브라우저에서 전적 사이트(`https://akansas.synology.me/esl/`)가 열립니다. 게임 폴더는 저장된 경로, 런처 폴더, 런처 상위 폴더, `다운로드\[ESL]Syw2plus`, `다운로드\rtsarena\[ESL]Syw2plus` 순서로 찾고, 없으면 게임을 다운로드할지 묻습니다(`src/GameDownload.cs`, 통합런처와 같은 방식: NAS 공유 링크 → 이어받기 → `다운로드\rtsarena\[ESL]Syw2plus`에 압축 풀기). 이미 설치했다면 폴더를 직접 고를 수 있습니다.
 
 런처로 실행한 게임의 **메인 메뉴에 9번째 버튼 '리플레이'**가 나타납니다(첫째 줄 카톡오픈방 오른쪽). 누르면 리플레이 목록 창이 게임 위에 열립니다. 게임 실행 파일을 직접 실행하면 원래 메뉴 그대로입니다.
 
@@ -28,6 +28,8 @@
 - 클릭은 이벤트 `Local\ESL.Launcher.OpenReplays.<게임 pid>`로 런처에 전달됩니다.
 
 ## 인터넷 대전 (HQNET → NAS 서버)
+
+런처의 **대전 서버** 기본값인 충무공넷에서는 이 절의 변경을 하나도 하지 않아, 원래 서버(`hqnet.cqcq.kr:6112`)와 IPX를 원본 게임 그대로 씁니다(`ESL_NET_SERVER=chungmugong`). 아래는 rtsarena를 골랐을 때의 동작입니다. 같은 서버를 고른 사람끼리만 만납니다.
 
 런처로 실행한 게임의 HQNET 버튼은 **NAS 서버 `akansas.synology.me`** 에 붙습니다(`native/esl_net.c`). 메인 메뉴 뒤 주입되는 DLL이 실행 중인 메모리만 바꾸며, 게임 파일은 그대로입니다. 게임 실행 파일을 직접 실행하면 원래 서버(충무공넷) 그대로입니다.
 
@@ -55,7 +57,7 @@
 - **강제 종료 복구**: 녹화 중에는 `%LOCALAPPDATA%\ESL\tmp\session-<pid>.dat`에 2초마다 기록을 덧붙입니다. 게임이 비정상 종료되면 다음 게임 실행 때 이 파일로 리플레이를 만듭니다.
 - 목록에는 날짜, 맵(사용자 지도는 지도 이름), 참가자(이름·진영), 길이가 나옵니다. `.eslreplay`는 탐색기 더블클릭으로도 열립니다(현재 사용자 범위 파일 연결).
 - 같은 `[ESL]Syw2plus.exe`(SHA-256)로 기록한 리플레이만 재생합니다.
-- **전적 사이트 자동 업로드** (`src/ArenaUpload.cs`): 런처가 켜져 있는 동안 30초마다 리플레이 폴더를 살펴, 인터넷 대전(기록 정보 `net=1`)이고 사람이 둘 이상인 기록을 RTS ARENA(`POST /api/esl/replays`, rtsarena `arena/games/esl.py`)에 올립니다. 승패는 사이트가 NAS 서버 전적(`esl-live/data/matches.json`)에서 가져옵니다. 업로드 키는 빌드 때 GitHub Secret `ARENA_UPLOAD_TOKEN`(rtsarena 스택과 같은 값)에서 넣고 저장소에는 두지 않습니다. 결과는 `%LOCALAPPDATA%\ESL\arena-upload.json`·`launcher.log`. 시험: `python tests/arena_upload/run.py`(가짜 사이트로만 보냄).
+- **전적 사이트 자동 업로드** (`src/ArenaUpload.cs`): 런처가 켜져 있는 동안 30초마다 리플레이 폴더를 살펴, 인터넷 대전(기록 정보 `net=1`)이고 사람이 둘 이상인 기록을 RTS ARENA(`POST /api/esl/replays`, rtsarena `arena/games/esl.py`)에 올립니다. 대전 서버가 충무공넷이어도 똑같이 올립니다. 승패는 사이트가 NAS 서버 전적(`esl-live/data/matches.json`)에서 가져오고, 충무공넷 경기는 리플레이에 적힌 결과(정보 섹션의 `server=`, `me=`, `result=`, `teams=`, 게임이 HQNET에 보고하는 값과 같은 기준)로 정합니다. 업로드 키는 빌드 때 GitHub Secret `ARENA_UPLOAD_TOKEN`(rtsarena 스택과 같은 값)에서 넣고 저장소에는 두지 않습니다. 결과는 `%LOCALAPPDATA%\ESL\arena-upload.json`·`launcher.log`. 시험: `python tests/arena_upload/run.py`(가짜 사이트로만 보냄).
 
 자세한 구조와 게임 주소는 [docs/REPLAY.md](docs/REPLAY.md)를 참고하세요.
 
