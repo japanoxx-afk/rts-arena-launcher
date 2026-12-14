@@ -280,3 +280,73 @@ class ModuleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModuleRunTest(unittest.TestCase):
+    """모듈의 실제 실행 길을 끝까지 (2026-12-14 리포트 20261214-052758-951b4b: 1.0.52 는 메서드 이름 settings 가
+    GameModule.settings(설정 객체)에 가려 "'Settings' object is not callable" 로 게임을 못 띄웠다)."""
+
+    def setUp(self):
+        from arena_core.settings import Settings
+        from arena_games.esl import JoseonEsl
+        self.tmp = Path(tempfile.mkdtemp())
+        self.game = self.tmp / "game"
+        self.game.mkdir()
+        (self.game / E.GAME_EXE).write_bytes(b"MZ game")
+        patch = mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.tmp / "la")})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.m = JoseonEsl(Settings(), lambda: {"site_url": "https://x.test", "games": {}})
+        self.m.state["game_dir"] = str(self.game)
+
+    def test_no_method_hides_base_attributes(self):
+        from arena_games.base import GameModule
+        from arena_games.esl import JoseonEsl
+        for name in ("settings", "_catalog"):          # __init__ 이 인스턴스에 넣는 이름
+            self.assertNotIn(name, vars(JoseonEsl), name)
+        self.assertTrue(callable(self.m.prefs))
+        self.assertIsInstance(GameModule.state, property)
+
+    def test_launch_options_replays_report(self):
+        dll = self.tmp / "esl_menu.dll"
+        dll.write_bytes(b"MZ engine")
+        loader = self.tmp / "wsock32.dll"
+        loader.write_bytes(b"MZ " + E.LOADER_MARK + b" 1")
+        started = {}
+
+        class Proc:
+            pid = 4242
+
+            def poll(self):
+                return 0
+
+        def popen(args, cwd=None, env=None):
+            started.update(args=args, cwd=cwd, env=env)
+            return Proc()
+
+        with mock.patch.object(E, "engine_source", return_value=dll), mock.patch.object(E, "loader_path", return_value=loader), \
+                mock.patch.object(E.subprocess, "Popen", popen), mock.patch.object(E, "game_running", return_value=False), \
+                mock.patch.object(self.m, "_directplay_warning"), mock.patch.object(E, "listen_open_replays"):
+            handle, ok = self.m.launch("play", "wide")
+            self.assertTrue(ok)
+            self.assertEqual(handle.pid, 4242)
+            self.assertEqual(started["env"]["ESL_ENGINE"], str(E.engine_copy()))
+            self.assertEqual(started["env"]["ESL_REPLAY_RECORD"], "1")
+            self.assertTrue((self.game / "wsock32.dll").is_file())
+            labels = [o["label"] for o in self.m.options()]
+            self.assertIn("창모드", labels)
+            for o in self.m.options():
+                if o["type"] == "check":
+                    o["set"](not o["value"])
+            self.assertFalse(self.m.prefs()["record"])
+            make_replay(E.replay_folder() / "a.eslreplay", [], sha=hashlib.sha256(b"MZ game").hexdigest())
+            rows = self.m.list_replays()
+            self.assertEqual(len(rows), 1)
+            self.m.replay_summary(rows[0]["path"])
+            self.assertIsNotNone(self.m.play_replay(rows[0]["path"]))     # 게임이 꺼져 있으면 새로 띄워 재생
+            self.assertTrue(started["env"]["ESL_REPLAY_PLAY"].endswith("a.eslreplay"))
+            from arena_games import mmyth_engine as M
+            with mock.patch.object(M, "directplay_report", return_value="-"):
+                names = [s["name"] for s in self.m.report_sections()]
+            self.assertIn("조선의반격 설치·설정", names)
+            self.m.stop_services()

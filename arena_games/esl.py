@@ -45,7 +45,7 @@ class JoseonEsl(GameModule):
         self.uploader().start()            # [ArenaUpload] 인터넷 대전 리플레이를 전적 사이트에 올린다
 
     # ── 설정 (톱니 메뉴) [LauncherForm] ─────────────────
-    def settings(self) -> dict:
+    def prefs(self) -> dict:
         from . import esl_engine as E
         s = dict(E.DEFAULTS)
         s.update({k: v for k, v in self.state.items() if k in E.DEFAULTS})
@@ -58,7 +58,7 @@ class JoseonEsl(GameModule):
 
     def options(self) -> list:
         from . import esl_engine as E
-        s = self.settings()
+        s = self.prefs()
         return [
             {"type": "check", "label": "인트로 영상 건너뛰기", "value": s["skip_intro"],
              "set": lambda v: self._set("skip_intro", v)},
@@ -112,7 +112,7 @@ class JoseonEsl(GameModule):
             raise NotReady("선택한 폴더의 게임이 이미 실행 중입니다. 게임을 끈 뒤 다시 시작하세요.")
         self._directplay_warning()
         try:
-            handle = E.start(game, self.settings(), play_replay, version=f"arena-{ARENA_VERSION}")
+            handle = E.start(game, self.prefs(), play_replay, version=f"arena-{ARENA_VERSION}")
         except (E.EslError, OSError) as exc:
             raise NotReady(str(exc)) from None
         self._last = handle
@@ -224,7 +224,7 @@ class JoseonEsl(GameModule):
         info = self.engine_info()
         lines = [f"ESL 런처 소스: v{info.get('launcher_version', '?')} ({info.get('source', '?')})",
                  f"설치 경로: {self.state.get('game_dir', '(없음)')}",
-                 "설정: " + json.dumps(self.settings(), ensure_ascii=False)]
+                 "설정: " + json.dumps(self.prefs(), ensure_ascii=False)]
         if game:
             for name in (E.GAME_EXE, "[ESL]Syw2plus.dll", "wsock32.dll", "wsock32_org.dll", "dpwsockx.dll", "ddraw.dll"):
                 p = game / name
