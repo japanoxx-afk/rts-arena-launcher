@@ -82,3 +82,25 @@ def running_in(names, folder, lister=None, path_of=None) -> list:
         if not path or os.path.normcase(os.path.dirname(os.path.abspath(path))) == want:
             out.append((pid, name))
     return out
+
+
+def terminate(pid: int, wait_ms: int = 3000) -> bool:
+    """프로세스 하나를 끝낸다 (사용자가 '끝내고 시작' 을 고른, 남아 있는 게임 프로세스용 — taskkill 을 띄우지 않고 Windows API 로).
+    끝났으면 True."""
+    if not WINDOWS:
+        return False
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = k32.OpenProcess(0x0001 | 0x00100000, False, int(pid))         # PROCESS_TERMINATE | SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        if not k32.TerminateProcess(handle, 1):
+            return False
+        return k32.WaitForSingleObject(handle, wait_ms) == 0
+    finally:
+        k32.CloseHandle(handle)

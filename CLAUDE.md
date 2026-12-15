@@ -127,6 +127,11 @@
   이미 설치된 것은 `arena_games/wanggun_wsk.repair` 가 게임·리플레이 시작 전에 게임 폴더와 `.wanggun-launcher\*\replay-*` 의 아는 wsk.dat(SHA-256)를 원래 시각(DGGL 판 2014-01-04 17:25:00)으로.
   또 그 PC 에는 예전 정품 설치(C:\Program Files, GameVer 1016)의 TitleNO 가 남아 있었다 → `wanggun_reg.FOLDER_BOUND`(TitleNO·CN·GameVer)는 게임 폴더 DOOGIE reg 값과 다르면 바꾼다.
   기록·리포트에 제품 번호를 남기지 않는다. 진단 리포트에 wsk.dat 줄. 시험 `tests/test_wanggun_wsk.py`. 실제 PC 확인 전.
+- **배경음악이 겹쳐 들림 (2026-12-15 사용자 리포트)**: WangGun.exe 의 음악은 스레드 하나(0x424300, 생성자 0x423F60 이 한 번 만듦)가 iCARUS `classDSOUNDSTREAM` 으로 튼다 —
+  새 곡(4241E0)은 늘 앞 곡을 멈추고 해제(4242B0)한 뒤에만 틀어, 게임 하나 안에서는 겹칠 길을 찾지 못했다. 겹치는 것은 태조왕건이 둘 떠 있을 때로 본다: 통합런처는 자기가 띄운
+  게임만 알아서(`engine.running`), 통합런처를 껐다 켠 뒤·창만 사라지고 안 끝난 게임·다른 런처로 켠 게임 위에 또 띄웠다. `TaejoWanggeon._close_leftover_games` 가 시작·재생 전에
+  WangGun.exe·_WangGun.exe·WangGun-Replay-Trial.exe 를 찾아(`procs.running`) 물어보고 끝낸다(`procs.terminate` — Windows API, taskkill 아님). 진단 리포트에 켜져 있는 프로세스 줄.
+  시험 `tests/test_wanggun_leftover.py`. 실제 원인 확인 전 — 게임 하나만 떠 있는데도 겹치면 리포트(프로세스 줄)로 다시 본다.
 - 경기 결과: 더미서버 2.3+ 는 0x24FF 의 'Results:Win/Lose' 글자로 판단 (첫 바이트는 결과가 아님 — 2026-11-29 실제 확인).
 - 경기 기록·재생 감시는 태조왕건 코드가 `sys.executable --replay-worker <request.json>` 로 띄우는 작업 프로세스 → 통합런처 exe 가 받는다 (`arena.py` main).
 - 게임 수정 데이터 `runtime-patches.zip`(59 MB)은 저장소에 없다. 빌드 때 `tools/fetch_wanggun_data.py` 가 태조왕건 런처

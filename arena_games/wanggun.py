@@ -158,10 +158,45 @@ class TaejoWanggeon(GameModule):
         engine = self.engine()
         if engine.running():
             raise NotReady("태조왕건이 이미 실행 중입니다. 게임을 끈 뒤 다시 실행하세요.")
+        self._close_leftover_games()
         engine.server_ip, engine.server_name = self.server_target()   # games.wanggeon.server_host(도메인)를 푼 IP, 도메인
         self._ensure_registry()
         engine.play(resolution or self.default_resolution)
         return SessionHandle(engine, self._poke_upload), True
+
+    # 태조왕건 실행 파일 이름: 원본·DGGL 판 실행 파일, 수정 게임(.wanggun-launcher\\…\\replay-<해상도>)
+    GAME_PROCESSES = ("WangGun.exe", "_WangGun.exe", "WangGun-Replay-Trial.exe")
+
+    def leftover_games(self, lister=None) -> list:
+        """지금 PC 에 떠 있는 태조왕건 프로세스 [(pid, 이름)] — 통합런처가 모르는 것 (다시 켠 통합런처·다른 런처·끝나다 멈춘 게임)."""
+        from arena_core import procs
+        return procs.running(self.GAME_PROCESSES, lister)
+
+    def _close_leftover_games(self, lister=None, ask=None, terminate=None):
+        """배경음악이 겹쳐 들림 (2026-12-15 사용자 리포트): 게임 한 개 안에서는 음악 스레드(0x424300)가 새 곡을 틀기 전에 늘 앞 곡을 멈춘다
+        (4242B0 → 4241E0) — 겹치는 것은 태조왕건이 두 개 떠 있을 때다. 통합런처는 자기가 띄운 게임만 알았다 (`engine.running`):
+        통합런처를 껐다 켠 뒤, 창은 사라졌는데 끝나지 않은 게임, 다른 런처로 켠 게임이 있으면 그 위에 또 띄웠다.
+        시작·재생 전에 남은 게임을 찾아 물어보고 끝낸다. 끝내지 않으면 새로 띄우지 않는다."""
+        from arena_core import procs
+        found = self.leftover_games(lister)
+        if not found:
+            return
+        if ask is None:
+            if self._app is None:
+                raise NotReady("태조왕건이 이미 켜져 있습니다. 그 게임을 끈 뒤 다시 실행하세요.")
+            from arena_ui import confirm
+            ask = lambda: confirm(  # noqa: E731
+                self._app, "태조왕건이 이미 켜져 있습니다",
+                f"이 PC 에 태조왕건이 {len(found)}개 켜져 있습니다 (창이 보이지 않아도 남아 있을 수 있습니다).\n"
+                "그 위에 또 켜면 배경음악이 겹쳐 들립니다.\n\n켜져 있는 게임을 끝내고 새로 시작할까요?",
+                "끝내고 시작", "취소")
+        if not ask():
+            raise NotReady("켜져 있는 태조왕건을 끈 뒤 다시 실행하세요.")
+        failed = [name for pid, name in found if not (terminate or procs.terminate)(pid)]
+        if failed and self.leftover_games(lister):
+            raise NotReady("켜져 있는 태조왕건을 끝내지 못했습니다. 작업 관리자에서 " + ", ".join(sorted(set(failed))) + " 을 끝낸 뒤 다시 실행하세요.")
+        from arena_core import reporter
+        reporter.log.info("태조왕건: 남아 있던 게임 %d개를 끝내고 시작 (%s)", len(found), ", ".join(n for _, n in found))
 
     # ── 리플레이 ─────────────────────────────────────────
     def replay_dirs(self) -> list[Path]:
@@ -232,6 +267,7 @@ class TaejoWanggeon(GameModule):
         engine = self.engine()
         if engine.running():
             raise NotReady("태조왕건이 실행 중입니다. 게임을 끈 뒤 다시 재생하세요.")
+        self._close_leftover_games()
         self._ensure_registry()
         engine.play_replay(path)
         return SessionHandle(engine)
@@ -267,6 +303,11 @@ class TaejoWanggeon(GameModule):
         out = [f"엔진: 태조왕건 런처 v{self.module_version()} ({self.engine_info().get('source', '')})",
                f"설치 경로: {self.state.get('game_dir', '(없음)')}", f"작업 폴더: {self.base_dir}",
                self.uploader().describe()]
+        try:
+            now = self.leftover_games()
+            out.append("켜져 있는 태조왕건 프로세스: " + (", ".join(f"{n}({pid})" for pid, n in now) or "없음"))
+        except Exception as e:  # noqa: BLE001
+            out.append(f"켜져 있는 태조왕건 프로세스: 확인 못 함 ({e})")
         game = self.game_dir
         try:
             with zipfile.ZipFile(wanggun_engine.patches_path(self.base_dir)) as z:
