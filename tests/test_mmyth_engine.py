@@ -278,11 +278,20 @@ class PrepareTest(Home, unittest.TestCase):
         self.assertIn("patch(0x472f33,code,sizeof(code))", online)
         self.assertRegex(online, r"void installOnline\(\)\{[^}]*onlineScoreboard\(\);")
         replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
-        self.assertIn("patch(0x46c353,call,5)", replay)
+        self.assertIn("patch(0x46c1a1,call,5)", replay)       # 2026-12-15: 채팅 글(466520)보다도 먼저 = 맨 아래
         hud = replay[replay.index("uint32_t __cdecl observerHud()"):]
         hud = hud[:hud.index("return result;}")]
         self.assertNotIn("drawHeroes()", hud)
         self.assertIn("restoreHeroes()", hud)
+
+    def test_engine_menu_fixes(self):
+        """승리·패배 배너를 화면 가운데에, 새로운 이야기 지도는 한 번 누르면 한 장(640)씩 (2026-12-15)."""
+        replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "menu_fixes.h"', replay)
+        self.assertIn(" installMenuFixes();", replay)
+        fixes = (E.CORE / "native" / "menu_fixes.h").read_text(encoding="utf-8")
+        for site in ("patch(0x4487ec,a,5)", "patch(0x44881f,b,5)", "patch(0x41b6e9,c,5)", "const int kPage=640;"):
+            self.assertIn(site, fixes)
 
     @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
     def test_command_delay_on_the_real_game(self):

@@ -370,16 +370,18 @@ uint32_t __cdecl observerHud(){serviceBattleMusic();attachLocalInput();confineCu
  dumpObserverFrame();
 #endif
 auto result=((uint32_t(__cdecl*)())0x46c380)();restoreHeroes();restoreTimer();restoreResources();return result;}
-// The hero bar is painted inside the selection stage (46BEA0) right before
-// the hero arrival portrait: 46C353 asks 452AB0 (thiscall on 78D028, no
-// stack arguments) whether an announcement is active and 46C368 draws it.
-// Painting the bar at the last stage put it on top of that animation. The
-// underlay is still restored after presentation (observerHud).
+// The hero bar is the lowest layer of the interface. The selection stage 46BEA0 first draws the
+// unit markers with the surface locked, unlocks it (46C196) and then calls 466520 on B9022C at
+// 46C1A1, which writes the chat and message lines through GDI; the panel, the chat input and the
+// hero arrival portrait (46C353..46C368) follow. Painting the bar in place of that call, then
+// calling 466520, keeps every one of them above it. (It was painted at the last stage at first,
+// then before the arrival portrait at 46C353, which still left it over the chat.) The underlay is
+// still restored after presentation (observerHud).
 bool patch(uintptr_t where,const void* bytes,size_t n);
-int __fastcall heroLayer(void* notice,void*){heroSurface=nullptr;heroUnderlay.clear();drawHeroes();return ((int(__thiscall*)(void*))0x452ab0)(notice);}
+int __fastcall heroLayer(void* text,void*){heroSurface=nullptr;heroUnderlay.clear();drawHeroes();return ((int(__thiscall*)(void*))0x466520)(text);}
 bool installHeroLayer(){
- if(memcmp((void*)0x46c34e,"\xb9\x28\xd0\x78\x00\xe8",6)||0x46c358+mem<int32_t>(0x46c354)!=0x452ab0)return true;
- uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)heroLayer-0x46c358);return patch(0x46c353,call,5);
+ if(memcmp((void*)0x46c196,"\xe8\x95\x39\x04\x00\x5f\xb9\x2c\x02\xb9\x00\xe8",12)||0x46c1a6+mem<int32_t>(0x46c1a2)!=0x466520)return true;
+ uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)heroLayer-0x46c1a6);return patch(0x46c1a1,call,5);
 }
 bool write(const void* p,size_t n){if(failed)return false;if(!output||ftell(output)<0||ftell(output)+n>128u*1024*1024||fwrite(p,1,n,output)!=n){fail("ERROR: replay write failed or size limit reached");return false;}return true;}
 bool read(void* p,size_t n){if(cursor>input.size()||n>input.size()-cursor){fail("ERROR: truncated replay");return false;}memcpy(p,input.data()+cursor,n);cursor+=n;return true;}
@@ -684,6 +686,7 @@ bool jump(uintptr_t where,void* target,size_t length){
 #include "online.h"
 #include "button_keys.h"
 #include "hud_cancel.h"
+#include "menu_fixes.h"
 bool install(){
  wchar_t dir[32768],mode[16];
  if(!GetEnvironmentVariableW(L"MYTH_REPLAY_DIR",dir,32768))return true;
@@ -706,6 +709,7 @@ bool install(){
  installOnline();
  if(!playback)installButtonKeys();
  installHudCancel();
+ installMenuFixes();
  if(hudOnly){
   if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;
   uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,call,5))return false;
