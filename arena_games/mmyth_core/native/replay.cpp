@@ -601,7 +601,9 @@ uint32_t __cdecl advanceHook(){
 #endif
  return result;
 }
+namespace teamcolor{void tick();}
 void __cdecl bootstrap(){
+ teamcolor::tick();
  uint16_t state=mem<uint16_t>(0x4dec90);
 #ifdef MYTH_HUD_TEST
  if(hudOnly&&(state==9||state==220)){
@@ -687,6 +689,19 @@ bool jump(uintptr_t where,void* target,size_t length){
 #include "button_keys.h"
 #include "hud_cancel.h"
 #include "menu_fixes.h"
+#include "team_colors.h"
+// Without a recording there is no loopHook; the colours of a room still have to be put back
+// after its battle.
+void __cdecl colorTick(){teamcolor::tick();}
+__declspec(naked) void colorLoopHook(){__asm {
+ pushfd
+ pushad
+ call colorTick
+ popad
+ popfd
+ movsx eax,word ptr ds:[0x4dec90]
+ jmp [loopContinue]
+}}
 bool install(){
  wchar_t dir[32768],mode[16];
  if(!GetEnvironmentVariableW(L"MYTH_REPLAY_DIR",dir,32768))return true;
@@ -710,7 +725,11 @@ bool install(){
  if(!playback)installButtonKeys();
  installHudCancel();
  installMenuFixes();
+ if(!playback)installTeamColors();
  if(hudOnly){
+#ifndef MYTH_HUD_TEST
+  if(!memcmp((void*)0x470cd1,"\x0f\xbf\x05\x90\xec\x4d\x00",7))jump(0x470cd1,(void*)colorLoopHook,7);
+#endif
   if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;
   uint8_t call[5]={0xe8};mem<int32_t>((uintptr_t)call+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,call,5))return false;
   if(!installHeroLayer())return false;

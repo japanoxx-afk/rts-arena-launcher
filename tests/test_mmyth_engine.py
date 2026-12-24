@@ -293,6 +293,38 @@ class PrepareTest(Home, unittest.TestCase):
         for site in ("patch(0x4487ec,a,5)", "patch(0x44881f,b,5)", "patch(0x41b6e9,c,5)", "const int kPage=640;"):
             self.assertIn(site, fixes)
 
+    def test_engine_team_colors(self):
+        """대기실의 색 점을 눌러 플레이어 색을 고른다 — 방장이 표를 핑(0x108)에 실어 모두에게 (2026-12-24)."""
+        replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "team_colors.h"', replay)
+        self.assertIn(" if(!playback)installTeamColors();", replay)
+        self.assertIn(" teamcolor::tick();", replay)
+        colors = (E.CORE / "native" / "team_colors.h").read_text(encoding="utf-8")
+        for needle in ("{0x43b8ee,(void*)roomBackground}", "{0x472430,(void*)roomEnter}", "{0x472440,(void*)roomStep}",
+                       "{0x4b5109,(void*)onMessage}", "{0x48695e,(void*)onMessage}",
+                       "kRamp[8]={237,234,219,222,225,228,231,216}", 'kMagic=0x314c434d',
+                       "Message m{0x108,mem<uint32_t>(0xb60cf8),4,"):
+            self.assertIn(needle, colors)
+        # 모르는 종류의 글은 옛 게임에서 오류 창이 뜬다 → 새 종류를 만들지 않고, 요청은 방장에게만 보낸다
+        self.assertNotIn("0x486870", colors)
+        self.assertIn("else if(hostKnows&&hostId)send(hostId,1,2,row,color);", colors)
+
+    @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
+    def test_team_color_tables_on_the_real_game(self):
+        """실제 게임: 자리별 색 변환표는 237~239 만 다르고, 엔진이 감싸는 호출 5곳·미니맵 색 8개가 그 자리에 있다."""
+        import pefile
+        pe = pefile.PE(GAME_EXE, fast_load=True)
+        data = lambda a, n: pe.get_data(a - 0x400000, n)  # noqa: E731
+        ramps = [237, 234, 219, 222, 225, 228, 231, 216]
+        for slot in range(8):
+            table = data(0x4D893C + slot * 256, 256)
+            self.assertEqual([k for k in range(256) if table[k] != k], [] if slot == 0 else [237, 238, 239])
+            self.assertEqual(list(table[237:240]), [ramps[slot] + k for k in range(3)])
+        for site, target in ((0x43B8EE, 0x4B0D30), (0x472430, 0x43B280), (0x472440, 0x43B6A0), (0x4B5109, 0x487CD0), (0x48695E, 0x487CD0)):
+            code = data(site, 5)
+            self.assertEqual((code[0], site + 5 + int.from_bytes(code[1:], "little", signed=True)), (0xE8, target), hex(site))
+        self.assertEqual([data(0x4172E7 + 5 * i, 5)[4] for i in range(8)], [0xEF, 0xEB, 0x87, 0xE0, 0xE3, 0xE6, 0xE9, 0xFB])
+
     @unittest.skipUnless(GAME_EXE and Path(GAME_EXE).is_file(), "MMYTH_GAME_EXE = 원본 V1.070KR MMyth.exe")
     def test_command_delay_on_the_real_game(self):
         """실제 게임 코드(4858B0 → 486580)를 Unicorn 으로 돌려 핑별 지연(턴 수)을 본다: 100 ms 미만 5턴 → 4턴, 그 위는 같음."""
