@@ -515,6 +515,16 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   통합런처: 게임이 끝나면 `esl_engine.crash_lines(pid)` → 상태 줄 알림(`JoseonEsl._crash_notice`), 진단 리포트 '조선의반격 오류 종료 기록'
   (crash 줄 + `crash_files` = ESL\crash·CrashDumps·게임 폴더 덤프·`ESL_error.log` 끝부분). **다음 리포트의 crash 줄로 원인을 찾는다** — 가르는 시험: 장수 프로필 끄기 / 800×600.
   Windows CI 시험 `CrashRecordTest` (실제 esl_menu.dll + `tests/esl_crashtest.c`).
+- **리플레이를 본 뒤 'FKJE8567 / GAMEMENU000' 창 (2026-12-25 사용자 리포트, 전용 런처도 같음 → ESL 0.5.21)**: 재생은 메인 메뉴(0x494BC0)·불러오기 화면(0x493CA0)을
+  실행하지 않고 지나가 두 화면의 '나갈 때 정리'가 빠졌다 → 메인 메뉴 그림(0x9E1DE0)이 남아, 재생 중 게임 메뉴(Esc)를 열면 0x493FF0 이 그 창을 띄웠다
+  (두 번째 재생은 0x4D60B0 의 'GAMEMENU0000001'). 게임 안 DLL 이 게임이 부르는 정리 함수(0x4950D0·0x4D6BE0)를 같은 때에 부른다. 시험 esl `tests/test_replay_menu.py EXE`. 실제 게임 확인 전.
+- **런처 사용자 ↔ 미사용자·해상도가 달라도 멀티 동기 (2026-12-25 사용자 지시 '다시 검증, 리포트 항목 추가')**: 게임은 턴마다 **틱 시작 때 난수 상태 4비트**를 주고받아
+  다르면 '컴퓨터 간의 동기가 끊어졌습니다' (0x43ACAC 보냄 · 0x43B410 비교 · 0x4390A0 알림). 실행 파일을 읽어 확인(esl `tests/test_sync.py EXE`, 직접 호출만):
+  난수(0x8924C4)를 진행시키는 79개 함수 중 그리기·스크롤·미니맵·화면 출력·저장·장수 선택에서 닿는 것 없음, 와이드가 고치는 112곳은 시뮬레이션이 닿는 함수 밖,
+  시뮬레이션이 화면 사각형을 읽는 4곳은 그릴 위치·알림용(카메라처럼 PC 마다 원래 다른 값). **실제 두 대로 확인한 것은 아니다** (포인터 호출·게임 모드 DLL 은 못 봄).
+  그래서 ESL 0.5.21 `syncWatch` 가 네트워크 전투 프레임마다 게임의 검사(0x43B410)를 물어 `menu-hook.log` 의 `sync:` 줄과 리플레이 기록 정보
+  (`screen=`·`sync=ok|lost|unknown`·`syncLostTick=`…)에 남긴다. 통합런처: 진단 리포트 '조선의반격 대전 동기 확인'(`esl_engine.sync_report` — 최근 네트워크 경기마다 화면 크기·결과 + sync 줄),
+  어긋난 경기가 끝나면 상태 줄 알림. 미사용자 쪽은 기록이 없으므로 런처 사용자 쪽 기록으로 본다. 시험 `SyncTest`.
 - **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이, 남은 게임 강제 종료.
 - **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
   게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.

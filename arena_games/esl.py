@@ -134,6 +134,8 @@ class JoseonEsl(GameModule):
         """게임이 오류로 꺼졌으면 상태 줄·기록에 알린다 [Program.OnGameExited — CrashNotice]. 정상 종료면 아무것도 안 한다."""
         from . import esl_engine as E
         text = E.crash_summary(E.crash_lines(pid))
+        if not text and E.sync_lost(E.sync_lines(pid)):
+            text = "이번 대전에서 상대와 게임 상태가 어긋났습니다 (동기 끊김)."
         if not text:
             return
         text += " [문제 보내기]로 보내 주시면 원인을 찾는 데 쓰입니다."
@@ -279,6 +281,7 @@ class JoseonEsl(GameModule):
         out = [{"name": "조선의반격 설치·설정", "text": "\n".join(x for x in lines if x)},
                {"name": "Windows DirectPlay 확인", "text": M.directplay_report()}]
         out.append({"name": "조선의반격 오류 종료 기록", "text": self._crash_report(game)})
+        out.append({"name": "조선의반격 대전 동기 확인", "text": E.sync_report(game, self.prefs())})
         for name, limit in (("launcher.log", 12000), ("menu-hook.log", 20000)):
             p = E.data_dir() / name
             try:

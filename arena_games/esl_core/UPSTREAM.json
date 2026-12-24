@@ -1,11 +1,11 @@
 {
   "repo": "japanoxx-afk/esl",
-  "source": "japanoxx-afk/esl@80cd6d7a29f55a2ad009ec96c32feb4536d6e333",
-  "commit": "80cd6d7a29f55a2ad009ec96c32feb4536d6e333",
-  "launcher_version": "0.5.20",
-  "synced_at": "2026-12-24T20:44:45+0900",
+  "source": "japanoxx-afk/esl@c7462da527f974308d138e1988eb6c770fab82e8",
+  "commit": "c7462da527f974308d138e1988eb6c770fab82e8",
+  "launcher_version": "0.5.21",
+  "synced_at": "2026-12-25T00:17:00+0900",
   "files": {
-    "src/AppInfo.cs": "e8f22e0fa83943705649ceb1c8f2c72c759015dc23441b0ec319a9757264b2fa",
+    "src/AppInfo.cs": "26ab7c10c677a1a8c57ae1f1fc2a886df36b52e3586bc8a5dcfde8bf7f352f00",
     "src/ArenaUpload.cs": "f58d14b4c625abd7d689a7e7f570a66bbe253e62d509b3c4fe549643df262824",
     "src/CrashNotice.cs": "46a4d6a1aadb3cbc2e9938a26db9a975e600a295fd8181f26031560696a57c21",
     "src/GameDownload.cs": "7bd89c95e1297282f8100be9d64eec58247e06f8a61ed0bf3e769ff5bde6837d",
@@ -26,16 +26,16 @@
     "native/esl_menu.c": "145fca671c8e94d61e3c1a89bfdee95f7036b7123fd23ee5f80dc79950e20c22",
     "native/esl_net.c": "619a117e6bd34113d9ba9eef42b51cdc442512c21ca581e3512e00a85424854e",
     "native/esl_p2p.c": "f7f634c813cc77a4cd4f444ba6c399b228f1e4cab4c6d70832eafc5d450e2d8d",
-    "native/esl_replay.c": "7ef141a499e727f0ae642fb05a74ca741c68f3661b4a1204d170b813ec3ee155",
+    "native/esl_replay.c": "176a134b74b721af3c5c0e4f9fca187c9b0d4f6975cfaf2d2034983d6d405303",
     "native/esl_screen.c": "5607a3227a61bcd8c01810b5d2c1d1d81768121ae02e7780a4ac02e80222f2d8",
     "native/esl_wide.c": "f7b803f52b68dc0aacb3b13f53cc4e6c416ffea0861c9b014f3419670a1b3770",
     "native/esl_window.c": "50632b1288945f35ee0b87ec53b409e1dd794667c833fcaf0f63b0e41ded842a",
-    "PATCHNOTES.md": "e5baad0e68f7d0675bea98f22b6ba456a3a9944d39e1d7cd89e009226c16ed37",
+    "PATCHNOTES.md": "71fe6665ac705f763bf38725a458930ae25ef0aa2c810bedce3147cef2c665f4",
     "README.md": "df1ce5178f3179b7dd4b07ffb8b1eff950f9fdd60458fc05d55f3751ef0e1905",
-    "docs/REPLAY.md": "5bc339fbd5cada10fc9f546bea2046f173c609f37ee8e2edb08b7b3309cc3d56"
+    "docs/REPLAY.md": "dee93496745fde981e605cdb68ea3d7255888e29d3726043cceb9485fe9c43bf"
   },
   "ported": {
-    "AppInfo.cs": "e8f22e0fa83943705649ceb1c8f2c72c759015dc23441b0ec319a9757264b2fa",
+    "AppInfo.cs": "26ab7c10c677a1a8c57ae1f1fc2a886df36b52e3586bc8a5dcfde8bf7f352f00",
     "GameSession.cs": "73d4f239d24bc0a71632b1368e57ff272594c6c450b1bda0f77ff875a94eaacc",
     "Settings.cs": "307578765790689607d9ef53ee3555ef0844f01ac0460cf8506fe42c8c6c005c",
     "ReplayFile.cs": "82c0c4d7a780131816272fe51cf63257d2aedf2f3c3986e715813af563d85180",
@@ -46,5 +46,5 @@
     "Program.cs": "92f6844591a42e6b3cb1eb2e421b26ac4b602ca9595018020eeef4aed510b9e9",
     "LauncherForm.cs": "3b397117c762df5e99d85580aa495b916eb6a94963066fbbe945b6882138d087"
   },
-  "ported_version": "0.5.20"
+  "ported_version": "0.5.21"
 }

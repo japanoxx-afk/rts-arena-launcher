@@ -269,6 +269,57 @@ static int isNetGame(void) {
     return *(int*)NET_A==1||(*(int*)NET_B==1&&*(int*)NET_C==0);
 }
 
+/* ---------- the game's own sync check ----------
+ * Every turn message of a network game carries the frame (20 bits) and the low 4 bits of the random
+ * state at the start of that tick ([0x8924C8], sent by 0x43ACAC). The receiver keeps the last 15 of each
+ * player (0x43B360) and compares them with its own (0x43B410, thiscall on 0x632C08, 1 = equal); when they
+ * differ it shows "the computers are out of sync" (0x4390A0). We ask the same function once a frame and
+ * keep the first tick it failed, so a recording and the log say whether a game stayed in sync - with
+ * the screen size, because the wide screen is the one thing that differs between two players' pictures. */
+#define SYNC_OBJ        0x00632C08u
+#define SYNC_ACTIVE     0x00632CA0u  /* dword per slot: that player is in the game */
+#define FN_SYNC_CHECK   0x0043B410u
+#define SCREEN_SIZE     0x00E5BF1Cu  /* dwords: width, height */
+typedef int (THISCALL *FnSyncCheck)(void*,int);
+static struct { int usable,battle; DWORD lastTick,players,checks,lost,lostTick,lostSlot,w,h; } sync;
+
+static void syncInstall(void) {
+    static const BYTE head[12]={0x53,0x8B,0x5C,0x24,0x08,0x55,0x8B,0x2D,0xC4,0x3F,0xB6,0x00};
+    sync.usable=!IsBadReadPtr((void*)FN_SYNC_CHECK,sizeof head)&&!memcmp((void*)FN_SYNC_CHECK,head,sizeof head);
+    if(!sync.usable)logLine("sync: unexpected code at %08lX; the game's sync check is not watched",(DWORD)FN_SYNC_CHECK);
+}
+static void syncEnd(const char *why) {
+    if(!sync.battle)return;
+    sync.battle=0;
+    if(sync.lost) logLine("sync: %s at tick %lu - OUT OF SYNC since tick %lu (player slot %lu, %lu of %lu checks, screen %lux%lu)",
+        why,sync.lastTick,sync.lostTick,sync.lostSlot,sync.lost,sync.checks,sync.w,sync.h);
+    else logLine("sync: %s at tick %lu - in sync (%lu checks, %lu other players, screen %lux%lu)",why,sync.lastTick,sync.checks,sync.players,sync.w,sync.h);
+}
+/* After every battle frame. */
+static void syncWatch(void) {
+    if(!sync.usable||*(WORD*)GAME_STATE!=3||!isNetGame())return;
+    DWORD tick=*(DWORD*)TICK,me=*(DWORD*)LOCAL_PLAYER;
+    if(me>=8)return;
+    if(sync.battle&&tick<sync.lastTick)syncEnd("next battle");
+    if(!sync.battle) {
+        memset(&sync.lastTick,0,sizeof sync-((char*)&sync.lastTick-(char*)&sync));
+        sync.battle=1; sync.w=((DWORD*)SCREEN_SIZE)[0]; sync.h=((DWORD*)SCREEN_SIZE)[1];
+        logLine("sync: network battle, screen %lux%lu",sync.w,sync.h);
+    }
+    sync.lastTick=tick;
+    DWORD others=0;
+    for(DWORD i=0;i<8;i++) {
+        if(i==me||!*(DWORD*)(SYNC_ACTIVE+i*4))continue;
+        others++; sync.checks++;
+        if(((FnSyncCheck)FN_SYNC_CHECK)((void*)SYNC_OBJ,(int)i))continue;
+        if(!sync.lost++) {
+            sync.lostTick=tick; sync.lostSlot=i;
+            logLine("sync: OUT OF SYNC with player slot %lu at tick %lu (screen %lux%lu)",i,tick,sync.w,sync.h);
+        }
+    }
+    if(others>sync.players)sync.players=others;
+}
+
 /* ---------- state hash ---------- */
 
 static const struct { DWORD addr,len,chunks; } hashRanges[]={
@@ -407,12 +458,15 @@ static int writeReplay(Session *s,const char *why) {
     swprintf(tmp,MAX_PATH,L"%ls.partial",path);
     for(char *c=s->ver;*c;c++)if(*c=='"'||*c=='\\'||*c<0x20)*c='_';
     for(char *c=s->sha;*c;c++)if(*c=='"'||*c=='\\'||*c<0x20)*c='_';
-    char meta[2048],info[512];
+    char meta[2048],info[768],state[160]="";
+    if(s==&rec.s&&s->net&&sync.battle)   /* a recovered recording does not know */
+        sprintf(state,"screen=%lux%lu\nsync=%s\nsyncChecks=%lu\nsyncPlayers=%lu\nsyncLostTick=%lu\nsyncLostSlot=%lu\n",
+            sync.w,sync.h,!sync.usable?"unknown":sync.lost?"lost":"ok",sync.checks,sync.players,sync.lostTick,sync.lostSlot);
     int ml=snprintf(meta,sizeof meta,"{\"FormatVersion\":1,\"LauncherVersion\":\"%s\",\"GameExeSha256\":\"%s\",\"Recorded\":\"%04d-%02d-%02dT%02d:%02d:%02d\",\"Map\":\"%s\",\"DurationSeconds\":%lu,\"Ticks\":%lu,\"Players\":%s}",
         s->ver,s->sha,t->wYear,t->wMonth,t->wDay,t->wHour,t->wMinute,t->wSecond,s->map,secs,ticks,s->players[0]?s->players:"[]");
     if(ml<0||ml>=(int)sizeof meta) { logLine("replay: meta too long"); return 0; }
-    int il=sprintf(info,"engine=2\nhashv=%d\nstartTick=%lu\nlastTick=%lu\nhashEvery=%d\nhashChunks=%d\nreload=%d\nnet=%d\ntickMs=%lu\nend=%s\n%s",
-        HASH_VERSION,s->startTick,s->lastTick,HASH_EVERY,HASH_CHUNKS,s->reload,s->net,s->tickMs,why,s->result);
+    int il=sprintf(info,"engine=2\nhashv=%d\nstartTick=%lu\nlastTick=%lu\nhashEvery=%d\nhashChunks=%d\nreload=%d\nnet=%d\ntickMs=%lu\nend=%s\n%s%s",
+        HASH_VERSION,s->startTick,s->lastTick,HASH_EVERY,HASH_CHUNKS,s->reload,s->net,s->tickMs,why,s->result,state);
 
     HANDLE h=CreateFileW(tmp,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
     if(h==INVALID_HANDLE_VALUE) { logLine("replay: cannot create output (%lu)",GetLastError()); return 0; }
@@ -587,6 +641,7 @@ static void recordFinish(const char *why) {
 static void (*battleClear)(void);
 static void hookBattleClear(void) {
     if(rec.active) { describeResult(&rec.s); recordFinish("battle over"); }
+    syncEnd("battle over");
     battleClear();
 }
 
@@ -828,6 +883,7 @@ static int hookBattleFrame(void) {
         if(recordStart())return 0;
     }
     int r=((Fn0)FN_BATTLE_FRAME)();
+    if(!play.active)syncWatch();
     revealOn();    /* drawing until the next frame call shows the whole map */
     return r;
 }
@@ -1161,10 +1217,30 @@ static int hookPresent(void) {
 }
 
 
+/* Playback goes from the main menu through the load screen without running either of them, so what
+ * they do when they are left has to be done here. Otherwise their pictures stay loaded and the next
+ * menu that wants the same slot complains: the game menu (Esc) at the end of a replay showed a
+ * message box "GAMEMENU000" (0x493FF0: picture 0x9E1DE0 still loaded), a second load screen
+ * "GAMEMENU0000001" (0x4D60B0).
+ *   0x4950D0  what the main menu (0x494BC0) calls at 0x4950B4 once an entry was chosen
+ *   0x4D6BE0  what the load screen (0x493D81) calls once a save was chosen */
+#define FN_TITLE_LEAVE  0x004950D0u
+#define FN_LOAD_LEAVE   0x004D6BE0u
+static int menuLeave;   /* both are the code we expect */
+static void menuLeaveInstall(void) {
+    static const BYTE title[6]={0xB9,0xA0,0x0F,0x05,0x01,0xE8},load[6]={0xB9,0x78,0x62,0x08,0x01,0xE9};
+    menuLeave=!memcmp((void*)FN_TITLE_LEAVE,title,6)&&!memcmp((void*)FN_LOAD_LEAVE,load,6);
+    if(!menuLeave)logLine("replay: unexpected code where the menus are left; a message box may show after a replay");
+}
+
 static int hookTitleMenu(void) {
     crashAlive();
     if(!play.pending)pollRequest();
-    if(play.pending==1) { play.pending=2; logLine("replay: opening the load screen"); return TITLE_CODE_LOAD; }
+    if(play.pending==1) {
+        play.pending=2; logLine("replay: opening the load screen");
+        if(menuLeave)((void(*)(void))FN_TITLE_LEAVE)();
+        return TITLE_CODE_LOAD;
+    }
     static int testDone;
     if(!testDone) {  /* test hook: ESL_REPLAY_TEST_MENU=<title code> picks a menu entry once */
         char v[16]=""; testDone=1;
@@ -1176,8 +1252,10 @@ static int hookTitleMenu(void) {
 static int hookLoadDialog(void) {
     if(play.pending==2) {
         play.pending=0;
-        if(play.bootOnly&&((FnSlot)FN_LOAD)(SLOT_PLAY)) { logLine("replay: test boot loaded"); return 3; }
-        if(!play.bootOnly&&((FnSlot)FN_LOAD)(SLOT_PLAY)) {
+        int loaded=((FnSlot)FN_LOAD)(SLOT_PLAY);
+        if(loaded&&menuLeave)((void(*)(void))FN_LOAD_LEAVE)();
+        if(play.bootOnly&&loaded) { logLine("replay: test boot loaded"); return 3; }
+        if(!play.bootOnly&&loaded) {
             play.active=1; play.finished=0; play.cur=play.hcur=0; play.lastTick=0xFFFFFFFFu;
             play.checks=play.bad=play.firstBad=play.streak=play.diverged=0; memset(play.chunkBad,0,sizeof play.chunkBad);
             play.paused=play.step=play.notice=0; play.speed=100; play.keys=0; play.fogOff=1; play.hideHud=0;
@@ -1222,6 +1300,7 @@ void replayShutdown(void) {
     }
     revealOff();
     recordFinish("game closed");
+    syncEnd("game closed");
     playStop("ended by exit");
 }
 
@@ -1301,6 +1380,8 @@ void replayInstall(void) {
     battleClear=(void(*)(void))detourEntry(FN_BATTLE_CLEAR,clear,5,(void*)hookBattleClear);
     if(!battleClear)logLine("replay: unexpected code at the end of the battle; replays carry no result");
     installed=1;
+    menuLeaveInstall();
+    syncInstall();
     recoverJournals();
 
     char flag[8]="";

@@ -368,6 +368,50 @@ class ModuleRunTest(unittest.TestCase):
             self.m.stop_services()
 
 
+class SyncTest(unittest.TestCase):
+    """대전 동기 확인 기록 (2026-12-25 사용자 지시 — 런처 사용자·미사용자, 해상도가 달라도 동기가 유지되는지 나중에 확인)."""
+    LOG = ("2026-12-25 01:00:00 pid=100 sync: network battle, screen 1024x600\n"
+           "2026-12-25 01:05:00 pid=100 sync: OUT OF SYNC with player slot 3 at tick 4210 (screen 1024x600)\n"
+           "2026-12-25 01:09:00 pid=200 sync: battle over at tick 9000 - in sync (8990 checks, 1 other players, screen 800x600)\n"
+           "2026-12-25 01:09:00 pid=200 replay: saved 9000 ticks, 40 commands (battle over)\n")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.log = self.tmp / "menu-hook.log"
+        self.log.write_text(self.LOG, encoding="cp949")
+
+    def test_lines(self):
+        self.assertEqual(len(E.sync_lines(None, self.log)), 3)
+        self.assertIn("slot 3 at tick 4210", E.sync_lost(E.sync_lines(100, self.log)))
+        self.assertEqual(E.sync_lost(E.sync_lines(200, self.log)), "")
+        self.assertEqual(E.crash_lines(100, self.log), [])
+
+    def _replay(self, name, info):
+        path = self.tmp / name
+        E.write_replay(path, {"FormatVersion": 1, "Players": []}, {E.TAG_INITIAL_STATE: b"s", E.TAG_INFO: info.encode()})
+        return path
+
+    def test_replay_info(self):
+        ok = self._replay("a.eslreplay", "engine=2\nnet=1\nend=battle over\nscreen=1024x600\nsync=ok\nsyncChecks=120\nsyncPlayers=1\n")
+        lost = self._replay("b.eslreplay", "net=1\nscreen=800x600\nsync=lost\nsyncChecks=90\nsyncLostTick=4210\nsyncLostSlot=3\n")
+        old = self._replay("c.eslreplay", "net=1\nend=battle over\n")
+        single = self._replay("d.eslreplay", "net=0\n")
+        self.assertEqual(E.replay_info(ok)["screen"], "1024x600")
+        self.assertIn("1024x600 · 동기 유지 (검사 120번", E.sync_text(E.replay_info(ok)))
+        self.assertIn("800x600 · 동기 어긋남 — 4210틱부터 (자리 3", E.sync_text(E.replay_info(lost)))
+        self.assertIn("동기 기록 없음", E.sync_text(E.replay_info(old)))
+        self.assertEqual(E.sync_text(E.replay_info(single)), "")
+        self.assertEqual(E.replay_info(self.tmp / "none"), {})
+
+    def test_native_source_writes_what_we_read(self):
+        """게임 안 DLL 소스가 우리가 읽는 줄·키를 쓴다 (원본이 바뀌면 여기서 걸린다)."""
+        src = (CORE / "native" / "esl_replay.c").read_text(encoding="utf-8")
+        for needle in ('"sync: OUT OF SYNC with player slot', "screen=%lux%lu\\nsync=%s\\nsyncChecks=%lu\\nsyncPlayers=%lu\\n"
+                       "syncLostTick=%lu\\nsyncLostSlot=%lu", '"lost":"ok"', "0x0043B410u"):
+            self.assertIn(needle, src)
+        self.assertIn(E.SYNC_LOST, src)
+
+
 class CrashTest(unittest.TestCase):
     """게임이 오류로 꺼졌을 때 (리포트 20261220-135534-eaa2fc: 로그에 'game closed' 뿐이라 위치를 알 수 없었다)."""
     LOG = ("2026-12-25 01:00:00 pid=100 replay: recording from tick 1 (single, save 10 bytes, 50 ms/tick, map x)\n"

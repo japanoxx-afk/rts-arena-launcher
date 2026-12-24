@@ -704,6 +704,11 @@ CRASH_MARK = " crash: "
 
 def crash_lines(pid=None, log=None, limit=256 * 1024) -> list:
     """그 게임(pid)이 남긴 crash 줄들 (pid=None 이면 모든 게임 — "날짜 시각 pid=N 내용" 그대로). 없으면 [] = 정상 종료."""
+    return marked_lines(CRASH_MARK, pid, log, limit)
+
+
+def marked_lines(tag, pid=None, log=None, limit=256 * 1024) -> list:
+    """menu-hook.log 끝부분에서 그 표시(" crash: "·" sync: ")가 있는 줄들."""
     path = Path(log) if log else data_dir() / "menu-hook.log"
     try:
         with open(path, "rb") as f:
@@ -715,14 +720,76 @@ def crash_lines(pid=None, log=None, limit=256 * 1024) -> list:
     out = []
     for line in text.splitlines():
         if pid is None:
-            if CRASH_MARK in line and " pid=" in line:
+            if tag in line and " pid=" in line:
                 out.append(line.strip())
         else:
-            mark = f" pid={pid}{CRASH_MARK}"
+            mark = f" pid={pid}{tag}"
             at = line.find(mark)
             if at >= 0:
                 out.append(line[at + len(mark):].strip())
     return out
+
+
+# ── 대전 동기 확인 — 게임 안 DLL(native/esl_replay.c syncWatch, ESL 0.5.21)이 게임 자체의 동기 검사 결과를 남긴다 ──
+# 게임은 턴마다 난수 상태 4비트를 주고받아 다르면 "컴퓨터 간의 동기가 끊어졌습니다" 를 띄운다. DLL 은 그 검사를 프레임마다
+# 물어 menu-hook.log 의 "sync:" 줄과 리플레이 기록 정보(screen=·sync=ok|lost|unknown·syncLostTick=…)에 적는다.
+SYNC_MARK = " sync: "
+SYNC_LOST = "OUT OF SYNC"
+
+
+def sync_lines(pid=None, log=None) -> list:
+    return marked_lines(SYNC_MARK, pid, log)
+
+
+def sync_lost(lines) -> str:
+    """동기가 어긋났다는 줄이 있으면 그 줄, 없으면 ""."""
+    return next((x for x in lines if SYNC_LOST in x), "")
+
+
+def replay_info(path) -> dict:
+    """리플레이 기록 정보(TagInfo, "키=값" 줄들). 못 읽으면 {}."""
+    try:
+        text = read_sections(path).get(TAG_INFO, b"").decode("ascii", errors="replace")
+    except (OSError, EslError):
+        return {}
+    return dict(line.split("=", 1) for line in text.split("\n") if "=" in line)
+
+
+def sync_text(info: dict) -> str:
+    """리플레이 기록 정보의 동기 결과를 한 줄로. 네트워크 경기가 아니면 ""."""
+    if info.get("net") != "1":
+        return ""
+    screen = info.get("screen") or "화면 크기 기록 없음"
+    state = info.get("sync")
+    if state == "ok":
+        return f"{screen} · 동기 유지 (검사 {info.get('syncChecks', '?')}번, 상대 {info.get('syncPlayers', '?')}명)"
+    if state == "lost":
+        return (f"{screen} · 동기 어긋남 — {info.get('syncLostTick', '?')}틱부터 (자리 {info.get('syncLostSlot', '?')}, "
+                f"검사 {info.get('syncChecks', '?')}번)")
+    return f"{screen} · 동기 기록 없음 (ESL 0.5.21 이전 기록이거나 확인하지 못함)"
+
+
+def sync_report(game_dir, prefs: dict, limit=10) -> str:
+    """에러리포트 '대전 동기 확인': 지금 화면 설정, 최근 네트워크 경기마다 화면 크기·동기 결과, 게임 안 DLL 의 sync 줄."""
+    text = [f"지금 설정: 화면 {'1024x600 (와이드)' if prefs.get('wide') else '800x600'}, "
+            f"장수 프로필 {'켬' if prefs.get('hero_profile', True) else '끔'}, 대전 서버 {prefs.get('match_server', '?')}",
+            "게임은 턴마다 난수 상태 4비트를 서로 비교한다 (다르면 '컴퓨터 간의 동기가 끊어졌습니다'). 아래는 그 검사의 기록이다.",
+            "최근 네트워크 경기 (리플레이 기록 정보):"]
+    rows = []
+    for info in scan(game_dir) if game_dir else []:
+        if len(rows) >= limit:
+            break
+        if not info.get("valid"):
+            continue
+        line = sync_text(replay_info(info["path"]))
+        if line:
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(when(info)))
+            rows.append(f"  {stamp} · {map_text(info)} · {players_text(info)} · {duration_text(info)} · {line}")
+    text += rows or ["  (없음)"]
+    lines = sync_lines()[-40:]
+    text.append("게임 안 DLL 기록 (menu-hook.log 의 sync 줄):")
+    text += ["  " + x for x in lines] or ["  (없음)"]
+    return "\n".join(text)
 
 
 def crash_summary(lines) -> str:
