@@ -57,6 +57,15 @@ def open_folder(path):
 UPDATE_POLL_MS = 30 * 60 * 1000          # 켜 둔 동안 통합런처 새 버전을 다시 보는 간격
 
 
+def choice_entries(item) -> tuple:
+    """톱니 메뉴의 선택 항목 → (지금 고른 칸 번호, [(칸 번호, 글, 값)]).
+    라디오 단추는 칸 번호(정수)로만 묶는다 — 값이 글자("chungmugong")인 선택도 있어, 값을 Tk 정수 변수에 넣으면
+    고를 때 'expected floating-point number' 로 멈춘다 (리포트 20261224-203426-8e1efe, 조선의반격 대전 서버)."""
+    entries = [(i, label, value) for i, (value, label) in enumerate(item["choices"])]
+    selected = next((i for i, _, value in entries if value == item["value"]), -1)
+    return selected, entries
+
+
 class ArenaApp(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -511,11 +520,12 @@ class ArenaApp(tk.Tk):
             elif it["type"] == "choice":
                 sub = tk.Menu(menu, tearoff=0, bg=C["card"], fg=C["text"], activebackground=C["blue"],
                               activeforeground="#fff", font=font(10), bd=0)
-                var = tk.IntVar(value=it["value"])
+                selected, entries = choice_entries(it)
+                var = tk.IntVar(value=selected)
                 self._option_vars.append(var)
-                for value, label in it["choices"]:
-                    sub.add_radiobutton(label=label, value=value, variable=var,
-                                        command=lambda v=var, f=it["set"]: f(v.get()))
+                for index, label, value in entries:
+                    sub.add_radiobutton(label=label, value=index, variable=var,
+                                        command=lambda val=value, f=it["set"]: f(val))
                 menu.add_cascade(label=it["label"], menu=sub)
             elif it["type"] == "action":
                 menu.add_command(label=it["label"] + "…",

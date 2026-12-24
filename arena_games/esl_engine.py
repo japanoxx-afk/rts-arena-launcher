@@ -696,3 +696,67 @@ def game_running(directory, lister=None, path_of=None) -> bool:
         if path and os.path.normcase(os.path.dirname(os.path.abspath(path))) == want:
             return True
     return False
+
+
+# ── 오류 종료 기록 [CrashNotice] — 게임 안 DLL(native/esl_crash.c)이 menu-hook.log 에 남기는 "crash:" 줄 ──
+CRASH_MARK = " crash: "
+
+
+def crash_lines(pid=None, log=None, limit=256 * 1024) -> list:
+    """그 게임(pid)이 남긴 crash 줄들 (pid=None 이면 모든 게임 — "날짜 시각 pid=N 내용" 그대로). 없으면 [] = 정상 종료."""
+    path = Path(log) if log else data_dir() / "menu-hook.log"
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - limit))
+            text = f.read().decode("cp949", "replace")
+    except OSError:
+        return []
+    out = []
+    for line in text.splitlines():
+        if pid is None:
+            if CRASH_MARK in line and " pid=" in line:
+                out.append(line.strip())
+        else:
+            mark = f" pid={pid}{CRASH_MARK}"
+            at = line.find(mark)
+            if at >= 0:
+                out.append(line[at + len(mark):].strip())
+    return out
+
+
+def crash_summary(lines) -> str:
+    """화면에 보일 한 줄 [CrashNotice.Summary]. 줄이 없으면 ""."""
+    if not lines:
+        return ""
+    first = lines[0]
+    where = first.split(" at ", 1)[1] if " at " in first else first
+    where = where.split(", thread", 1)[0]
+    return f"게임이 오류로 꺼졌습니다 ({where})."
+
+
+def crash_files(game_dir=None, limit=12) -> list:
+    """오류 종료 때 남는 파일들: 게임 안 DLL 이 둔 시작 세이브(ESL\\crash), 그래픽 래퍼·Windows 의 덤프(CrashDumps),
+    ESL 코어의 ESL_error.log. [(경로, 크기, 수정 시각)] 새것부터."""
+    spots = [(data_dir() / "crash", lambda n: True)]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        spots.append((Path(local) / "CrashDumps", lambda n: "syw2plus" in n))
+    if game_dir:
+        spots.append((Path(game_dir) / "CrashDumps", lambda n: True))
+        spots.append((Path(game_dir), lambda n: n.endswith(".dmp") or n == "esl_error.log"))
+    found = []
+    for spot, wanted in spots:
+        try:
+            entries = list(spot.iterdir())
+        except OSError:
+            continue
+        for f in entries:
+            try:
+                if f.is_file() and wanted(f.name.lower()):
+                    st = f.stat()
+                    found.append((f, st.st_size, st.st_mtime))
+            except OSError:
+                continue
+    found.sort(key=lambda x: -x[2])
+    return found[:limit]

@@ -354,4 +354,131 @@ class ModuleRunTest(unittest.TestCase):
             with mock.patch.object(M, "directplay_report", return_value="-"):
                 names = [s["name"] for s in self.m.report_sections()]
             self.assertIn("조선의반격 설치·설정", names)
+            self.assertIn("조선의반격 오류 종료 기록", names)
+            # 톱니 메뉴의 선택 항목: 값이 글자(대전 서버)여도 고를 수 있다 (리포트 20261224-203426-8e1efe)
+            import arena
+            for o in self.m.options():
+                if o["type"] != "choice":
+                    continue
+                selected, entries = arena.choice_entries(o)
+                self.assertEqual(entries[selected][2], o["value"])
+                self.assertTrue(all(isinstance(i, int) for i, _, _ in entries))
+                o["set"](entries[-1][2])
+            self.assertEqual(self.m.prefs()["match_server"], "rtsarena")
             self.m.stop_services()
+
+
+class CrashTest(unittest.TestCase):
+    """게임이 오류로 꺼졌을 때 (리포트 20261220-135534-eaa2fc: 로그에 'game closed' 뿐이라 위치를 알 수 없었다)."""
+    LOG = ("2026-12-25 01:00:00 pid=100 replay: recording from tick 1 (single, save 10 bytes, 50 ms/tick, map x)\n"
+           "2026-12-25 01:30:00 pid=100 crash: unhandled exception C0000005 at [ESL]Syw2plus.exe+0x664F2 reading 00000010, "
+           "thread 5, tick 36027, state 3, screen 1024x600\n"
+           "2026-12-25 01:30:00 pid=100 crash: eax=00000000 ebx=1 ecx=2 edx=3 esi=4 edi=5 ebp=6 esp=7\n"
+           "2026-12-25 01:31:00 pid=200 replay: saved 300 ticks, 2 commands (game closed)\n")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.log = self.tmp / "menu-hook.log"
+        self.log.write_text(self.LOG, encoding="cp949")
+
+    def test_lines_of_one_game(self):
+        lines = E.crash_lines(100, self.log)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("unhandled exception C0000005"))
+        self.assertEqual(E.crash_lines(200, self.log), [])              # 정상 종료
+        self.assertEqual(E.crash_lines(100, self.tmp / "none.log"), [])
+        self.assertEqual(len(E.crash_lines(None, self.log)), 2)
+        self.assertIn("pid=100", E.crash_lines(None, self.log)[0])
+
+    def test_summary(self):
+        text = E.crash_summary(E.crash_lines(100, self.log))
+        self.assertIn("[ESL]Syw2plus.exe+0x664F2 reading 00000010", text)
+        self.assertNotIn("thread", text)
+        self.assertEqual(E.crash_summary([]), "")
+
+    def test_files(self):
+        game = self.tmp / "game"
+        (game / "CrashDumps").mkdir(parents=True)
+        (game / "CrashDumps" / "a.dmp").write_bytes(b"x")
+        (game / "ESL_error.log").write_text("native_exception=1", encoding="cp949")
+        (game / "syw2x.ini").write_text("x")
+        local = self.tmp / "la"
+        (local / "ESL" / "crash").mkdir(parents=True)
+        (local / "ESL" / "crash" / "start-20261225-010000-tick1.sav").write_bytes(b"save")
+        (local / "CrashDumps").mkdir()
+        (local / "CrashDumps" / "[ESL]Syw2plus.exe.1.dmp").write_bytes(b"d")
+        (local / "CrashDumps" / "other.exe.2.dmp").write_bytes(b"d")
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(local)}):
+            names = sorted(f.name for f, _, _ in E.crash_files(game))
+        self.assertEqual(names, ["ESL_error.log", "[ESL]Syw2plus.exe.1.dmp", "a.dmp", "start-20261225-010000-tick1.sav"])
+
+    def test_engine_writes_the_record(self):
+        """원본 게임 안 DLL: 치명적 예외를 기억하고, 처리되지 않으면 위치를 적은 뒤 앞의 필터로 넘긴다."""
+        c = (CORE / "native" / "esl_crash.c").read_text(encoding="utf-8")
+        for needle in ("AddVectoredExceptionHandler(0,firstChance)", "previous=SetUnhandledExceptionFilter(unhandled)",
+                       "return previous?previous(e):EXCEPTION_CONTINUE_SEARCH", 'logLine("crash: %s %08lX at %s%s',
+                       "replayOnCrash();"):
+            self.assertIn(needle, c)
+        menu = (CORE / "native" / "esl_menu.c").read_text(encoding="utf-8")
+        self.assertIn("crashInstall(); install();", menu)
+        self.assertIn("crashOnExit(); replayShutdown();", menu)
+        self.assertIn('"%~dp0esl_crash.c"', (CORE / "native" / "build.cmd").read_text(encoding="utf-8"))
+        hero = (CORE / "native" / "esl_hero.c").read_text(encoding="utf-8")
+        self.assertIn("frame>=(int)PACK_FRAMES||!pack[0xBF0/4]", hero)   # 그림이 없는 장수 → 그리지 않음
+        self.assertIn('" pid="+pid+" crash: "', (CORE / "src" / "CrashNotice.cs").read_text(encoding="utf-8-sig"))
+        self.assertEqual(E.CRASH_MARK, " crash: ")
+
+
+def _zig() -> bool:
+    try:
+        import ziglang  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+@unittest.skipUnless(os.name == "nt" and _zig() and (ROOT / "arena_games" / "esl_bin" / "esl_menu.dll").is_file(),
+                     "Windows + zig + 빌드한 esl_menu.dll: 실제 DLL 의 오류 종료 기록")
+class CrashRecordTest(unittest.TestCase):
+    """실제 esl_menu.dll 을 시험 프로그램에 올리고 일부러 멈춘다 (게임이 아니라서 메뉴·리플레이 훅은 설치되지 않는다)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        cls.dir = Path(tempfile.mkdtemp())
+        cls.exe = cls.dir / "crashtest.exe"
+        subprocess.run([sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O1", "-o", str(cls.exe),
+                        str(ROOT / "tests" / "esl_crashtest.c")], check=True, capture_output=True)
+
+    def crash(self, mode):
+        import subprocess
+        local = Path(tempfile.mkdtemp())
+        (local / "ESL").mkdir()
+        env = dict(os.environ, LOCALAPPDATA=str(local), ESL_NET_SERVER="chungmugong")
+        done = subprocess.run([str(self.exe), str(ROOT / "arena_games" / "esl_bin" / "esl_menu.dll"), mode],
+                              env=env, timeout=60, capture_output=True)
+        log = local / "ESL" / "menu-hook.log"
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(local)}):
+            return done, E.crash_lines(done_pid(log)), (log.read_text(encoding="cp949", errors="replace") if log.is_file() else "")
+
+    def test_unhandled_exception_is_recorded(self):
+        done, lines, text = self.crash("null")
+        self.assertNotIn(done.returncode, (0, 1, 2), text)
+        self.assertTrue(lines, text)
+        self.assertRegex(lines[0], r"^unhandled exception C0000005 at crashtest\.exe\+0x[0-9A-F]+ writing 00000000, thread \d+")
+        self.assertTrue(any(x.startswith("eax=") for x in lines), text)
+        self.assertIn("crashtest.exe+0x", E.crash_summary(lines))
+
+    def test_exception_swallowed_by_a_later_filter_is_recorded_at_exit(self):
+        done, lines, text = self.crash("exit")
+        self.assertEqual(done.returncode, 3, text)
+        self.assertTrue(lines and lines[0].startswith("exception shortly before the game closed C0000005 at crashtest.exe+0x"), text)
+
+
+def done_pid(log):
+    """시험 프로그램이 남긴 로그의 pid (줄마다 'pid=N')."""
+    try:
+        m = re.search(r" pid=(\d+) ", Path(log).read_text(encoding="cp949", errors="replace"))
+    except OSError:
+        return 0
+    return int(m.group(1)) if m else 0

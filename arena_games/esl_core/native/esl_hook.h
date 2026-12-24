@@ -12,6 +12,11 @@ int  patchCall(DWORD site,void *hook);
 void replayInstall(void);   /* after the menu hooks are in place */
 void replayOnTitle(void);   /* every time the main menu is (re)built */
 void replayShutdown(void);  /* DLL_PROCESS_DETACH */
+void replayOnCrash(void);   /* fatal exception: keep the recording and the start save (esl_replay.c) */
+
+void crashInstall(void);    /* writes the place of a fatal exception to the log (esl_crash.c) */
+void crashAlive(void);      /* every frame: an exception this thread got before was handled */
+void crashOnExit(void);     /* DLL_PROCESS_DETACH, before replayShutdown */
 
 void heroInstall(void);     /* hero portraits at the top left (esl_hero.c) */
 void heroDraw(int all);

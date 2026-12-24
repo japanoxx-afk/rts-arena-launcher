@@ -822,6 +822,7 @@ static int hookConsumer(void) {
 }
 
 static int hookBattleFrame(void) {
+    crashAlive();
     revealOff();   /* the simulation step below must see the real vision */
     if(rec.enabled&&!rec.active&&(!play.active||testRecPlay)&&*(DWORD*)TICK>=START_TICK) {
         if(recordStart())return 0;
@@ -1161,6 +1162,7 @@ static int hookPresent(void) {
 
 
 static int hookTitleMenu(void) {
+    crashAlive();
     if(!play.pending)pollRequest();
     if(play.pending==1) { play.pending=2; logLine("replay: opening the load screen"); return TITLE_CODE_LOAD; }
     static int testDone;
@@ -1210,11 +1212,49 @@ void replayOnTitle(void) {
     if(play.active)playStop("ended at the main menu");
 }
 
+static int crashed;
 void replayShutdown(void) {
     if(!installed)return;
+    if(crashed) {   /* the journal holds the recording: the next start turns it into a replay */
+        if(rec.journal) { CloseHandle(rec.journal); rec.journal=NULL; }
+        rec.active=0; play.active=play.pending=0;
+        return;
+    }
     revealOff();
     recordFinish("game closed");
     playStop("ended by exit");
+}
+
+/* Called from the crash record (esl_crash.c), on the failing thread. Writes what is recorded so far to
+ * the journal and keeps a copy of the save this battle started from (the newest three), so a crash
+ * that repeats can be looked at even when the recording itself is too short to keep. */
+#define CRASH_KEEP 3
+void replayOnCrash(void) {
+    if(!installed||crashed)return;
+    crashed=1;
+    logLine("crash: %s, battle tick %lu..%lu, %lu commands",play.active?"playing a replay":rec.active?"recording":"not recording",
+        rec.active?rec.s.startTick:0,rec.active?rec.s.lastTick:0,rec.active?rec.s.cmds.n/(DWORD)sizeof(Cmd):0);
+    if(!rec.active)return;
+    journalFlush();
+    if(rec.journal)FlushFileBuffers(rec.journal);
+    WCHAR dir[MAX_PATH],to[MAX_PATH],pat[MAX_PATH];
+    if(!dataDir(dir,L"crash"))return;
+    /* names sort by time: remove all but the newest CRASH_KEEP-1 before adding one */
+    WCHAR names[32][40]; int n=0;
+    swprintf(pat,MAX_PATH,L"%ls\\start-*.sav",dir);
+    WIN32_FIND_DATAW fd; HANDLE fh=FindFirstFileW(pat,&fd);
+    if(fh!=INVALID_HANDLE_VALUE) {
+        do if(n<32&&wcslen(fd.cFileName)<40)wcscpy(names[n++],fd.cFileName); while(FindNextFileW(fh,&fd));
+        FindClose(fh);
+    }
+    for(int i=0;i<n;i++) {
+        int newer=0;
+        for(int k=0;k<n;k++)if(wcscmp(names[k],names[i])>0)newer++;
+        if(newer>=CRASH_KEEP-1) { swprintf(to,MAX_PATH,L"%ls\\%ls",dir,names[i]); DeleteFileW(to); }
+    }
+    SYSTEMTIME t; GetLocalTime(&t);
+    swprintf(to,MAX_PATH,L"%ls\\start-%04d%02d%02d-%02d%02d%02d-tick%lu.sav",dir,t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,rec.s.startTick);
+    if(CopyFileW(rec.pathW,to,FALSE))logLine("crash: start save of this battle kept as %ls",to);
 }
 
 static int detourExec(void) {

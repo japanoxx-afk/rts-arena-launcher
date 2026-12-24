@@ -126,8 +126,21 @@ class JoseonEsl(GameModule):
     def _after_exit(self, handle):
         while handle.alive():
             time.sleep(2)
+        self._crash_notice(handle.pid)
         if self._uploader is not None:
             self._uploader.poke()
+
+    def _crash_notice(self, pid):
+        """게임이 오류로 꺼졌으면 상태 줄·기록에 알린다 [Program.OnGameExited — CrashNotice]. 정상 종료면 아무것도 안 한다."""
+        from . import esl_engine as E
+        text = E.crash_summary(E.crash_lines(pid))
+        if not text:
+            return
+        text += " [문제 보내기]로 보내 주시면 원인을 찾는 데 쓰입니다."
+        E.log(text)
+        app = self._app
+        if app is not None and hasattr(app, "events"):
+            app.events.put(("call", lambda: app.status.set(text)))
 
     def _replay_button(self):
         """게임 메인 메뉴의 '리플레이' 단추 → 통합런처 리플레이 창을 게임 위에 [LauncherContext.ShowReplays]."""
@@ -215,6 +228,26 @@ class JoseonEsl(GameModule):
                 modules_dir(self.id), accept=self.worth_uploading)
         return self._uploader
 
+    def _crash_report(self, game) -> str:
+        """게임이 오류로 꺼진 기록: 게임 안 DLL 의 crash 줄(로그 끝부분에서 밀려나도 보이게 따로), 남은 덤프·세이브 파일,
+        ESL 코어의 ESL_error.log 끝부분."""
+        from . import esl_engine as E
+        lines = E.crash_lines()[-30:]
+        text = ["게임 안 DLL 기록 (menu-hook.log 의 crash 줄):"] + (["  " + x for x in lines] or ["  (없음)"])
+        files = E.crash_files(game)
+        text.append("남은 파일:")
+        for f, size, mtime in files:
+            text.append(f"  {f} · {size:,} 바이트 · {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(mtime))}")
+        if not files:
+            text.append("  (없음)")
+        for f, _, _ in files:
+            if f.suffix.lower() == ".log":
+                try:
+                    text.append(f"{f.name} (끝부분):\n" + f.read_text(encoding="cp949", errors="replace")[-4000:])
+                except OSError:
+                    pass
+        return "\n".join(text)
+
     def stop_services(self):
         if self._uploader is not None:
             self._uploader.stop()
@@ -245,6 +278,7 @@ class JoseonEsl(GameModule):
         lines.append(self.uploader().describe() if hasattr(self.uploader(), "describe") else "")
         out = [{"name": "조선의반격 설치·설정", "text": "\n".join(x for x in lines if x)},
                {"name": "Windows DirectPlay 확인", "text": M.directplay_report()}]
+        out.append({"name": "조선의반격 오류 종료 기록", "text": self._crash_report(game)})
         for name, limit in (("launcher.log", 12000), ("menu-hook.log", 20000)):
             p = E.data_dir() / name
             try:

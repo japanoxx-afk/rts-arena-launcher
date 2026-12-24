@@ -29,6 +29,9 @@
 #define UNIT_TYPE_SIZE  0x394u
 #define PORTRAIT_PACK   0x12F
 #define FN_SPRITE       0x00419D80u  /* cdecl (x, y, pack, frame): draws into the locked surface */
+#define PACKS           0x0051EE94u  /* picture packs, 0xBF8 bytes each: +0 width, +4 height, +0x4BC frame offsets, +0xBF0 data */
+#define PACK_SIZE       0xBF8u
+#define PACK_FRAMES     ((0xBF0u-0x4BCu)/4)
 #define SITE_EVENT      0x0041E299u  /* only reader of the mouse and key queue */
 #define FN_EVENT        0x004217B0u  /* cdecl (left*, right*, x*, y*, key*, char*); left/right: 1 down, 0 up, -1 neither */
 #define FN_CLEAR_SEL    0x00417080u
@@ -117,6 +120,10 @@ static void readPalette(void *surf) {
 static const Pic *picture(int frame,BYTE *bits,int pitch) {
     static BYTE save[PIC*PIC],a[PIC*PIC],b[PIC*PIC];
     for(int i=0;i<picCount;i++)if(pics[i].frame==frame)return &pics[i];
+    /* FN_SPRITE checks nothing: a hero type without a portrait, or a pack that is not loaded, would read
+     * from a wild address. Such a hero gets an empty frame with its bars. */
+    const DWORD *pack=(const DWORD*)(PACKS+PORTRAIT_PACK*PACK_SIZE);
+    if(frame<0||frame>=(int)PACK_FRAMES||!pack[0xBF0/4]||(int)pack[0]<1||(int)pack[0]>PIC||(int)pack[1]<1||(int)pack[1]>PIC)return NULL;
     if(picCount==MAX_PICS)picCount=0;
     Pic *p=&pics[picCount++]; p->frame=frame;
     for(int y=0;y<PIC;y++) { memcpy(save+y*PIC,bits+y*pitch,PIC); memset(bits+y*pitch,1,PIC); }
@@ -161,7 +168,7 @@ void heroDraw(int all) {
         box(bits,pitch,c->x+1,c->y+1,SIZE,SIZE,cBlack);
         for(int y=0;y<SIZE;y++) {
             BYTE *d=bits+(c->y+1+y)*pitch+c->x+1;
-            for(int x=0;x<SIZE;x++)if(p->mask[y*SIZE+x])d[x]=p->pix[y*SIZE+x];
+            for(int x=0;p&&x<SIZE;x++)if(p->mask[y*SIZE+x])d[x]=p->pix[y*SIZE+x];
         }
         LONG hp=*(LONG*)(u+0xB4),hpMax=*(LONG*)(u+0x120),mp=*(LONG*)(u+0xB8),mpMax=*(LONG*)(u+0x124);
         bar(bits,pitch,c->x,c->y+CELL_W,hp,hpMax,(long long)hp*10<(long long)hpMax*3?cRed:cGreen);

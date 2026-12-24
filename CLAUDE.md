@@ -492,6 +492,17 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   설정은 통합런처 settings (원본 settings.json 은 읽지 않는다).
 - 인터넷 대전: 톱니 `대전 서버` (settings `match_server`, ESL 0.5.19 기본 = chungmugong 충무공넷 hqnet.cqcq.kr·원래 IPX / rtsarena = akansas.synology.me 로비 6118·중계 6120) → `ESL_NET_SERVER`, 게임 안 DLL(esl_net.c)이 적용. 충무공넷 경기도 리플레이(result=)로 rtsarena 에 올라간다.
 - **1.0.52 는 게임이 안 떴다 (리포트 20261214-052758-951b4b)**: `JoseonEsl.settings()` 가 `GameModule.settings`(설정 객체)에 가려 "'Settings' object is not callable" → `prefs()`. `ModuleRunTest` 가 실행 길 전체를 돌린다 — 새 모듈 메서드 이름이 base 의 인스턴스 속성(settings·_catalog)과 겹치지 않게. 전적 사이트 /esl/ (rtsarena `arena/games/esl.py`, ESL_ONLINE_URL :6119).
+- **톱니 메뉴 선택 항목 (2026-12-24 리포트 20261224-203426-8e1efe '서버 선택시 에러')**: `_module_options` 가 선택값을 `tk.IntVar` 에 넣어, 값이 글자인
+  `대전 서버`(chungmugong·rtsarena)를 고르면 'expected floating-point number but got "chungmugong"' 로 멈췄다 (1.0.53~1.0.55, 설정은 안 바뀜).
+  `arena.choice_entries` — 라디오 단추는 칸 번호로만 묶고 값은 그대로 넘긴다. 새 선택 항목은 값이 숫자가 아니어도 된다. 시험 `ModuleRunTest`.
+- **게임이 꺼짐 (2026-12-20 리포트 20261220-135534-eaa2fc 외 3건, 같은 PC — 원인 미확인)**: 컴퓨터 7명·랜덤맵 180x180·와이드·장수 프로필 켬. 30분쯤 한 경기 둘이
+  36027·35690틱에서 꺼지고(2초 뒤 다시 실행), 그 경기의 저장(35126·31945틱)을 불러오면 매번 2초 안에 0~1틱에서 다시 꺼졌다 (9번). 더 오래된 저장(45465·63651틱)은 불러와진다.
+  menu-hook.log 에는 'game closed' 뿐이라 위치를 알 수 없었다 (DLL_PROCESS_DETACH 가 불리므로 누군가 예외를 잡고 ExitProcess — 게임 폴더 ddraw.dll 래퍼가 덤프를 쓰는 것으로 보임).
+  ESL 0.5.20: `native/esl_crash.c` 가 `crash:` 줄(예외 코드·모듈+오프셋·레지스터·스택의 코드 주소)을 남기고, 녹화 저널을 바로 써 다음 시작 때 복구,
+  시작 세이브를 `%LOCALAPPDATA%\ESL\crash` 에 최근 3개. 장수 초상화는 그리기 전에 그림 묶음·프레임 범위 확인(`esl_hero.c` — 원인이라는 증거는 없음, 안전 검사).
+  통합런처: 게임이 끝나면 `esl_engine.crash_lines(pid)` → 상태 줄 알림(`JoseonEsl._crash_notice`), 진단 리포트 '조선의반격 오류 종료 기록'
+  (crash 줄 + `crash_files` = ESL\crash·CrashDumps·게임 폴더 덤프·`ESL_error.log` 끝부분). **다음 리포트의 crash 줄로 원인을 찾는다** — 가르는 시험: 장수 프로필 끄기 / 800×600.
+  Windows CI 시험 `CrashRecordTest` (실제 esl_menu.dll + `tests/esl_crashtest.c`).
 - **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이, 남은 게임 강제 종료.
 - **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
   게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.

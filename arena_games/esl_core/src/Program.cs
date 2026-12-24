@@ -231,7 +231,11 @@ namespace Esl {
 
         void OnGameExited() {
             if(replays!=null&&!replays.IsDisposed&&replays.Visible) { replays.TopMost=false; replays.RefreshList(); } // 리플레이 목록은 그대로 둡니다
-            main.SetStatus(""); ShowMain();
+            // 오류로 꺼졌으면 게임 안 DLL이 남긴 위치를 알려 줍니다 (정상 종료면 아무 줄도 없음)
+            string crash=null;
+            try { if(session!=null&&session.Process!=null)crash=CrashNotice.Summary(CrashNotice.Lines(session.Process.Id)); } catch {}
+            if(crash!=null)Log.Write(crash);
+            main.SetStatus(crash??""); ShowMain();
             if(settings.AutoUpdate)CheckUpdate(false); // 런처를 켜 둔 채 게임만 다시 켜도 새 버전을 받도록
         }
 
