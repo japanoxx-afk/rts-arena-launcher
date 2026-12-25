@@ -1,0 +1,359 @@
+"""삼국통일 대륙을 꿈꾸며 모듈 — 삼국통일 FreeNet 런처(japanoxx-afk/samguk)의 기능을 통합런처가 직접 실행한다.
+
+게임 실행 파일 패치는 원본 C# 을 빌드 때 그대로 컴파일한 도우미가 하고(samguk_engine.patch), 화면·실행·맵 내려받기·로비 서버는
+Python 으로 옮겼다 (samguk_engine.py·samguk_server.py). 원본 런처가 새 판을 내면 sync-samguk.yml 이 옮겨 온다 (CLAUDE.md '삼국통일').
+"""
+import json
+import os
+import re
+from pathlib import Path
+
+from .base import GameModule, NotReady
+
+
+class Samguk(GameModule):
+    id = "samguk"
+    name = "삼국통일"
+    subtitle = "대륙을 꿈꾸며 · FreeNet"
+    icon = "icon_samguk.png"               # SamKook.exe 의 아이콘 (사용자가 준 실행 파일, 2026-12-25)
+    logo = "logo_samguk.png"
+    hero = "hero_samguk"                   # 사용자가 준 대표 그림 (2026-12-25)
+    required_files = ["SamKook.exe"]
+    fallback_folder = "SamKook"
+    server_key = "samguk"                  # rtsarena SAMGUK_ONLINE_URL (:7105 /healthz) — 접속자 수
+    default_server_ip = "akansas.synology.me"
+    play_actions = [("play", "게임 시작")]
+    # 해상도 자리에 원본 런처의 화면 모드 [displayMode]
+    resolutions = [("0", "원본 전체화면"), ("1", "창모드 (최대 1280×720)"), ("2", "테두리 없는 전체화면")]
+    default_resolution = "0"
+
+    _app = None
+    _last = None
+    _server = None
+
+    @property
+    def known_install_dirs(self):          # 원본 런처의 기본 경로 [DefaultGame]: 두기 런처(DGGL)가 푼 폴더
+        profile = os.environ.get("USERPROFILE")
+        return [str(Path(profile) / "Downloads" / "DGGL" / "Games" / "SamKook_Win")] if profile else []
+
+    def attach(self, app):
+        self._app = app
+
+    # 대전 연결은 DirectPlay(TCP/IP)로 서로의 PC 에 직접 붙는다 (로비 서버를 거치지 않는다): 방 찾기 47624,
+    # 연결 TCP 2300~·UDP 2350~ (게임이 포트를 정하지 않아 DirectPlay 기본값 — 앞의 둘씩만 연다). 공용 서버일 때만
+    # (직접 입력한 IP = 같은 공유기·VPN 이면 공유기 전달이 필요 없다). 실제 여러 PC 로는 확인 전.
+    DIRECT_PORTS = [("TCP", 47624), ("UDP", 47624), ("TCP", 2300), ("TCP", 2301), ("UDP", 2350), ("UDP", 2351)]
+    portmap_failed_note = ("공유기 포트 자동 열기 실패: 방 만들기·참가가 안 되면 공유기에서 TCP 47624·2300~2400, UDP 2300~2400 을 "
+                           "이 PC 로 열거나(포트포워딩) 친구와 Radmin VPN 으로 이어 ⚙ [접속 서버 IP 입력]을 쓰세요")
+
+    @property
+    def p2p_ports(self) -> list:
+        return list(self.DIRECT_PORTS) if self.server_mode() == "public" else []
+
+    def stats_url(self) -> str:
+        """게임이 경기 결과를 서버에 보내지 않아 전적이 없다 → 전적 사이트 단추를 두지 않는다 (arena.json 에 주소를 넣으면 보임)."""
+        return str(self.catalog.get("stats_url") or "").strip()
+
+    # ── 설정 [LauncherForm 의 확인란] ────────────────────
+    def prefs(self) -> dict:
+        from . import samguk_engine as E
+        s = E.settings({**self.state, "display": self.state.get("resolution", self.default_resolution)})
+        return s
+
+    def _set(self, key, value):
+        self.state[key] = value
+        self.save()
+
+    def _check(self, key, label):
+        return {"type": "check", "label": label, "value": self.prefs()[key], "set": lambda v: self._set(key, bool(v))}
+
+    def options(self) -> list:
+        running = self._server is not None and self._server.running
+        return [
+            {"type": "choice", "label": "접속 서버 (같은 서버에 있는 사람끼리 만납니다)", "value": self.server_mode(),
+             "choices": [("public", "공용 서버 (rtsarena) — 기본"),
+                         ("custom", f"직접 입력한 IP ({self.state.get('custom_ip') or '아직 없음'}) — 친구 PC·Radmin VPN")],
+             "set": self._set_server_mode},
+            {"type": "action", "label": "접속 서버 IP 입력", "run": self._ask_ip},
+            {"type": "action", "label": "서버 연결 확인", "run": self._test_connection},
+            {"type": "action", "label": "이 PC 에서 서버 닫기" if running else "이 PC 에서 서버 열기 (친구가 내 IP 로 접속)",
+             "run": self._toggle_server},
+            self._check("wide", "창모드·테두리 없는 전체화면을 16:9 로 늘려 표시 (시야 확장 아님)"),
+            self._check("reduce_spin", "송신 스레드 CPU 점유 완화"),
+            self._check("right_rally", "우클릭으로 집결 장소 지정"),
+            self._check("timer", "오른쪽 위 게임 타이머"),
+            self._check("low_latency", "멀티 저지연 ★"),
+            self._check("rice_rally", "쌀 집결 자동 채집 ★"),
+            self._check("select36", "유닛 선택 36명 (실험) ★"),
+            self._check("observer", "관전자 슬롯 (시험) ★"),
+            {"type": "action", "label": "★ 표시 설정 안내", "run": lambda: self.SYNC_NOTE},
+            {"type": "action", "label": "맵 다운로드 (배포 맵을 Mission 폴더에)", "run": self._download_maps},
+            {"type": "action", "label": "동기화 기록 폴더 열기 (sync-logs)", "run": self._open_sync_folder},
+        ]
+
+    SYNC_NOTE = ("★ 표시가 있는 네 설정(멀티 저지연·쌀 집결 자동 채집·유닛 선택 36명·관전자 슬롯)은 같은 방에서 대전하는 "
+                 "모든 PC 가 같아야 합니다. 다르면 방 목록에는 보여도 대전에 함께 들어갈 수 없습니다.\n\n"
+                 "삼국통일 전용 런처를 쓰는 사람과도 같은 판(통합런처 [업데이트 내역]의 판 번호)·같은 설정이면 함께 할 수 있습니다.\n"
+                 "36명 선택과 관전자 슬롯은 시험 기능입니다 (실제 여러 PC 대전 확인 전).")
+
+    # ── 접속 서버 ────────────────────────────────────────
+    def server_mode(self) -> str:
+        return "custom" if self.state.get("server_mode") == "custom" and self.state.get("custom_ip") else "public"
+
+    def _set_server_mode(self, value):
+        if value == "custom" and not self.state.get("custom_ip"):
+            self._ask_ip()
+            if not self.state.get("custom_ip"):
+                value = "public"
+        self._set("server_mode", value)
+
+    def _ask_ip(self):
+        from arena_core import net
+        from arena_ui import ask_text
+        if self._app is None:
+            raise NotReady("통합런처 창에서만 입력할 수 있습니다.")
+        value = ask_text(self._app, "접속 서버 IP",
+                         "서버를 연 PC 의 IPv4 주소를 입력하세요 (같은 PC 면 127.0.0.1, Radmin VPN 이면 26.x.x.x).",
+                         initial=str(self.state.get("custom_ip") or ""),
+                         validate=lambda v: None if net.is_ipv4(v) else "IPv4 주소를 입력하세요 (예: 26.157.67.215)")
+        if not value:
+            return None
+        self.state["custom_ip"] = value
+        self.state["server_mode"] = "custom"
+        self.save()
+        return f"접속 서버를 {value} 로 정했습니다. 공용 서버로 돌아가려면 ⚙ [접속 서버]에서 고르세요."
+
+    def game_address(self) -> str:
+        """게임에 넣을 로비 서버 IPv4 [NetworkSetup.GameAddress]. 못 정하면 127.0.0.1 (혼자 하기에는 서버가 필요 없다)."""
+        from arena_core import net
+        if self.server_mode() == "custom":
+            return str(self.state["custom_ip"])
+        ip = self.server_ip()
+        return ip if net.is_ipv4(ip) else "127.0.0.1"
+
+    def _test_connection(self):
+        from . import samguk_engine as E
+        address = self.game_address()
+        try:
+            return E.test_connection(address, self.lobby_port())
+        except E.SamgukError as exc:
+            raise NotReady(f"{exc}\n\n공용 서버면 잠시 뒤 다시 해 보시고, 직접 입력한 IP 면 그 PC 에서 서버가 열려 있는지·"
+                           f"방화벽이 TCP {self.lobby_port()} 을 막지 않는지 확인하세요.") from None
+
+    def lobby_port(self) -> int:
+        from . import samguk_engine as E
+        return E.LOBBY_PORT
+
+    def _toggle_server(self):
+        """[ToggleServer] 이 PC 가 로비 서버가 된다 (원본 방식: 친구는 내 LAN·VPN IP 를 '접속 서버 IP' 에 넣는다)."""
+        from . import samguk_engine as E
+        from . import samguk_server as S
+        if self._server is not None and self._server.running:
+            self._server.stop()
+            E.log("이 PC 의 로비 서버 중지")
+            return "이 PC 의 서버를 닫았습니다."
+        self._server = S.LocalServer(E.home(), self.lobby_port())
+        try:
+            self._server.start()
+        except OSError as exc:
+            self._server = None
+            raise NotReady(f"서버를 열지 못했습니다 (TCP {self.lobby_port()} 을 다른 프로그램이 쓰고 있을 수 있습니다): {exc}") from None
+        E.log("이 PC 의 로비 서버 시작")
+        mine = self._my_addresses()
+        self.state["custom_ip"] = "127.0.0.1"
+        self.state["server_mode"] = "custom"
+        self.save()
+        return (f"이 PC 에서 서버를 열었습니다 (TCP {self.lobby_port()}). 내 접속 서버는 127.0.0.1 로 바꿨습니다.\n\n"
+                "친구는 ⚙ [접속 서버 IP 입력]에 아래 주소 가운데 자기와 이어진 것(같은 공유기 = 192.168…, Radmin VPN = 26.…)을 넣습니다.\n"
+                + ("\n".join(mine) if mine else "(이 PC 의 주소를 찾지 못했습니다)")
+                + "\n\n통합런처를 끄면 서버도 꺼집니다.")
+
+    @staticmethod
+    def _my_addresses() -> list:
+        import socket
+        try:
+            found = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+        except OSError:
+            return []
+        return sorted(a for a in found if not a.startswith("127."))
+
+    def stop_services(self):
+        if self._server is not None:
+            self._server.stop()
+
+    # ── 맵·기록 ──────────────────────────────────────────
+    def _download_maps(self):
+        from . import samguk_engine as E
+        if not self.game_dir:
+            raise NotReady("먼저 삼국통일 설치 경로를 지정하세요.")
+        try:
+            text = E.install_maps(self.game_dir)
+        except E.SamgukError as exc:
+            raise NotReady(str(exc)) from None
+        E.log(text)
+        return text
+
+    def _maps_in_background(self):
+        """[Shown → DownloadMaps(false)] 게임을 시작할 때 새 배포 맵을 조용히 받는다 (실패해도 게임에는 영향 없음)."""
+        import threading
+        from . import samguk_engine as E
+        game = self.game_dir
+
+        def work():
+            try:
+                E.log(E.install_maps(game))
+            except Exception as exc:  # noqa: BLE001
+                E.log(f"맵 다운로드 보류: {exc}")
+        threading.Thread(target=work, name="samguk-maps", daemon=True).start()
+
+    def _open_sync_folder(self):
+        from . import samguk_engine as E
+        try:
+            os.startfile(str(E.sync_folder()))              # noqa: S606 — 사용자가 보는 폴더 창
+        except (OSError, AttributeError) as exc:
+            raise NotReady(f"폴더를 열지 못했습니다: {E.sync_folder()} ({exc})") from None
+        return None
+
+    # ── 버전·업데이트 내역 ──────────────────────────────
+    def engine_info(self) -> dict:
+        from . import samguk_engine as E
+        return E.upstream()
+
+    def module_version(self) -> str:
+        return str(self.engine_info().get("launcher_version", ""))
+
+    def notes(self) -> str:
+        """원본 README 의 '## v1.14.4: 제목' 묶음 — 최근 8개 판."""
+        from . import samguk_engine as E
+        head = (f"v{self.module_version()} — 삼국통일 FreeNet 런처 기능 (통합런처 내장)\n"
+                "조작: F2 전투 유닛 전체 선택 · 같은 건물 더블클릭 뒤 생산 · Shift+우클릭 예약 이동 · 우클릭 집결\n")
+        try:
+            text = (E.CORE / "README.md").read_text(encoding="utf-8-sig")
+        except OSError:
+            return head
+        out = []
+        for part in re.split(r"(?m)^##\s+", text)[1:9]:
+            title, _, body = part.partition("\n")
+            out.append(title.strip() + "\n" + re.sub(r"\*\*|`", "", body).strip())
+        return head + "\n" + "\n\n".join(out)
+
+    def check_module_update(self, progress=None) -> str:
+        """삼국통일 런처(samguk) 의 최신 판(update.json)과 통합런처에 들어 있는 판을 비교한다."""
+        from arena_core.net import fetch_json
+        from arena_core.updater import version_key
+        info = fetch_json("https://raw.githubusercontent.com/japanoxx-afk/samguk/main/SamKookLauncher/update.json") or {}
+        latest, mine = str(info.get("version", "")).lstrip("vV"), self.module_version()
+        if not re.fullmatch(r"\d+(\.\d+)*", latest):
+            raise RuntimeError("삼국통일 런처 버전 정보를 읽지 못했습니다.")
+        if version_key(latest) > version_key(mine):
+            return (f"삼국통일 런처 v{latest} 가 나왔습니다 (통합런처에 들어 있는 판: v{mine}).\n"
+                    "통합런처 새 버전에 반영되면 '통합런처 업데이트'로 받을 수 있습니다. "
+                    "그 전에는 새 판을 쓰는 사람과 대전 연결이 되지 않을 수 있습니다.")
+        return f"삼국통일 런처 기능이 최신입니다 (v{mine})."
+
+    # ── 실행 [StartGame] ─────────────────────────────────
+    def _note(self, text):
+        app = self._app
+        if app is not None and hasattr(app, "events"):
+            app.events.put(("call", lambda: app.status.set(f"{self.name}: {text}")))
+
+    def launch(self, action, resolution, ip=None):
+        from . import samguk_engine as E
+        game = self.game_dir
+        if not game:
+            raise NotReady("먼저 삼국통일 설치 경로를 지정하세요.")
+        if E.game_running():
+            raise NotReady("삼국통일이 이미 실행 중입니다. 게임을 끈 뒤 다시 시작하세요.")
+        s = self.prefs()
+        if resolution is not None:
+            s = E.settings({**s, "display": resolution})
+        address = ip or self.game_address()
+        self._directplay_warning()
+        self._music_registry(game)
+        try:
+            handle = E.start(game, s, address, self._note)
+        except (E.SamgukError, OSError) as exc:
+            raise NotReady(str(exc)) from None
+        self._last = handle
+        self._maps_in_background()
+        return handle, True
+
+    @staticmethod
+    def _music_registry(game):
+        """SamKook.exe 도 배경음악을 _inmm.dll 로 튼다 (임팩트 오브 파워와 같은 DLL) — 설정이 없으면 게임이 뜰 때 오류 창이 뜬다.
+        모자란 값만 채운다 (iop_inmm: 기준 = 게임 폴더 DOOGIE\\_inmm.reg, HKCU 만). 원본 런처에는 없던 것."""
+        from . import iop_inmm
+        from . import samguk_engine as E
+        try:
+            E.log("배경음악 설정: " + iop_inmm.ensure(game))
+        except Exception as exc:  # noqa: BLE001 — 음악 설정 실패가 게임 실행을 막지 않게
+            E.log(f"배경음악 설정 확인 실패: {exc}")
+
+    def _directplay_warning(self):
+        """대전 연결(방 만들기·참가)은 Windows 기능 DirectPlay 가 있어야 한다 — 게임은 그대로 띄우고 한 번 알린다."""
+        from . import mmyth_engine as M
+        if M.directplay_installed() or self._app is None or self.state.get("directplay_told"):
+            return
+        self._set("directplay_told", True)
+        from arena_ui import confirm
+        if confirm(self._app, "DirectPlay 가 꺼져 있습니다",
+                   "이 PC 는 Windows 기능 'DirectPlay' 가 꺼져 있어 인터넷 플레이에서 방 만들기·참가가 되지 않습니다.\n\n"
+                   "Windows 기능 창에서 [레거시 구성 요소] → [DirectPlay] 를 켜고 확인을 누른 뒤 게임을 다시 실행하세요.\n"
+                   "지금 Windows 기능 창을 열까요? (게임은 그대로 실행됩니다)", "Windows 기능 열기", "나중에"):
+            try:
+                os.startfile("OptionalFeatures.exe")          # noqa: S606 — 사용자가 보는 Windows 설정 창
+            except OSError:
+                pass
+
+    # ── 에러리포트 ───────────────────────────────────────
+    def report_sections(self) -> list:
+        from . import mmyth_engine as M
+        from . import samguk_engine as E
+        info = self.engine_info()
+        game = self.game_dir
+        s = self.prefs()
+        lines = [f"삼국통일 런처 소스: v{info.get('launcher_version', '?')} ({info.get('source', '?')})",
+                 f"설치 경로: {self.state.get('game_dir', '(없음)')}",
+                 "설정: " + json.dumps(s, ensure_ascii=False),
+                 f"접속 서버: {self.server_mode()} → {self.game_address()}:{self.lobby_port()}",
+                 "이 PC 의 서버: " + ("열려 있음" if self._server is not None and self._server.running else "닫혀 있음"),
+                 f"패치 도우미: {'있음' if E.patcher().is_file() else '없음'} ({E.patcher()})"]
+        if game:
+            exe = game / E.GAME_EXE
+            try:
+                digest = E.sha256_file(exe)
+                lines.append(f"  {E.GAME_EXE}: {exe.stat().st_size:,} 바이트, SHA-256 {digest[:16]}… "
+                             + ("(지원하는 판)" if digest == E.GAME_SHA256 else "(지원하지 않는 판 — 패치가 적용되지 않습니다)"))
+            except OSError as exc:
+                lines.append(f"  {E.GAME_EXE}: 읽지 못함 ({exc})")
+            for name in ("ddraw.dll", "dpwsockx.dll", "wsock32.dll"):
+                p = game / name
+                lines.append(f"  게임 폴더 {name}: " + (f"{p.stat().st_size:,} 바이트" if p.is_file() else "없음"))
+            try:
+                from . import iop_inmm
+                lines.append("  " + iop_inmm.status(game))
+            except Exception as exc:  # noqa: BLE001
+                lines.append(f"  배경음악 설정: 확인 실패 ({exc})")
+            mission = game / "Mission"
+            try:
+                lines.append(f"  Mission 폴더 맵: {len(list(mission.glob('*.skm')))}개")
+            except OSError:
+                pass
+        last = self._last
+        if last is not None:
+            code = last.exit_code
+            lines.append(f"마지막 실행: pid {last.pid}, " + ("실행 중" if last.poll() is None else
+                         f"종료 코드 0x{(code or 0) & 0xFFFFFFFF:08X}") + f", 동기화 프로필 {last.profile}")
+        if self.portmap_result:
+            lines.append("게임 포트 열기: " + " / ".join(self.portmap_result.get("lines", [])))
+        out = [{"name": "삼국통일 설치·설정", "text": "\n".join(lines)},
+               {"name": "Windows DirectPlay 확인", "text": M.directplay_report()}]
+        reports = E.recent_reports()
+        out.append({"name": "삼국통일 동기화 보호 기록 (sync-logs, 최근 3개)",
+                    "text": "\n\n".join(f"{p.name}\n{text}" for p, text in reports) or "(없음 — 보호가 작동한 적 없음)"})
+        try:
+            text = (E.home() / "freenet.log").read_text(encoding="utf-8", errors="replace")
+            out.append({"name": "삼국통일 freenet.log (끝부분)", "text": text[-12000:]})
+        except OSError:
+            pass
+        return out

@@ -1936,6 +1936,26 @@ def self_test(out_path):
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["esl_error"] = repr(exc)
+    try:   # 삼국통일: 패치 도우미(원본 C# 을 컴파일한 exe)가 exe 안에서 실제로 도는지, 화면 모듈·맵 목록·로비 서버
+        import struct
+        import tempfile
+        from arena_games import samguk_engine as SG
+        from arena_games import samguk_server
+        result["samguk_source"] = SG.launcher_version()
+        result["samguk_ddraw"] = SG.sha256_file(SG.CORE / "cnc-ddraw" / "ddraw.dll") == SG.DDRAW_SHA256
+        result["samguk_maps"] = len(SG.parse_catalog((SG.CORE / "maps" / "catalog.tsv").read_text(encoding="utf-8")))
+        record = bytearray(256)
+        struct.pack_into("<IIII", record, 0, 0x314E5953, 3, 5, 777)
+        with tempfile.TemporaryDirectory() as folder:
+            sync = Path(folder) / "sync-selftest.bin"
+            sync.write_bytes(record)
+            result["samguk_patcher"] = "frame=777" in (SG.read_report(sync) or "")
+        result["samguk_server"] = samguk_server.legacy_hash(b"abc").hex() == "7a7af57b99e91bcce6dc75f981fe2255d6c878ab"
+        result["ok"] = bool(result["ok"] and result["samguk_source"] and result["samguk_ddraw"] and result["samguk_maps"]
+                            and (result["samguk_patcher"] or os.name != "nt") and result["samguk_server"])
+    except Exception as exc:  # noqa: BLE001
+        result["ok"] = False
+        result["samguk_error"] = repr(exc)
     try:                                              # 트레이 아이콘 창 (Win32) 이 exe 안에서 만들어지는지
         t = tray.Tray(asset("app.ico"), ARENA_NAME, lambda: None, lambda: [], lambda fn: fn())
         result["tray"] = bool(t.start()) and bool(t._icon)

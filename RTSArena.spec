@@ -125,6 +125,19 @@ ESC = os.path.join('arena_games', 'esl_core')
 for f in ('PATCHNOTES.md', 'UPSTREAM.json'):
     datas.append((os.path.join(ESC, f), ESC))
 
+# 삼국통일: 게임 실행 파일 패치는 원본 C# 을 그대로 컴파일한 도우미(tools/build_samguk_patcher.py)가 한다. 나머지 C# 은
+# samguk_engine.py·samguk_server.py 에 이식. 넣는 것 = 도우미 exe, 화면 모듈(cnc-ddraw)·맵 목록·패치노트(samguk_core).
+samguk_patcher = os.path.join('arena_games', 'samguk_bin', 'samguk-patch.exe')
+if not os.path.isfile(samguk_patcher):
+    raise SystemExit('samguk_bin/samguk-patch.exe 없음: 먼저 python tools/build_samguk_patcher.py')
+datas.append((samguk_patcher, 'samguk_bin'))
+SGC = os.path.join('arena_games', 'samguk_core')
+for f in ('README.md', 'UPSTREAM.json'):
+    datas.append((os.path.join(SGC, f), SGC))
+for sub in ('cnc-ddraw', 'maps'):
+    for f in os.listdir(os.path.join(SGC, sub)):
+        datas.append((os.path.join(SGC, sub, f), os.path.join(SGC, sub)))
+
 # 임팩트 오브 파워: iop_core(원본 Python 런처)를 .py 그대로 넣고 iop_engine 이 그 폴더를 sys.path 에 넣어 실행한다.
 # 원본이 sys._MEIPASS 에서 찾는 웹 맵 에디터(map_editor_web)·cnc-ddraw(game-assets)는 exe 최상위에도 둔다.
 IC = os.path.join('arena_games', 'iop_core')

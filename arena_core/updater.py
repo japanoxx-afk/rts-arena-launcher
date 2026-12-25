@@ -51,6 +51,11 @@ DEFAULT_CATALOG = {
             "server_ip": "112.159.73.235",                         # 로비 6118·중계 6120 은 게임 안 DLL(esl_net.c)이 정함
             "setup_url": "https://akansas.synology.me:5001/sharing/VULMU00Y0",   # 조선의반격(ESL) 설치본
         },
+        "samguk": {
+            "setup_url": "https://akansas.synology.me:5001/sharing/mXG0x0YNC",   # 삼국통일 대륙을 꿈꾸며 설치본
+            "server_host": "akansas.synology.me",                  # 로비 서버 (도메인을 풀어 게임 실행 파일에 넣는다, TCP 7104)
+            "server_ip": "112.159.73.235",                         # 도메인을 풀지 못할 때 쓰는 주소 (deploy/samguk-live)
+        },
     },
 }
 

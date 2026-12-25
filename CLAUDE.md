@@ -533,9 +533,48 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 - 아이콘·대표 그림은 1.0.51 때 사용자가 준 것 (`icon_esl*.png`·`logo_esl.png`·`hero_esl_*.png`). 설치 폴더 기본 `Downloads\rtsarena\[ESL]Syw2plus` (+ `Downloads\[ESL]Syw2plus` 자동 찾기).
 - **실제 게임으로 확인하지 못한 것**: 불러오기 DLL 이 인트로·와이드를 고치고 메인 메뉴에서 esl_menu.dll 을 올리는지 (원본 GameSession 과 같은 주소·확인이지만, [ESL]Syw2plus.dll 이 그 전에 같은 곳을 고치면 '바이트가 달라 건너뜀' 으로 기록된다).
 
+## 삼국통일 대륙을 꿈꾸며 구조 (2026-12-25 사용자 지시 "삼국통일 추가, 기능은 samguk 소스 참고, 더미서버도 NAS 에")
+
+삼국통일 FreeNet 런처(japanoxx-afk/samguk, `SamKookLauncher/`)는 **C# 하나**다: 게임 실행 파일을 패치한 사본을 만들어 띄우고, 런처 안에 로비 서버가 들어 있다.
+게임 = `SamKook.exe` (SHA-256 39a11e76… — 패치가 이 판만 받는다). 삼국통일 런처 exe 는 받지도, 실행하지도 않는다.
+
+| 위치 | 내용 |
+|---|---|
+| `arena_games/samguk_core/` | samguk 복사본 (`tools/sync_samguk.py`, **직접 고치지 않음**). src/ = C# 원본·패치 목록(*.manifest)·build.ps1, cnc-ddraw/, maps/catalog.tsv, README.md(업데이트 내역). `UPSTREAM.json` = 원본 커밋·버전·해시·`ported` |
+| `arena_games/samguk_patcher/Main.cs` + `tools/build_samguk_patcher.py` | **패치 도우미 `samguk-patch.exe`**: 원본 `*Patch.cs` 전부 + 패치 목록을 빌드 때 그대로 컴파일(csc, .NET Framework 4). Main.cs(손으로 쓴 연결부)가 원본 StartGame 과 같은 순서로 부른다 (`patch`·`report`). 결과는 파일로 받는다 |
+| `arena_games/samguk_engine.py` | **C# 이식**: 설정 기본값·화면 준비(GameOptions — cnc-ddraw 를 만든 exe 옆에만), 실행·동기화 기록 감시(StartGame), 맵 내려받기(MapDownloads) |
+| `arena_games/samguk_server.py` | **C# 이식**: 로비 서버(LobbyServer·AccountStore·LegacyHash) — NAS 서버이자 '이 PC 에서 서버 열기'. `deploy/samguk-live/app/samguk_nas_server.py` 는 **같은 파일의 사본** (고치면 복사 — 시험이 확인) |
+| `arena_games/samguk.py` | 화면 ↔ 엔진 (`Samguk`, server_key `samguk`): 게임 시작, 화면 모드 3개(해상도 자리), 톱니(접속 서버·IP 입력·연결 확인·이 PC 에서 서버 열기·확인란 8개·맵 다운로드·sync-logs 폴더), 진단 |
+| `tests/test_samguk_engine.py`·`test_samguk_server.py` | 복사본 무수정, **이식 계약**(패치 순서·컴파일하는 패치 파일·기본값·화면 설정·맵 규칙을 원본 글에서 확인), 맵 내려받기, 패치 도우미(Windows csc / mono), 서버 규약(게임 흉내 클라이언트). `SAMGUK_GAME_EXE=<원본 SamKook.exe>` 를 주면 실제 패치 적용·서버 응답을 실제 게임의 받는 코드(Unicorn)에 넣어 확인 |
+
+- **패치는 손으로 옮기지 않는다 (다른 게임과 다른 점)**: 멀티는 모든 PC 의 실행본이 같아야 하고(실행 파일에 동기화 프로필 해시가 들어가 다르면 대전 연결이 안 된다),
+  원본이 자주 바뀐다(1.14.x) → 원본 소스를 컴파일한 도우미가 한다 (삼국지천명2 관전 도구와 같은 방식). 전용 런처 사용자와 같은 판·같은 ★ 설정이면 함께 대전한다.
+  원본 SamKook.exe 는 그대로 — 패치한 사본 = `%LOCALAPPDATA%\RTS-Arena\modules\samguk\runtime\<original|display>\SamKook.FreeNet.exe`, 작업 폴더 = 게임 폴더.
+  동기화 보호 기록 `modules\samguk\sync-logs\sync-*.bin`(경로가 실행 파일에 들어간다) → 도우미 `report` 가 글로 풀어 `.txt` + 상태 줄 알림 + 진단 리포트.
+- **★ 설정 넷(멀티 저지연·쌀 집결·36명 선택·관전자)** = `SyncSafetyPatch.Profile` 의 인수 → 방의 모든 PC 가 같아야 한다 (`E.SYNC_SETTINGS`).
+- **접속 서버**: 기본 = 공용 서버(arena.json `games.samguk.server_host` 를 푼 IP — 게임에는 숫자 IP 만 들어간다 [QueuePatch.ApplyAddress], TCP 7104 는 게임에 고정).
+  ⚙ `직접 입력한 IP` = 원본 방식(친구 PC·Radmin VPN), `이 PC 에서 서버 열기` = 통합런처 안에서 같은 서버를 스레드로 (`samguk_server.LocalServer`, 계정 = modules\samguk\accounts.db).
+- **서버 (`deploy/samguk-live`, NAS)**: TCP 7104 로비 + TCP 7105 `/healthz` {"ok","online","rooms","version"}. 규약 = `E1 [종류] [길이 LE 2]`. 비밀번호는 서버에 오지 않는다
+  (검증값 16 + 토큰 4 저장, 로그인 = 난수 + `legacy_hash` 증명 — 표준 SHA-1 아님, mono 로 원본과 같은 값 확인). 계정 파일은 원본 accounts.db 와 같은 형식.
+  원본에 없던 것: 주소별 한도(접속 16·계정 1시간 5개·로그인 실패 10분 10번), 12시간 말 없으면 끊기, `--public-host`(서버와 같은 공유기 안의 방장을 밖에는 공인 주소로).
+  게임이 경기 결과를 보내지 않아 **전적이 없다** → `stats_url()` = "" (전적 사이트 단추 없음), rtsarena 는 접속자 수만 (0.9.4 `SAMGUK_ONLINE_URL` 기본 :7105, 채팅 이름).
+- **대전 연결 = DirectPlay TCP/IP 직접** (로비는 방장 주소만 알려 준다; 게임이 포트를 정하지 않아 기본값 — 방 찾기 47624, TCP 2300~·UDP 2350~). 공용 서버일 때
+  `p2p_ports` 로 방화벽·UPnP 를 열어 본다 (앞의 둘씩). **공유기 뒤에서 방 만들기·참가가 되는지는 실제 확인 전** — 안 되면 포트포워딩 또는 Radmin VPN + 직접 입력 IP.
+  천년의신화의 서버 중계(mmp2p)를 이 게임에 붙이는 것은 아직 안 했다.
+- 배경음악: SamKook.exe 도 `_INMM.dll` 을 쓴다 → 게임 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워와 같은 처리, 원본 런처에는 없던 것).
+- 맵: 게임 시작 때·⚙ `맵 다운로드` — GitHub `maps/catalog.tsv` (못 받으면 들어 있는 목록)의 맵을 게임 `Mission` 폴더에 (크기·SHA-256·P32M 확인, 있는 파일은 덮어쓰지 않음).
+- **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),
+  hosts 파일 열기, 네트워크 지연 측정(ICMP), F2 등 게임 안 기능은 패치에 들어 있어 그대로 된다.
+- **자동 반영**: `sync-samguk.yml`(매시 12분, SamKookLauncher.cs AssemblyVersion 비교). 패치(*Patch.cs·manifest)만 바뀐 판은 그대로 통과.
+  손으로 옮긴 파일(`sync_samguk.PORTED`)은 **판 번호만 바뀐 것은 같은 것으로 본다**(`port_hash`) — 그 밖에 바뀌면 이식 계약 실패 → 이슈 → 맞추고 `python tools/sync_samguk.py --mark-ported`.
+  원본이 새 `*Patch.cs` 를 더하면 도우미는 자동으로 컴파일하지만 Main.cs 가 부르지 않으므로 `test_patch_order_is_the_launchers` 가 실패한다. 변수 `SAMGUK_AUTO_RELEASE=true` 는 사용자가 켜는 설정.
+- 아이콘 = 사용자가 준 SamKook.exe 의 32×32 256색 아이콘, 대표 그림 = 사용자가 준 그림 (2026-12-25). 설치본: NAS (arena.json `games.samguk.setup_url` = sharing/mXG0x0YNC), 기본 폴더 `Downloads\rtsarena\SamKook`.
+- **실제 게임으로 확인하지 못한 것**: 전부 — 통합런처로 띄운 게임(패치는 원본 코드 그대로, mono 에서 실제 SamKook.exe 로 적용·해시 확인), NAS 서버 접속(서버 응답은 실제 게임의 받는 코드에 넣어 확인),
+  NAS 설치본의 SamKook.exe 가 지원하는 판인지, Windows 의 csc 로 만든 도우미(첫 배포 빌드의 self-test `samguk_patcher` 가 확인).
+
 ## 설치 위치 (모든 게임 공통, 2026-12-01 사용자 지시)
 
-- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2 · IOP · MMyth · [ESL]Syw2plus).
+- 기본 `C:\Users\<사용자>\Downloads\rtsarena\<게임 폴더>` (게임 모듈 `fallback_folder`: RhakMu · WangGun · Samchun2 · IOP · MMyth · [ESL]Syw2plus · SamKook).
   NAS ZIP 을 그 폴더에 풀고(ZIP 이 폴더 하나로 감싸져 있으면 벗김 — `installer.game_target` + `extract(strip=)`)
   설치 경로를 자동으로 지정한다. 설치 창에서 rtsarena 대신 다른 상위 폴더를 고를 수 있다.
 
@@ -543,6 +582,7 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 
 - 게임 화면 오른쪽 위 `🏆 전적 사이트` = `GameModule.stats_url()` = `arena.json site_url` + `/<server_key>/`
   (rakmu · wanggun · samchun · iop · mmyth · esl). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
+  삼국통일(samguk)은 전적이 없어 버튼을 두지 않는다 (`Samguk.stats_url`).
 
 ## 에러리포트
 

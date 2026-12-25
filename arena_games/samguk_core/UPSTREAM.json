@@ -1,0 +1,52 @@
+{
+  "repo": "japanoxx-afk/samguk",
+  "source": "japanoxx-afk/samguk@09493a602796e4567ac950b497317c6e39ad1b71",
+  "commit": "09493a602796e4567ac950b497317c6e39ad1b71",
+  "launcher_version": "1.14.4",
+  "synced_at": "2026-12-25T13:10:12+0900",
+  "files": {
+    "src/GameMonitor.cs": "e56df3cda5a2477ce14a6c85d1ce5ff1bc03143fbc3b82f97c1c3d6733c84414",
+    "src/GameOptions.cs": "5309d4bb2d2dacbcbe4a9857048f2628bdb9759a69749893550f61b6d2776bad",
+    "src/GameQualityPatch.cs": "d8c303818dd7c289221d178f9a04fb9b21e1327f315af65fb387901677e395ad",
+    "src/LauncherUpdater.cs": "a7cf39f79e67cfdbc28b1d3da84b48936323511a673ab6f1afda2076b7311cb9",
+    "src/LegacyHash.cs": "ca489a3b92b50770df3d855b6dfb3d6ac12fc1ac1580aeb1fa32815c4e3bebbf",
+    "src/MapDownloads.cs": "e5bb8f0ff44c090ee18bdc7321f699db01f957cbe3d5d68b446fdf4850114f29",
+    "src/MapPreview.cs": "6c688402239f0e3fd7aafa1df4fa171969e126450be717373f44aafda5eadbe5",
+    "src/MapPreviewRenderer.cs": "9df9e77709d9e0e27fc77c7492534db20fdaf7230dbc259555c5dcae10752dce",
+    "src/MapStarts.cs": "b5c087a41d043d392d679d6539018394c6b26727234bee7e3e0a5e4b4dcf1959",
+    "src/NetworkLifecyclePatch.cs": "171c95d06bb107e5c110682d12f5ce15cb38cdbf9ea3d9d30ddb0d266062e42e",
+    "src/ObserverPatch.cs": "25321e6fcb7b72672c8132565f597f229f3d8e7f90c76a01e92a185db630e631",
+    "src/OrderQueuePatch.cs": "1000bd64e4309dec992fbaba3470d5a35be71a5ef275bde576f90a576a00b538",
+    "src/QueuePatch.cs": "890f7d53eceec5864a9c73db5676ab729e1a55bdeedf61e6178e181a041fcff8",
+    "src/SamKookLauncher.cs": "f8e57c627d541735f1e0d7da423390675e6af296efdf627b06cc6dd68389587e",
+    "src/SelectionPatch.cs": "e5bb4045ec9e8733e159c726c3ec9b331b933e5b1fdaf49652346776aadd43f7",
+    "src/SyncSafetyPatch.cs": "a0d4f58e2842923d387fbcd410769cf29ef60490c557849707aaaf6cf3099744",
+    "src/observer.manifest": "b99772b2f4c660934950fdbc7e6d2aa2784a894b4a6f29c345e0aa562b67de42",
+    "src/orders.manifest": "6b473fb475028daffc144ffeff527fbcd7f22f59bbce9fc43faf8cc9f0d303f1",
+    "src/selection36.manifest": "b354608c42d00f6aa8920e552a60a3d4c93ea0c44aa97def43fc384fb4ca5316",
+    "src/sync.manifest": "4fd19079bde2715b7f6bfdfcc99b5b5a9ae6bcba3186bd43a2fe66128f4e5edc",
+    "src/build.ps1": "735db2c7bf2b2c0bc771019ff11e7a530c5cc90f0b9108c974ce0adedebd149f",
+    "README.md": "318a23f8250e9816aaf4cf2b6cbae5026d4577b1536eb11d2ea18f9565bf18c8",
+    "update.json": "0f7134e6e88e3816f3251f4ace6882ff0280cdcdbaceb0261f891875f2fe1a07",
+    "cnc-ddraw/LICENSE.txt": "a705144535bbfccc05e8310c4f8ab5f0b6f0ec2c9371b76ca5a522cf90e031f5",
+    "cnc-ddraw/PROVENANCE.md": "b4b8c358296520a078a0f455241e4b604336cd6a89d0053bbd2d04ac932f1eb4",
+    "cnc-ddraw/ddraw.dll": "85e0f7d530dfda134793a57cb3e76b0287dcc96892ee57162dd68f47283b03a9",
+    "cnc-ddraw/ddraw.ini": "7a41f76813d756633e185ea99310ec7807b8517816186207f1d56867f5e58d31",
+    "maps/catalog.tsv": "4edabeec2f2c84662bc86b18e456c6008ec2f328e600f822557a714e2f4f4c4b"
+  },
+  "port_hashes": {
+    "SamKookLauncher.cs": "b58c65d538f34ffe297ff2a6531c4f615e0a93d6ffb5c000b447a25506ba0966",
+    "GameOptions.cs": "5309d4bb2d2dacbcbe4a9857048f2628bdb9759a69749893550f61b6d2776bad",
+    "MapDownloads.cs": "d27a034f3e1631c113108d58c9a0a21fb533fbdc989a36b93c63b200037ddba4",
+    "LegacyHash.cs": "ca489a3b92b50770df3d855b6dfb3d6ac12fc1ac1580aeb1fa32815c4e3bebbf",
+    "build.ps1": "2e16fb4c386fea60e233755b6c26c4e5f47bf149640451322b4a773b1723467b"
+  },
+  "ported": {
+    "SamKookLauncher.cs": "b58c65d538f34ffe297ff2a6531c4f615e0a93d6ffb5c000b447a25506ba0966",
+    "GameOptions.cs": "5309d4bb2d2dacbcbe4a9857048f2628bdb9759a69749893550f61b6d2776bad",
+    "MapDownloads.cs": "d27a034f3e1631c113108d58c9a0a21fb533fbdc989a36b93c63b200037ddba4",
+    "LegacyHash.cs": "ca489a3b92b50770df3d855b6dfb3d6ac12fc1ac1580aeb1fa32815c4e3bebbf",
+    "build.ps1": "2e16fb4c386fea60e233755b6c26c4e5f47bf149640451322b4a773b1723467b"
+  },
+  "ported_version": "1.14.4"
+}
