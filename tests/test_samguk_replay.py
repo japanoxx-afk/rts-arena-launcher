@@ -358,6 +358,9 @@ class ModuleTest(unittest.TestCase):
         patch = mock.patch.object(Samguk, "_install_info")                           # 이 PC 의 레지스트리는 건드리지 않는다
         patch.start()
         self.addCleanup(patch.stop)
+        patch = mock.patch.object(E, "QUICK_EXIT_SECONDS", 0)                        # 시험의 가짜 게임은 바로 끝난다
+        patch.start()
+        self.addCleanup(patch.stop)
         self.notes = []
         self.m._note = self.notes.append
 

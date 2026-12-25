@@ -462,8 +462,11 @@ static void play_frame(void)
 }
 
 /* ── 받는 함수 ───────────────────────────────────────────────────────────── */
+static DWORD seen_menu, seen_setup;       /* 게임이 어디까지 갔는지 (닫힐 때 적는다 — 뜨자마자 꺼지는 PC 를 가르기 위해) */
+
 static int __cdecl h_menu(void)
 {
+    seen_menu++;
     if (play_pending && play_place_save()) {
         lstrcpyA(G_NAME, SAVE_NAME);
         G_NETWORK = 0;
@@ -509,6 +512,7 @@ static int after_setup(int ok)
 
 static int __cdecl h_setup(void)
 {
+    seen_setup++;
     if (play_pending) lstrcpyA(G_NAME, SAVE_NAME);
     return after_setup(o_setup());
 }
@@ -680,4 +684,7 @@ void samguk_replay_close(void)
 {
     if (!rp_hooked) return;
     rec_end("game closed");
+    /* 메뉴 0번 = 메인 메뉴에 닿기 전에(창·화면 준비 단계에서) 끝났다 */
+    rp_log("replay: game closed (state %02lX, main menu %lu times, matches %lu)", (unsigned long)G_STATE, (unsigned long)seen_menu,
+           (unsigned long)seen_setup);
 }

@@ -354,6 +354,9 @@ class ModuleRunTest(unittest.TestCase):
         patch = mock.patch.object(Samguk, "_install_info")                           # 이 PC 의 레지스트리는 건드리지 않는다
         patch.start()
         self.addCleanup(patch.stop)
+        patch = mock.patch.object(E, "QUICK_EXIT_SECONDS", 0)                        # 시험의 가짜 게임은 바로 끝난다
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_no_method_hides_base_attributes(self):
         from arena_games.samguk import Samguk
@@ -443,6 +446,26 @@ class ModuleRunTest(unittest.TestCase):
         text = self.m.report_sections()[0]["text"]
         self.assertIn("지원하지 않는 판", text)                                          # 시험용 가짜 exe
         self.assertIn("sync-safety-test", text)
+
+    def test_game_that_closes_at_once_is_explained(self):
+        """화면을 준비하지 못한 게임은 창도 없이 종료 코드 0 으로 끝난다 → '반응 없음'으로 두지 않고 화면 모드를 바꿔 보라고 알린다."""
+        import threading
+
+        class Proc:
+            pid = 1
+            returncode = 0
+
+            def poll(self):
+                return 0
+
+        notes = []
+        with mock.patch.object(E, "QUICK_EXIT_SECONDS", 8), mock.patch.object(E, "read_report", return_value=None):
+            E.Game(Proc(), self.tmp / "none.bin", "profile", notes.append)
+            for thread in threading.enumerate():
+                if thread.name == "samguk-watch":
+                    thread.join(5)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("창모드", notes[0])
 
     def test_sync_protection_is_reported_once(self):
         """동기화 보호 기록이 생기면 글로 풀어 .txt 로 두고 한 번 알린다 [StartGame 의 감시]."""

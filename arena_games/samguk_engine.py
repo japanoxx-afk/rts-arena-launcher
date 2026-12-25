@@ -342,6 +342,7 @@ class Game:
     def __init__(self, proc, sync_log: Path, profile: str, note=None, relay=None, after=None, replay=None):
         self.proc, self.sync_log, self.profile = proc, sync_log, profile
         self.relay = relay
+        self.started = time.time()
         self.after = after                                 # 게임이 끝난 뒤 한 번 (리플레이 정리 등)
         self.replay = replay                               # 재생 중인 리플레이 파일 (없으면 보통 실행)
         self.relay_state = ""
@@ -407,6 +408,10 @@ class Game:
         log(f"게임 실행 종료 / 종료 코드 0x{(self.exit_code or 0) & 0xFFFFFFFF:08X}")
         if (self.exit_code or 0) & 0xFFFFFFFF in EXIT_NOTES:
             self._tell(EXIT_NOTES[(self.exit_code or 0) & 0xFFFFFFFF])
+        elif time.time() - self.started < QUICK_EXIT_SECONDS and not self.replay:
+            # 게임은 화면(DirectDraw)을 준비하지 못하면 아무 창 없이 종료 코드 0 으로 끝난다 (SamKook.exe 0x44AF6B)
+            self._tell("게임이 뜨자마자 꺼졌습니다. 왼쪽 화면 모드를 '창모드'나 '테두리 없는 전체화면'으로 바꿔 다시 실행해 보세요. "
+                       "그래도 꺼지면 [문제 보내기]로 알려 주세요.")
         if not told and self._check():
             self._tell("게임 상태 또는 통신 이상이 감지되어 안전성 보호로 중단했습니다 (자동 복구된 것은 아닙니다). "
                        "양쪽 PC 의 기록을 [문제 보내기]로 보내 주세요.")
@@ -480,6 +485,8 @@ def spawn_game(patched: Path, game_dir: Path, env: dict):
         if kernel32 is not None and saved:
             kernel32.SetDllDirectoryW(saved)
 
+
+QUICK_EXIT_SECONDS = 8                                     # 이 안에 끝나면 '뜨자마자 꺼짐'
 
 EXIT_NOTES = {
     0xC0000135: "게임이 필요한 DLL 을 찾지 못해 바로 끝났습니다 — 게임 폴더의 _inmm.dll, Windows 기능 'DirectPlay'(레거시 구성 요소)를 확인해 주세요.",
