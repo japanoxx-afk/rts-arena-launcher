@@ -355,6 +355,9 @@ class ModuleTest(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.m = Samguk(Settings(), lambda: {"games": {"samguk": {"server_host": "", "server_ip": "112.159.73.235"}}})
         self.m.state["game_dir"] = str(self.game)
+        patch = mock.patch.object(Samguk, "_install_info")                           # 이 PC 의 레지스트리는 건드리지 않는다
+        patch.start()
+        self.addCleanup(patch.stop)
         self.notes = []
         self.m._note = self.notes.append
 

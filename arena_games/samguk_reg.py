@@ -87,6 +87,11 @@ class Registry:
                 winreg.SetValueEx(h, name, 0, winreg.REG_SZ, str(value))
 
 
+def default_registry():
+    """이 PC 의 레지스트리 (Windows 가 아니면 None)."""
+    return Registry() if os.name == "nt" else None
+
+
 def _same_dir(a, b) -> bool:
     norm = lambda p: ntpath.normcase(ntpath.normpath(str(p))).rstrip("\\")   # noqa: E731
     return isinstance(a, str) and bool(a) and norm(a) == norm(b)
@@ -95,9 +100,9 @@ def _same_dir(a, b) -> bool:
 def ensure(game_dir, registry=None) -> str:
     """없거나 다른 값만 채운다. 한 일을 글로 돌려준다 ('' = 고칠 것 없음). 쓰지 못하면 OSError."""
     if registry is None:
-        if os.name != "nt":
+        registry = default_registry()
+        if registry is None:
             return ""
-        registry = Registry()
     if not game_dir or not Path(game_dir, "SamKook.exe").is_file():
         return ""
     have = registry.read() or {}
@@ -120,9 +125,9 @@ def ensure(game_dir, registry=None) -> str:
 def missing(game_dir, registry=None) -> list:
     """게임이 읽는 값 가운데 없는 것 (ensure 뒤에도 남으면 게임이 '먼저 설치' 창을 띄운다)."""
     if registry is None:
-        if os.name != "nt":
+        registry = default_registry()
+        if registry is None:
             return []
-        registry = Registry()
     have = registry.read() or {}
     return [name for name in NEEDED if name not in have]
 
@@ -130,9 +135,9 @@ def missing(game_dir, registry=None) -> list:
 def report(game_dir, registry=None) -> str:
     """진단 리포트 한 줄 (제품 번호는 '있음'으로만)."""
     if registry is None:
-        if os.name != "nt":
+        registry = default_registry()
+        if registry is None:
             return "설치 정보(레지스트리): Windows 가 아님"
-        registry = Registry()
     have = registry.read()
     if have is None:
         return "설치 정보(레지스트리): 키 없음 — 게임이 '먼저 설치' 창을 띄웁니다"

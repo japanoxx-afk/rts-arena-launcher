@@ -75,6 +75,21 @@ class SamgukRegTest(unittest.TestCase):
         self.assertIn("통합런처의 게임 폴더", text)
         self.assertNotIn("42", text)
 
+    def test_module_stops_before_the_game_shows_its_error(self):
+        """채울 값이 없으면 게임을 띄우지 않고 까닭을 알린다 (게임은 '먼저 설치' 창만 띄우고 끝난다)."""
+        from unittest import mock
+        from arena_games.base import NotReady
+        from arena_games.samguk import Samguk
+        game = self.game(reg=False)
+        empty = FakeRegistry()
+        with mock.patch.object(R, "default_registry", lambda: empty):
+            with self.assertRaises(NotReady) as ctx:
+                Samguk._install_info(game)
+            self.assertIn("CDDir, KEY, SN", str(ctx.exception))
+            full = self.game()
+            Samguk._install_info(full)                                      # 게임 폴더에 reg 가 있으면 채우고 지나간다
+        self.assertEqual(empty.values["InstallDirectory"], str(full))
+
     def test_not_a_game_folder(self):
         reg = FakeRegistry()
         self.assertEqual(R.ensure(tempfile.mkdtemp(), reg), "")

@@ -323,9 +323,10 @@ class RelayLoaderTest(unittest.TestCase):
                "SAMGUK_RELAY_DIR": str(out) + os.sep}
         self.assertEqual(subprocess.run([str(tmp / "host.exe")], env=env, timeout=60).returncode, 0)
         result = (out / "relay.txt").read_text()
-        # 빌드 서버에는 Windows 기능 DirectPlay 가 없을 수 있다 → NODP (없는 DLL 을 부르지 않고 그만둠)
-        self.assertIn(result, ("OK", "NODP"))
-        if result == "OK":
+        # 빌드 서버에는 Windows 기능 DirectPlay 가 없을 수 있다 → NODP (없는 DLL 을 부르지 않고 그만둠),
+        # 파일은 있는데 기능이 꺼져 올라오지 않으면 FAIL (중계를 시작하려다 그만둠 — 게임은 그대로 돈다)
+        self.assertIn(result, ("OK", "NODP", "FAIL"))
+        if result != "NODP":
             self.assertIn("mmp2p 시작".encode("cp949"), (out / "mmp2p.log").read_bytes())
         # 변수가 없으면 아무것도 하지 않는다
         (out / "relay.txt").unlink()
@@ -350,6 +351,9 @@ class ModuleRunTest(unittest.TestCase):
         self.m = Samguk(Settings(), lambda: {"site_url": "https://x.test", "games": {
             "samguk": {"server_host": "", "server_ip": "112.159.73.235"}}})
         self.m.state["game_dir"] = str(self.game)
+        patch = mock.patch.object(Samguk, "_install_info")                           # 이 PC 의 레지스트리는 건드리지 않는다
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_no_method_hides_base_attributes(self):
         from arena_games.samguk import Samguk
