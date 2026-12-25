@@ -723,6 +723,14 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 - 계약 검사 실패 = 라크무 쪽에 새 메서드·속성이 생김 → 배포하지 않고 이슈. `rhakmu_engine.py` 를 맞춘다.
 - 전적 업로드 토큰: 저장소 Secret `ARENA_UPLOAD_TOKEN` (new-rakum·NAS rtsarena 와 같은 값). **없으면 라크무·태조왕건 리플레이 업로드가 401** (에러리포트는 토큰 없이 받음).
 
+## 빌드 (release.yml, 2026-12-25 사용자 지시 '빌드 시간 최적화' — 8~15분 → 약 4분 + 올리기)
+
+- 작업 셋: **test**(시험) 와 **build**(exe·설치 프로그램·self-test·설치 시험)가 나란히 돌고, 둘 다 통과해야 **publish**(Release·arena.json)가 돈다.
+  공통 준비(도구 설치·게임 안 DLL·도우미 빌드·비밀 값)는 `.github/actions/prepare/action.yml` 하나 — **새 빌드 단계는 여기에** 넣는다.
+- 시험은 `pytest -n 4 --dist loadfile` (파일 하나는 한 작업자에서 차례로, 파일끼리 나란히 — 387초 → 80초). 한 파일 안의 시험끼리만 순서·포트를 공유한다고 볼 것:
+  **다른 시험 파일과 같은 고정 포트·같은 임시 파일 이름을 쓰지 않는다.** 건너뛴 시험 수(지금 Windows 13)가 늘면 까닭을 본다 (`-rs`).
+- pip·zig 결과는 보관(cache)하지만 실제로 줄어든 시간은 대부분 '나란히' 에서 나왔다. sync-*.yml 은 예전 그대로 (원본이 바뀔 때만 돈다).
+
 ## 배포
 
 README '배포 (새 버전)' 참고. Release 는 사용자가 배포를 요청했을 때만 만든다.
