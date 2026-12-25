@@ -31,6 +31,9 @@ GAME_EXE = "SamKook.exe"
 GAME_SHA256 = "39a11e76f5328a66a4fe8dcb1318ece6362843d8192caa8c7e15f0fc08abdc62"
 PATCHED_EXE = "SamKook.FreeNet.exe"                       # [StartGame] runtime\<original|display>\SamKook.FreeNet.exe
 LOBBY_PORT = 7104                                         # 게임 실행 파일에 들어 있는 포트 — 주소만 바꾼다
+RELAY_PORT = 7106                                         # 경기 중계 (deploy/samguk-live 의 Relay, TCP+UDP)
+LOADER_NAME = "wsock32.dll"                               # 경기 중계 불러오기 — 패치한 실행 파일 옆에만 둔다 (arena_games/samguk_p2p)
+LOADER_MARK = b"RTS-Arena samguk relay loader"
 DDRAW_SHA256 = "85e0f7d530dfda134793a57cb3e76b0287dcc96892ee57162dd68f47283b03a9"   # [GameOptions.DdrawHash]
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -141,6 +144,73 @@ def _run_patcher(args: list, result: Path, timeout=120) -> int:
         raise SamgukError("패치 도우미가 끝나지 않았습니다.") from None
 
 
+# ── 경기 중계 (원본 런처에 없던 것 — 공유기 뒤에서도 포트를 열지 않고 대전) ──────────────────────────
+def relay_loader() -> Path:
+    return bundled("samguk_p2p", LOADER_NAME)
+
+
+def relay_dir() -> Path:
+    p = home() / "relay"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def install_relay(runtime: Path, on: bool):
+    """중계를 쓰면 불러오기 DLL 을 패치한 실행 파일 옆에 둔다 (게임이 로비용으로 불러오는 WSOCK32.dll 자리), 안 쓰면 치운다.
+    게임 폴더는 건드리지 않는다."""
+    target = runtime / LOADER_NAME
+    if not on:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        return
+    source = relay_loader()
+    if not source.is_file() or LOADER_MARK not in source.read_bytes():
+        raise SamgukError("경기 중계 모듈이 없습니다. 통합런처를 다시 설치하거나 ⚙ 대전 연결 방식을 '직접 연결'로 바꾸세요.")
+    target.write_bytes(source.read_bytes())
+
+
+def relay_env(relay) -> dict:
+    """게임에 넘길 환경 변수 (불러오기 DLL 이 읽는다). relay = (서버 IP, 포트) 또는 None."""
+    if not relay:
+        return {}
+    folder = relay_dir()
+    log_file = folder / "mmp2p.log"
+    try:
+        (folder / "relay.txt").unlink()
+    except OSError:
+        pass
+    try:                                                   # 기록은 이어 쓴다 → 커지면 지난 것 하나만 남긴다
+        if log_file.stat().st_size > 1_000_000:
+            os.replace(log_file, folder / "mmp2p.prev.log")
+    except OSError:
+        pass
+    return {"SAMGUK_RELAY_SERVER": str(relay[0]), "SAMGUK_RELAY_PORT": str(int(relay[1])),
+            "SAMGUK_RELAY_DIR": str(folder) + os.sep}
+
+
+def relay_result() -> str:
+    """불러오기 DLL 이 남긴 결과: OK(중계 준비됨) / NODP(Windows DirectPlay 꺼짐) / FAIL / ''(아직·안 씀)."""
+    try:
+        return (relay_dir() / "relay.txt").read_text(encoding="ascii", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def relay_log(limit=12000) -> str:
+    try:
+        raw = (relay_dir() / "mmp2p.log").read_bytes()[-limit:]
+    except OSError:
+        return ""
+    for enc in ("utf-8", "cp949"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    return raw.decode("utf-8", errors="replace")
+
+
 def patch_flags(s: dict) -> str:
     return ",".join(flag for key, flag in PATCH_FLAGS if s.get(key))
 
@@ -232,8 +302,13 @@ def prepare_display(runtime: Path, mode: int, wide: bool, width: int, height: in
 class Game:
     """띄운 게임 하나. poll() 은 Popen 과 같다. 동기화 보호 기록이 생기면 글로 풀어 알린다."""
 
-    def __init__(self, proc, sync_log: Path, profile: str, note=None):
+    RELAY_NOTICES = {"NODP": "Windows 기능 DirectPlay 가 꺼져 있어 경기 중계를 시작하지 못했습니다 (방 만들기·참가가 되지 않습니다).",
+                     "FAIL": "경기 중계를 시작하지 못했습니다 — 방 만들기·참가가 안 되면 [문제 보내기]로 알려 주세요."}
+
+    def __init__(self, proc, sync_log: Path, profile: str, note=None, relay=None):
         self.proc, self.sync_log, self.profile = proc, sync_log, profile
+        self.relay = relay
+        self.relay_state = ""
         self.pid = proc.pid
         self.note = note
         self.report = None
@@ -282,6 +357,12 @@ class Game:
         told = False
         while self.proc.poll() is None:
             time.sleep(0.5)
+            if self.relay and not self.relay_state:
+                self.relay_state = relay_result()
+                if self.relay_state:
+                    log(f"경기 중계: {self.relay_state} (서버 {self.relay[0]}:{self.relay[1]})")
+                    if self.relay_state in self.RELAY_NOTICES:
+                        self._tell(self.RELAY_NOTICES[self.relay_state])
             if not told and self._changed() and self._check():
                 told = True
                 self._tell("멀티플레이 상태 불일치를 감지해 대전을 중단했습니다 (자동 복구된 것은 아닙니다). "
@@ -303,7 +384,7 @@ def check_game(game_dir: Path) -> Path:
     return exe
 
 
-def prepare(game_dir: Path, s: dict, address: str, area=None) -> tuple:
+def prepare(game_dir: Path, s: dict, address: str, area=None, relay=None) -> tuple:
     """패치한 실행 파일과 화면 모듈을 만든다. (실행 파일, 동기화 기록 경로, 동기화 프로필)"""
     source = check_game(game_dir)
     mode = s["display"]
@@ -320,17 +401,20 @@ def prepare(game_dir: Path, s: dict, address: str, area=None) -> tuple:
                 pass
     w, h = window_size(area or work_area(), s["wide"])
     prepare_display(runtime, mode, s["wide"], w, h)
+    install_relay(runtime, bool(relay))
     log(f"게임 준비: 서버 {address}:{LOBBY_PORT} / 화면 {dict(DISPLAY_MODES)[mode]}"
-        + (f" {w}x{h} {'16:9' if s['wide'] else '4:3'}" if mode else "") + f" / 옵션 {patch_flags(s) or '(없음)'} / {profile}")
+        + (f" {w}x{h} {'16:9' if s['wide'] else '4:3'}" if mode else "") + f" / 옵션 {patch_flags(s) or '(없음)'} / {profile}"
+        + (f" / 경기 중계 {relay[0]}:{relay[1]}" if relay else " / 직접 연결"))
     return patched, sync_log, profile
 
 
-def start(game_dir: Path, s: dict, address: str, note=None, area=None) -> Game:
-    patched, sync_log, profile = prepare(game_dir, s, address, area)
-    proc = subprocess.Popen([str(patched)], cwd=str(game_dir),
-                            env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+def start(game_dir: Path, s: dict, address: str, note=None, area=None, relay=None) -> Game:
+    patched, sync_log, profile = prepare(game_dir, s, address, area, relay)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SAMGUK_RELAY_")}
+    env.update(PYINSTALLER_RESET_ENVIRONMENT="1", **relay_env(relay))
+    proc = subprocess.Popen([str(patched)], cwd=str(game_dir), env=env)
     log(f"게임 시작 PID={proc.pid}")
-    return Game(proc, sync_log, profile, note)
+    return Game(proc, sync_log, profile, note, relay)
 
 
 def recent_reports(limit=3) -> list:

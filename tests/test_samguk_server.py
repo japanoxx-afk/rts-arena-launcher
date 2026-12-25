@@ -4,6 +4,7 @@ import asyncio
 import filecmp
 import json
 import os
+import socket
 import struct
 import sys
 import tempfile
@@ -229,6 +230,132 @@ class LimitTest(ServerCase):
         self.assertFalse(await c.login("user0", create=False))    # 너무 많이 틀려 잠깐 막힘
 
 
+class RelayTest(unittest.IsolatedAsyncioTestCase):
+    """경기 중계 (천년의신화 서버와 같은 규약 — 게임 쪽 mmp2p 가 그대로 붙는다): 가상 IP, TCP 이어 주기, UDP, 방 찾기 요청."""
+
+    async def asyncSetUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.lobby = S.Lobby(S.AccountStore(self.tmp / "accounts.db"), limits=False)
+        ready = asyncio.get_running_loop().create_future()
+        self.task = asyncio.create_task(S.serve(self.lobby, "127.0.0.1", 0, 0, ready.set_result, relay_port=-1))
+        await ready
+        self.port = self.lobby.relay.port
+        self.opened = []
+
+    async def asyncTearDown(self):
+        for w in self.opened:
+            w.close()
+        self.task.cancel()
+        try:
+            await self.task
+        except asyncio.CancelledError:
+            pass
+
+    async def tcp(self, first: bytes):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        self.opened.append(writer)
+        writer.write(first)
+        return reader, writer
+
+    async def control(self):
+        reader, writer = await self.tcp(b"CTL 1\n")
+        ok, vip, token, key, public = (await asyncio.wait_for(reader.readline(), 3)).decode().split()
+        self.assertEqual((ok, public), ("OK", "127.0.0.1"))
+        self.assertTrue(vip.startswith("10.207."))
+        return {"reader": reader, "writer": writer, "vip": vip, "token": token, "key": bytes.fromhex(key)}
+
+    async def udp(self, client, port):
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue()
+
+        class Proto(asyncio.DatagramProtocol):
+            def datagram_received(self, data, addr):
+                queue.put_nowait(data)
+        transport, _ = await loop.create_datagram_endpoint(Proto, remote_addr=("127.0.0.1", self.port))
+        self.opened.append(transport)
+        transport.sendto(b"MMR\x01" + client["key"] + struct.pack(">H", port))
+        self.assertEqual(await asyncio.wait_for(queue.get(), 3), b"MMR\x02")
+        return transport, queue
+
+    async def test_tcp_stream_between_two_players(self):
+        a, b = await self.control(), await self.control()
+        self.assertNotEqual(a["vip"], b["vip"])
+        out_r, out_w = await self.tcp(f"OUT {a['token']} {b['vip']} 2300 61000\n".encode() + b"first bytes")
+        word, number, source, source_port, to_port = (await asyncio.wait_for(b["reader"].readline(), 3)).decode().split()
+        self.assertEqual((word, source, source_port, to_port), ("IN", a["vip"], "61000", "2300"))
+        acc_r, acc_w = await self.tcp(f"ACC {b['token']} {number}\n".encode())
+        self.assertEqual(await asyncio.wait_for(acc_r.read(100), 3), b"first bytes")
+        acc_w.write(b"back")
+        self.assertEqual(await asyncio.wait_for(out_r.read(100), 3), b"back")
+        out_w.close()                                                   # 보낸 쪽이 닫으면 받는 쪽도 닫힌다
+        self.assertEqual(await asyncio.wait_for(acc_r.read(100), 3), b"")
+        self.assertEqual(self.lobby.status()["relay"]["streams"], 1)
+
+    async def test_stream_needs_the_right_player(self):
+        a, b, c = await self.control(), await self.control(), await self.control()
+        await self.tcp(f"OUT {a['token']} {b['vip']} 2300 61000\n".encode())
+        number = (await asyncio.wait_for(b["reader"].readline(), 3)).decode().split()[1]
+        thief_r, _ = await self.tcp(f"ACC {c['token']} {number}\n".encode())      # 다른 사람이 가로채려 함
+        self.assertEqual(await asyncio.wait_for(thief_r.read(10), 3), b"")
+        bad_r, _ = await self.tcp(f"OUT {'0' * 32} {b['vip']} 2300 1\n".encode())  # 모르는 토큰
+        self.assertEqual(await asyncio.wait_for(bad_r.read(10), 3), b"")
+
+    async def test_udp_between_two_players_and_early_packets(self):
+        a, b = await self.control(), await self.control()
+        ua, qa = await self.udp(a, 2350)
+        # b 가 포트를 등록하기 전에 온 것은 맡아 두었다가 등록되는 즉시 넘긴다 (DirectPlay 는 참가 요청 뒤에 UDP 를 묶는다)
+        ua.sendto(b"MMR\x03" + a["key"] + socket.inet_aton(b["vip"]) + struct.pack(">HH", 2351, 2350) + b"early")
+        await asyncio.sleep(0.1)
+        ub, qb = await self.udp(b, 2351)
+        self.assertEqual(await asyncio.wait_for(qb.get(), 3),
+                         b"MMR\x04" + socket.inet_aton(a["vip"]) + struct.pack(">HH", 2350, 2351) + b"early")
+        ub.sendto(b"MMR\x03" + b["key"] + socket.inet_aton(a["vip"]) + struct.pack(">HH", 2350, 2351) + b"answer")
+        self.assertEqual((await asyncio.wait_for(qa.get(), 3))[12:], b"answer")
+        ua.sendto(b"MMR\x03" + b"\0\0\0\0" + socket.inet_aton(b["vip"]) + struct.pack(">HH", 2351, 2350) + b"x")   # 모르는 키
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(qb.get(), 0.3)
+
+    async def test_enum_goes_to_players_at_that_address(self):
+        host, joiner = await self.control(), await self.control()
+        await self.udp(host, 2350)                                       # DirectPlay 를 연 게임만 받는다
+        joiner["writer"].write(b"ENUM 127.0.0.1 3400b0fa\n")
+        self.assertEqual((await asyncio.wait_for(host["reader"].readline(), 3)).decode().split(),
+                         ["ENUM", joiner["vip"], "3400b0fa"])
+        self.assertEqual((await asyncio.wait_for(joiner["reader"].readline(), 3)).decode().split(),
+                         ["ENUMR", "127.0.0.1", "1", host["vip"]])
+        joiner["writer"].write(b"ENUM 9.9.9.9 00\n")                    # 그 주소에 중계를 쓰는 게임이 없다 → 게임이 직접 보낸다
+        self.assertEqual((await asyncio.wait_for(joiner["reader"].readline(), 3)).decode().split(), ["ENUMR", "9.9.9.9", "0"])
+        joiner["writer"].write(b"PING\n")
+        self.assertEqual(await asyncio.wait_for(joiner["reader"].readline(), 3), b"PONG\n")
+
+    def test_enum_targets_by_address(self):
+        """방 목록이 알려 준 방장 주소 ↔ 중계가 본 주소: 같은 주소, 서버와 같은 공유기 안의 방장(사설 주소 ↔ 서버 공인 주소),
+        로비와 중계가 다른 주소로 보이는 방장(통신사 공유 주소)."""
+        class Sess:
+            def __init__(self, ip):
+                self.ip = ip
+
+        class C:
+            def __init__(self, ip, udp=True):
+                self.public_ip, self.udp = ip, {2350: 1} if udp else {}
+        lobby = S.Lobby(S.AccountStore(self.tmp / "a.db"), public_host="nas.example")
+        lobby._public = ("112.159.73.235", 1e18)
+        relay = S.Relay(lobby)
+        joiner, same, inside, elsewhere, idle = C("1.1.1.1"), C("3.3.3.3"), C("192.168.0.7"), C("9.9.9.9"), C("3.3.3.3", udp=False)
+        relay.clients = {"a": joiner, "b": same, "c": inside, "e": idle}
+        self.assertEqual(relay.enum_targets(joiner, "3.3.3.3"), [same])                  # DirectPlay 를 안 연 접속(idle)은 빼고
+        self.assertEqual(relay.enum_targets(joiner, "112.159.73.235"), [inside])         # 서버와 같은 공유기 안의 방장
+        self.assertEqual(relay.enum_targets(joiner, "192.168.0.7"), [inside])
+        self.assertEqual(relay.enum_targets(joiner, "7.7.7.7"), [])
+        # 방장의 로비 주소(2.2.2.2)와 중계 주소(9.9.9.9)가 다르다 → 로비 주소와 짝 없는 중계 접속에게
+        host = Sess("2.2.2.2")
+        lobby.sessions = [Sess("1.1.1.1"), host, Sess("3.3.3.3"), Sess("192.168.0.7")]
+        lobby.rooms = {"room": ("room", host)}
+        relay.clients["d"] = elsewhere
+        self.assertEqual(relay.enum_targets(joiner, "2.2.2.2"), [elsewhere])
+        self.assertEqual(relay.enum_targets(joiner, "7.7.7.7"), [])                      # 로비에 그런 방장이 없으면 보내지 않는다
+
+
 class StatusTest(unittest.IsolatedAsyncioTestCase):
     async def test_healthz(self):
         tmp = Path(tempfile.mkdtemp())
@@ -239,6 +366,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             fetch = lambda path: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5).read())  # noqa: E731
             data = await asyncio.to_thread(fetch, "/healthz")
             self.assertEqual((data["ok"], data["online"], data["rooms"], data["version"]), (True, 0, 0, S.VERSION))
+            self.assertIsNone(data["relay"])                               # 중계를 끈 서버
         finally:
             server.close()
 

@@ -39,16 +39,33 @@ class Samguk(GameModule):
     def attach(self, app):
         self._app = app
 
-    # 대전 연결은 DirectPlay(TCP/IP)로 서로의 PC 에 직접 붙는다 (로비 서버를 거치지 않는다): 방 찾기 47624,
-    # 연결 TCP 2300~·UDP 2350~ (게임이 포트를 정하지 않아 DirectPlay 기본값 — 앞의 둘씩만 연다). 공용 서버일 때만
-    # (직접 입력한 IP = 같은 공유기·VPN 이면 공유기 전달이 필요 없다). 실제 여러 PC 로는 확인 전.
+    # ── 대전 연결 방식 ──────────────────────────────────
+    # 대전은 DirectPlay(TCP/IP)로 서로의 PC 에 붙는다 (로비 서버는 방장 주소만 알려 준다): 방 찾기 47624, 연결 TCP 2300~·UDP 2350~.
+    # relay  = 서버 중계 (기본, 2026-12-25 사용자 지시 '다른 게임처럼'): 불러오기 DLL(samguk_p2p)이 DirectPlay 의 모든 연결을
+    #          서버(7106)로 돌린다 → 공유기 설정이 필요 없다. 방장과 참가자가 모두 통합런처(중계)여야 중계로 이어진다 —
+    #          중계가 없는 상대(전용 런처)에게는 원래대로 직접 간다.
+    # direct = 원래 방식: 서로 직접. 통합런처가 방화벽·공유기(UPnP)를 열어 본다 (게임이 포트를 정하지 않아 앞의 둘씩).
+    # 직접 입력한 IP(친구 PC·Radmin VPN)일 때는 늘 직접 (그 서버에는 중계가 없다).
     DIRECT_PORTS = [("TCP", 47624), ("UDP", 47624), ("TCP", 2300), ("TCP", 2301), ("UDP", 2350), ("UDP", 2351)]
-    portmap_failed_note = ("공유기 포트 자동 열기 실패: 방 만들기·참가가 안 되면 공유기에서 TCP 47624·2300~2400, UDP 2300~2400 을 "
-                           "이 PC 로 열거나(포트포워딩) 친구와 Radmin VPN 으로 이어 ⚙ [접속 서버 IP 입력]을 쓰세요")
+    portmap_failed_note = ("공유기 포트 자동 열기 실패: 방 만들기·참가가 안 되면 ⚙ 대전 연결 방식을 '서버 중계'로 바꾸거나 "
+                           "공유기에서 TCP 47624·2300~2400, UDP 2300~2400 을 이 PC 로 여세요")
+
+    def link(self) -> str:
+        if self.server_mode() != "public":
+            return "direct"
+        value = self.state.get("link") or self.catalog.get("link") or "relay"
+        return value if value in ("direct", "relay") else "relay"
+
+    def relay(self):
+        """(중계 서버 IP, 포트) 또는 None."""
+        from . import samguk_engine as E
+        if self.link() != "relay":
+            return None
+        return self.game_address(), int(self.catalog.get("relay_port") or E.RELAY_PORT)
 
     @property
     def p2p_ports(self) -> list:
-        return list(self.DIRECT_PORTS) if self.server_mode() == "public" else []
+        return list(self.DIRECT_PORTS) if self.server_mode() == "public" and self.link() == "direct" else []
 
     def stats_url(self) -> str:
         """게임이 경기 결과를 서버에 보내지 않아 전적이 없다 → 전적 사이트 단추를 두지 않는다 (arena.json 에 주소를 넣으면 보임)."""
@@ -74,6 +91,9 @@ class Samguk(GameModule):
              "choices": [("public", "공용 서버 (rtsarena) — 기본"),
                          ("custom", f"직접 입력한 IP ({self.state.get('custom_ip') or '아직 없음'}) — 친구 PC·Radmin VPN")],
              "set": self._set_server_mode},
+            {"type": "choice", "label": "대전 연결 방식 (공용 서버일 때)", "value": self.state.get("link") or "relay",
+             "choices": [("relay", "서버 중계 — 공유기 설정 없이 (기본)"), ("direct", "직접 연결 — 공유기 포트가 열려 있어야 함")],
+             "set": lambda v: self._set("link", v)},
             {"type": "action", "label": "접속 서버 IP 입력", "run": self._ask_ip},
             {"type": "action", "label": "서버 연결 확인", "run": self._test_connection},
             {"type": "action", "label": "이 PC 에서 서버 닫기" if running else "이 PC 에서 서버 열기 (친구가 내 IP 로 접속)",
@@ -271,7 +291,7 @@ class Samguk(GameModule):
         self._directplay_warning()
         self._music_registry(game)
         try:
-            handle = E.start(game, s, address, self._note)
+            handle = E.start(game, s, address, self._note, relay=None if ip else self.relay())
         except (E.SamgukError, OSError) as exc:
             raise NotReady(str(exc)) from None
         self._last = handle
@@ -316,6 +336,8 @@ class Samguk(GameModule):
                  f"설치 경로: {self.state.get('game_dir', '(없음)')}",
                  "설정: " + json.dumps(s, ensure_ascii=False),
                  f"접속 서버: {self.server_mode()} → {self.game_address()}:{self.lobby_port()}",
+                 f"대전 연결 방식: {self.link()}" + (f" (중계 {self.relay()[0]}:{self.relay()[1]}, 불러오기 결과 "
+                                               f"{E.relay_result() or '(아직 없음)'})" if self.relay() else ""),
                  "이 PC 의 서버: " + ("열려 있음" if self._server is not None and self._server.running else "닫혀 있음"),
                  f"패치 도우미: {'있음' if E.patcher().is_file() else '없음'} ({E.patcher()})"]
         if game:
@@ -351,6 +373,9 @@ class Samguk(GameModule):
         reports = E.recent_reports()
         out.append({"name": "삼국통일 동기화 보호 기록 (sync-logs, 최근 3개)",
                     "text": "\n\n".join(f"{p.name}\n{text}" for p, text in reports) or "(없음 — 보호가 작동한 적 없음)"})
+        relay_text = E.relay_log()
+        if relay_text:
+            out.append({"name": "삼국통일 경기 중계 기록 (mmp2p.log, 끝부분)", "text": relay_text})
         try:
             text = (E.home() / "freenet.log").read_text(encoding="utf-8", errors="replace")
             out.append({"name": "삼국통일 freenet.log (끝부분)", "text": text[-12000:]})

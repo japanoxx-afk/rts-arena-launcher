@@ -1,0 +1,16 @@
+LIBRARY wsock32.dll
+EXPORTS
+    closesocket = t_closesocket @3
+    connect = t_connect @4
+    htons = t_htons @9
+    inet_addr = t_inet_addr @10
+    inet_ntoa = t_inet_ntoa @11
+    recv = t_recv @16
+    send = t_send @19
+    shutdown = t_shutdown @22
+    socket = t_socket @23
+    gethostname = t_gethostname @57
+    WSAAsyncSelect = t_WSAAsyncSelect @101
+    WSAGetLastError = t_WSAGetLastError @111
+    WSAStartup = t_WSAStartup @115
+    WSACleanup = t_WSACleanup @116

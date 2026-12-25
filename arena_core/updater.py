@@ -55,6 +55,7 @@ DEFAULT_CATALOG = {
             "setup_url": "https://akansas.synology.me:5001/sharing/mXG0x0YNC",   # 삼국통일 대륙을 꿈꾸며 설치본
             "server_host": "akansas.synology.me",                  # 로비 서버 (도메인을 풀어 게임 실행 파일에 넣는다, TCP 7104)
             "server_ip": "112.159.73.235",                         # 도메인을 풀지 못할 때 쓰는 주소 (deploy/samguk-live)
+            "relay_port": 7106,                                    # 경기 중계 (TCP+UDP)
         },
     },
 }

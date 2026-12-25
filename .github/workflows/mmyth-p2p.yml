@@ -9,6 +9,8 @@ on:
     paths:
       - "arena_games/mmyth_p2p/**"
       - "deploy/mmyth-live/app/**"
+      - "deploy/samguk-live/app/**"
+      - "arena_games/samguk_p2p/**"
       - ".github/workflows/mmyth-p2p.yml"
 
 permissions:
@@ -38,3 +40,6 @@ jobs:
       - name: 시험 — 서버가 늦게 뜰 때 방장이 다시 붙는지
         shell: pwsh
         run: python arena_games/mmyth_p2p/test/run.py late
+      - name: 시험 — 삼국통일 서버의 중계 (같은 규약)
+        shell: pwsh
+        run: python arena_games/mmyth_p2p/test/run.py samguk

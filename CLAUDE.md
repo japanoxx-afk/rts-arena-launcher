@@ -544,7 +544,8 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 | `arena_games/samguk_patcher/Main.cs` + `tools/build_samguk_patcher.py` | **패치 도우미 `samguk-patch.exe`**: 원본 `*Patch.cs` 전부 + 패치 목록을 빌드 때 그대로 컴파일(csc, .NET Framework 4). Main.cs(손으로 쓴 연결부)가 원본 StartGame 과 같은 순서로 부른다 (`patch`·`report`). 결과는 파일로 받는다 |
 | `arena_games/samguk_engine.py` | **C# 이식**: 설정 기본값·화면 준비(GameOptions — cnc-ddraw 를 만든 exe 옆에만), 실행·동기화 기록 감시(StartGame), 맵 내려받기(MapDownloads) |
 | `arena_games/samguk_server.py` | **C# 이식**: 로비 서버(LobbyServer·AccountStore·LegacyHash) — NAS 서버이자 '이 PC 에서 서버 열기'. `deploy/samguk-live/app/samguk_nas_server.py` 는 **같은 파일의 사본** (고치면 복사 — 시험이 확인) |
-| `arena_games/samguk.py` | 화면 ↔ 엔진 (`Samguk`, server_key `samguk`): 게임 시작, 화면 모드 3개(해상도 자리), 톱니(접속 서버·IP 입력·연결 확인·이 PC 에서 서버 열기·확인란 8개·맵 다운로드·sync-logs 폴더), 진단 |
+| `arena_games/samguk.py` | 화면 ↔ 엔진 (`Samguk`, server_key `samguk`): 게임 시작, 화면 모드 3개(해상도 자리), 톱니(접속 서버·대전 연결 방식·IP 입력·연결 확인·이 PC 에서 서버 열기·확인란 8개·맵 다운로드·sync-logs 폴더), 진단 |
+| `arena_games/samguk_p2p/` | **경기 중계 불러오기 DLL** (패치한 실행 파일 옆의 `wsock32.dll`, 천년의신화 mmp2p 포함 — 아래 '대전 연결') |
 | `tests/test_samguk_engine.py`·`test_samguk_server.py` | 복사본 무수정, **이식 계약**(패치 순서·컴파일하는 패치 파일·기본값·화면 설정·맵 규칙을 원본 글에서 확인), 맵 내려받기, 패치 도우미(Windows csc / mono), 서버 규약(게임 흉내 클라이언트). `SAMGUK_GAME_EXE=<원본 SamKook.exe>` 를 주면 실제 패치 적용·서버 응답을 실제 게임의 받는 코드(Unicorn)에 넣어 확인 |
 
 - **패치는 손으로 옮기지 않는다 (다른 게임과 다른 점)**: 멀티는 모든 PC 의 실행본이 같아야 하고(실행 파일에 동기화 프로필 해시가 들어가 다르면 대전 연결이 안 된다),
@@ -554,13 +555,23 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 - **★ 설정 넷(멀티 저지연·쌀 집결·36명 선택·관전자)** = `SyncSafetyPatch.Profile` 의 인수 → 방의 모든 PC 가 같아야 한다 (`E.SYNC_SETTINGS`).
 - **접속 서버**: 기본 = 공용 서버(arena.json `games.samguk.server_host` 를 푼 IP — 게임에는 숫자 IP 만 들어간다 [QueuePatch.ApplyAddress], TCP 7104 는 게임에 고정).
   ⚙ `직접 입력한 IP` = 원본 방식(친구 PC·Radmin VPN), `이 PC 에서 서버 열기` = 통합런처 안에서 같은 서버를 스레드로 (`samguk_server.LocalServer`, 계정 = modules\samguk\accounts.db).
-- **서버 (`deploy/samguk-live`, NAS)**: TCP 7104 로비 + TCP 7105 `/healthz` {"ok","online","rooms","version"}. 규약 = `E1 [종류] [길이 LE 2]`. 비밀번호는 서버에 오지 않는다
+- **서버 (`deploy/samguk-live`, NAS)**: TCP 7104 로비 + TCP 7105 `/healthz` {"ok","online","rooms","version","relay"} + TCP·UDP 7106 경기 중계(아래). 규약 = `E1 [종류] [길이 LE 2]`. 비밀번호는 서버에 오지 않는다
   (검증값 16 + 토큰 4 저장, 로그인 = 난수 + `legacy_hash` 증명 — 표준 SHA-1 아님, mono 로 원본과 같은 값 확인). 계정 파일은 원본 accounts.db 와 같은 형식.
   원본에 없던 것: 주소별 한도(접속 16·계정 1시간 5개·로그인 실패 10분 10번), 12시간 말 없으면 끊기, `--public-host`(서버와 같은 공유기 안의 방장을 밖에는 공인 주소로).
   게임이 경기 결과를 보내지 않아 **전적이 없다** → `stats_url()` = "" (전적 사이트 단추 없음), rtsarena 는 접속자 수만 (0.9.4 `SAMGUK_ONLINE_URL` 기본 :7105, 채팅 이름).
-- **대전 연결 = DirectPlay TCP/IP 직접** (로비는 방장 주소만 알려 준다; 게임이 포트를 정하지 않아 기본값 — 방 찾기 47624, TCP 2300~·UDP 2350~). 공용 서버일 때
-  `p2p_ports` 로 방화벽·UPnP 를 열어 본다 (앞의 둘씩). **공유기 뒤에서 방 만들기·참가가 되는지는 실제 확인 전** — 안 되면 포트포워딩 또는 Radmin VPN + 직접 입력 IP.
-  천년의신화의 서버 중계(mmp2p)를 이 게임에 붙이는 것은 아직 안 했다.
+- **대전 연결 = DirectPlay TCP/IP → 서버 중계 (2026-12-25 사용자 지시 '다른 게임처럼 서버에 홀펀칭 기능')**: 로비는 방장 주소만 알려 주고 대전은 서로의 PC 에
+  DirectPlay 로 붙는다 (게임이 포트를 정하지 않아 기본값 — 방 찾기 47624, TCP 2300~·UDP 2350~). DirectPlay 는 방장·참가자 모두 들어오는 연결이 필요하고 TCP 위주라
+  UDP 홀펀칭으로는 안 된다 (천년의신화에서 확인) → **천년의신화의 중계(mmp2p)를 그대로 쓴다**.
+  - `arena_games/samguk_p2p/` (`loader.c`·`wsock32.def`·`build.py`, zig): `wsock32.dll` = 게임이 로비용으로 불러오는 WSOCK32 14개 함수(순서 번호 3·4·9·10·11·16·19·22·23·57·101·111·115·116)를
+    Windows 것으로 그대로 넘기고, `#include "../mmyth_p2p/mmp2p.c"`(MMP2P_EMBEDDED)로 중계 코드를 넣어 컴파일. **패치한 실행 파일 옆(runtime 폴더)에만** 둔다 — 게임 폴더는 그대로
+    (`E.install_relay`; 직접 연결이면 치운다). 환경 변수 `SAMGUK_RELAY_SERVER`·`_PORT`·`_DIR` 이 있으면 게임 창이 뜬 뒤 `mmp2p_start_with` — Windows DirectPlay 가 꺼져 있으면(dpwsockx.dll 없음) 시작하지 않는다.
+    결과 `modules\samguk\relay\relay.txt`(OK·NODP·FAIL — NODP·FAIL 은 상태 줄 알림), 기록 `relay\mmp2p.log`(진단 리포트에 들어감). **mmp2p.c 를 고치면 이 DLL 도 바뀐다.**
+  - 서버 1.1 `Relay` (TCP+UDP **7106**, `--relay-port`): 천년의신화 서버의 Relay 를 옮김 (같은 규약 — CTL·ENUM·ENUMR·OUT·IN·ACC·UDP MMR). 다른 점: `same_place` —
+    서버와 같은 공유기 안의 방장(사설 주소로 보임)은 방 목록에 서버 공인 주소로 나가므로, 그 주소로 온 방 찾기는 사설 주소의 중계 접속에게도 보낸다. `/healthz` 의 `relay`.
+  - ⚙ `대전 연결 방식` (settings `link` / arena.json `games.samguk.link`): relay(기본) / direct(= `p2p_ports` 로 방화벽·UPnP, 앞의 포트 둘씩). 직접 입력한 IP(친구 PC·VPN)는 늘 직접.
+  - 방장·참가자가 **모두 통합런처(중계)** 여야 중계로 이어진다. 상대가 전용 런처면 서버가 'ENUMR 0' → 게임이 원래대로 직접 보낸다 (그때는 포트가 열려 있어야 한다).
+  - 시험: `tests/test_samguk_server.py RelayTest`, `test_samguk_engine.py RelayLoaderTest`(순서 번호·Windows 에서 불러오기 실행), **실제 DirectPlay** = `mmyth-p2p.yml` 의
+    `run.py samguk` (방장 1 + 참가자 2 가 삼국통일 서버의 중계를 거쳐 방 찾기·들어가기·TCP·UDP). **실제 게임(SamKook) 두 대로는 확인 전.**
 - 배경음악: SamKook.exe 도 `_INMM.dll` 을 쓴다 → 게임 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워와 같은 처리, 원본 런처에는 없던 것).
 - 맵: 게임 시작 때·⚙ `맵 다운로드` — GitHub `maps/catalog.tsv` (못 받으면 들어 있는 목록)의 맵을 게임 `Mission` 폴더에 (크기·SHA-256·P32M 확인, 있는 파일은 덮어쓰지 않음).
 - **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),

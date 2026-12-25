@@ -6,6 +6,7 @@
     python arena_games/mmyth_p2p/test/run.py          기본 (방장 1 + 참가자 2)
     python arena_games/mmyth_p2p/test/run.py late     서버가 늦게 뜬다: 방장은 서버 없이 방을 연 뒤 다시 붙어야 한다
                                                       (방장의 첫 연결이 실패하면 그 판 내내 중계에 없던 문제 — 2026-12-05)
+    python arena_games/mmyth_p2p/test/run.py samguk   삼국통일 서버(deploy/samguk-live)의 중계로 같은 시험 — 같은 규약을 옮겨 쓴 서버
 """
 import os
 import shutil
@@ -22,7 +23,7 @@ CC = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu", "-O2"
 RELAY_PORT = 16116
 
 
-def main(late=False):
+def main(late=False, samguk=False):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir()
@@ -32,6 +33,10 @@ def main(late=False):
     print("address:", address, "late server" if late else "")
 
     def run_server():
+        if samguk:
+            return subprocess.Popen([sys.executable, str(ROOT / "deploy" / "samguk-live" / "app" / "samguk_nas_server.py"),
+                                     "--host", "0.0.0.0", "--port", "17104", "--http-port", "17105",
+                                     "--relay-port", str(RELAY_PORT), "--data", str(OUT / "server")])
         return subprocess.Popen([sys.executable, str(ROOT / "deploy" / "mmyth-live" / "app" / "mmyth_nas_server.py"),
                                  "--host", "0.0.0.0", "--port", "16114", "--http-port", "16113", "--relay-port", str(RELAY_PORT),
                                  "--data", str(OUT / "server")])
@@ -102,4 +107,4 @@ def main(late=False):
 
 
 if __name__ == "__main__":
-    main(late=len(sys.argv) > 1 and sys.argv[1] == "late")
+    main(late="late" in sys.argv[1:], samguk="samguk" in sys.argv[1:])

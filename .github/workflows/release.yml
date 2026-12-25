@@ -58,8 +58,10 @@ jobs:
       - name: Samchun replay observer tool (compiled from the vendored C# source)
         run: python tools/build_samchun_controls.py
 
-      - name: SamGuk game patcher (compiled from the vendored C# patch sources)
-        run: python tools/build_samguk_patcher.py
+      - name: SamGuk game patcher (compiled from the vendored C# patch sources) and relay loader (wsock32.dll)
+        run: |
+          python tools/build_samguk_patcher.py
+          python arena_games/samguk_p2p/build.py
 
       - name: TaejoWanggeon game patch data (from the TaejoWanggeon launcher release, sha256-checked)
         run: python tools/fetch_wanggun_data.py

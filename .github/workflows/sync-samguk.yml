@@ -80,6 +80,7 @@ jobs:
           python arena_games/esl_loader/build.py
           python tools/build_esl_engine.py
           python tools/build_samguk_patcher.py
+          python arena_games/samguk_p2p/build.py
           python -m unittest discover -s tests -v
 
       - name: Commit, then release or ask for review

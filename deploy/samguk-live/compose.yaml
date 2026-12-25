@@ -1,4 +1,4 @@
-# 삼국통일 대륙을 꿈꾸며 서버 (FreeNet 로비: 계정·채널·채팅·방 목록) — Portainer 스택 설정
+# 삼국통일 대륙을 꿈꾸며 서버 (FreeNet 로비: 계정·채널·채팅·방 목록 + 경기 중계) — Portainer 스택 설정
 #
 # 천년의신화·임팩트 오브 파워 서버와 같은 방식: 이미지 빌드 없음.
 #   공개 이미지 python:3.12-slim 이 NAS 볼륨의 app/samguk_nas_server.py 를 그대로 실행한다 (표준 라이브러리만 사용).
@@ -7,6 +7,7 @@
 #
 # 포트:
 #   TCP 7104   로비 (공유기에서 NAS 로 전달해야 한다 — 게임 실행 파일에 들어 있는 포트)
+#   TCP+UDP 7106  경기 중계 (공유기에서 NAS 로 전달해야 한다 — 공유기 뒤의 사람도 방을 만들고 들어갈 수 있게 모든 경기 연결을 잇는다)
 #   TCP 7105   상태 JSON /healthz (RTS ARENA 접속자 수용. 공유기에 열 필요 없음)
 #
 # network_mode: host — 서버가 접속자의 실제 공인 IP 를 봐야 한다 (방 목록에 방장 주소로 내보낸다).
@@ -22,7 +23,7 @@ services:
     network_mode: host
     working_dir: /mnt/game-servers/samguk-live/app
     command: ["python", "-u", "samguk_nas_server.py", "--host", "0.0.0.0", "--port", "7104", "--http-port", "7105",
-              "--data", "/mnt/game-servers/samguk-live/data", "--public-host", "akansas.synology.me"]
+              "--relay-port", "7106", "--data", "/mnt/game-servers/samguk-live/data", "--public-host", "akansas.synology.me"]
     environment:
       TZ: Asia/Seoul
       PYTHONDONTWRITEBYTECODE: "1"
@@ -31,9 +32,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=16m
-    mem_limit: 128m
-    cpus: 0.5
-    pids_limit: 64
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:7105/healthz', timeout=5).status == 200 else 1)"]
       interval: 60s

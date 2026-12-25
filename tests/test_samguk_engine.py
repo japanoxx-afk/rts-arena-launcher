@@ -275,6 +275,65 @@ class PatcherTest(unittest.TestCase):
         self.assertEqual(E.sha256_file(game / E.GAME_EXE), E.GAME_SHA256)            # 원본은 그대로
 
 
+class RelayLoaderTest(unittest.TestCase):
+    """경기 중계 불러오기 DLL (arena_games/samguk_p2p — 패치한 실행 파일 옆의 wsock32.dll)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = ROOT / "arena_games" / "samguk_p2p"
+        try:
+            import ziglang  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("ziglang 없음")
+        if not (cls.folder / "wsock32.dll").is_file() or not (cls.folder / "test" / "host.exe").is_file():
+            import subprocess
+            subprocess.run([sys.executable, str(cls.folder / "build.py")], check=True, capture_output=True)
+
+    def test_exports_are_what_the_game_imports(self):
+        """SamKook.exe 가 WSOCK32.dll 에서 가져오는 14개 — 이름과 순서 번호가 Windows 것과 같아야 한다."""
+        import pefile
+        pe = pefile.PE(str(self.folder / "wsock32.dll"))
+        mine = {s.ordinal: s.name.decode() for s in pe.DIRECTORY_ENTRY_EXPORT.symbols}
+        self.assertEqual(mine, {3: "closesocket", 4: "connect", 9: "htons", 10: "inet_addr", 11: "inet_ntoa", 16: "recv",
+                                19: "send", 22: "shutdown", 23: "socket", 57: "gethostname", 101: "WSAAsyncSelect",
+                                111: "WSAGetLastError", 115: "WSAStartup", 116: "WSACleanup"})
+        self.assertEqual(pe.FILE_HEADER.Machine, 0x14C)                              # 32비트 (게임과 같아야 한다)
+        self.assertIn(E.LOADER_MARK, (self.folder / "wsock32.dll").read_bytes())
+        if GAME_EXE:
+            game = pefile.PE(GAME_EXE)
+            wanted = {i.ordinal or i.name.decode() for e in game.DIRECTORY_ENTRY_IMPORT if e.dll.lower() == b"wsock32.dll"
+                      for i in e.imports}
+            self.assertTrue(wanted <= set(mine) | set(mine.values()), wanted)
+
+    def test_relay_code_is_the_shared_one(self):
+        source = (self.folder / "loader.c").read_text(encoding="utf-8")
+        self.assertIn('#include "../mmyth_p2p/mmp2p.c"', source)                     # 천년의신화와 같은 중계 코드
+        for name in ("SAMGUK_RELAY_SERVER", "SAMGUK_RELAY_PORT", "SAMGUK_RELAY_DIR"):
+            self.assertIn(name, source)
+
+    @unittest.skipUnless(os.name == "nt", "Windows 에서만 실행")
+    def test_loader_forwards_winsock_and_starts_the_relay(self):
+        import subprocess
+        tmp = Path(tempfile.mkdtemp())
+        shutil.copy(self.folder / "wsock32.dll", tmp / "wsock32.dll")
+        shutil.copy(self.folder / "test" / "host.exe", tmp / "host.exe")
+        out = tmp / "relay"
+        out.mkdir()
+        env = {**os.environ, "SAMGUK_RELAY_SERVER": "127.0.0.1", "SAMGUK_RELAY_PORT": "9", "SAMGUK_RELAY_NOW": "1",
+               "SAMGUK_RELAY_DIR": str(out) + os.sep}
+        self.assertEqual(subprocess.run([str(tmp / "host.exe")], env=env, timeout=60).returncode, 0)
+        result = (out / "relay.txt").read_text()
+        # 빌드 서버에는 Windows 기능 DirectPlay 가 없을 수 있다 → NODP (없는 DLL 을 부르지 않고 그만둠)
+        self.assertIn(result, ("OK", "NODP"))
+        if result == "OK":
+            self.assertIn("mmp2p 시작".encode("cp949"), (out / "mmp2p.log").read_bytes())
+        # 변수가 없으면 아무것도 하지 않는다
+        (out / "relay.txt").unlink()
+        quiet = {k: v for k, v in os.environ.items() if not k.startswith("SAMGUK_RELAY_")}
+        self.assertEqual(subprocess.run([str(tmp / "host.exe")], env=quiet, timeout=60).returncode, 0)
+        self.assertFalse((out / "relay.txt").exists())
+
+
 class ModuleRunTest(unittest.TestCase):
     """모듈의 실제 실행 길 (새 모듈 메서드 이름이 GameModule 의 인스턴스 속성과 겹치지 않게 — 조선의반격 1.0.52 의 실수)."""
 
@@ -311,10 +370,15 @@ class ModuleRunTest(unittest.TestCase):
         # 직접 입력한 IP 가 없으면 '직접 입력' 을 골라도 공용 서버
         self.m.state["server_mode"] = "custom"
         self.assertEqual((self.m.server_mode(), self.m.game_address()), ("public", "112.159.73.235"))
+        # 공용 서버: 기본 = 서버 중계 (포트를 열지 않는다), 직접 연결을 고르면 포트를 연다
+        self.assertEqual((self.m.link(), self.m.relay(), self.m.p2p_ports), ("relay", ("112.159.73.235", E.RELAY_PORT), []))
+        self.m.state["link"] = "direct"
+        self.assertEqual((self.m.link(), self.m.relay()), ("direct", None))
         self.assertTrue(self.m.p2p_ports)
-        self.m.state["custom_ip"] = "26.1.2.3"
+        self.m.state["link"] = "relay"
+        self.m.state["custom_ip"] = "26.1.2.3"                                         # 친구 PC·VPN: 늘 직접, 포트도 열지 않는다
         self.assertEqual((self.m.server_mode(), self.m.game_address()), ("custom", "26.1.2.3"))
-        self.assertEqual(self.m.p2p_ports, [])
+        self.assertEqual((self.m.link(), self.m.relay(), self.m.p2p_ports), ("direct", None, []))
 
     def test_launch_and_report(self):
         started = {}
@@ -327,8 +391,11 @@ class ModuleRunTest(unittest.TestCase):
                 return 0
 
         def popen(args, cwd=None, env=None):
-            started.update(args=args, cwd=cwd)
+            started.update(args=args, cwd=cwd, env=env)
             return Proc()
+
+        loader = self.tmp / "wsock32.dll"
+        loader.write_bytes(b"MZ " + E.LOADER_MARK + b" 1")
 
         def fake_patch(source, dest, address, sync_log, s):
             started.update(address=address, flags=E.patch_flags(s), source=source)
@@ -338,8 +405,22 @@ class ModuleRunTest(unittest.TestCase):
         with mock.patch.object(E, "check_game", return_value=self.game / E.GAME_EXE), mock.patch.object(E, "patch", fake_patch), \
                 mock.patch.object(E.subprocess, "Popen", popen), mock.patch.object(E, "game_running", return_value=[]), \
                 mock.patch.object(E, "read_report", return_value=None), mock.patch.object(self.m, "_directplay_warning"), \
-                mock.patch.object(self.m, "_maps_in_background"), mock.patch.object(E, "work_area", return_value=(1920, 1040)):
+                mock.patch.object(self.m, "_maps_in_background"), mock.patch.object(E, "work_area", return_value=(1920, 1040)), \
+                mock.patch.object(E, "relay_loader", return_value=loader):
             handle, direct = self.m.launch("play", "1")
+            runtime = Path(started["args"][0]).parent
+            # 서버 중계: 불러오기 DLL 이 실행 파일 옆에 놓이고 게임에 중계 주소가 간다 (게임 폴더는 그대로)
+            self.assertEqual((runtime / "wsock32.dll").read_bytes(), loader.read_bytes())
+            self.assertEqual((started["env"]["SAMGUK_RELAY_SERVER"], started["env"]["SAMGUK_RELAY_PORT"]),
+                             ("112.159.73.235", str(E.RELAY_PORT)))
+            self.assertTrue(started["env"]["SAMGUK_RELAY_DIR"].endswith(os.sep))
+            self.assertEqual(sorted(p.name for p in self.game.iterdir()), [E.GAME_EXE])
+            # 직접 연결로 바꾸면 치운다
+            self.m.state["link"] = "direct"
+            self.m.launch("play", "1")
+            self.assertFalse((runtime / "wsock32.dll").exists())
+            self.assertNotIn("SAMGUK_RELAY_SERVER", started["env"])
+            self.m.state["link"] = "relay"
         self.assertTrue(direct)
         self.assertEqual(handle.poll(), 0)
         self.assertEqual(started["address"], "112.159.73.235")

@@ -37,3 +37,7 @@ arena_games/esl_bin/
 arena_games/esl_loader/wsock32.dll
 arena_games/esl_loader/thunks.inc
 arena_games/samguk_bin/
+arena_games/samguk_p2p/wsock32.dll
+arena_games/samguk_p2p/thunks.inc
+arena_games/samguk_p2p/test/*.exe
+arena_games/samguk_p2p/test/*.dll

@@ -131,6 +131,10 @@ samguk_patcher = os.path.join('arena_games', 'samguk_bin', 'samguk-patch.exe')
 if not os.path.isfile(samguk_patcher):
     raise SystemExit('samguk_bin/samguk-patch.exe 없음: 먼저 python tools/build_samguk_patcher.py')
 datas.append((samguk_patcher, 'samguk_bin'))
+samguk_loader = os.path.join('arena_games', 'samguk_p2p', 'wsock32.dll')   # 경기 중계 불러오기 (mmp2p 포함)
+if not os.path.isfile(samguk_loader):
+    raise SystemExit('samguk_p2p/wsock32.dll 없음: 먼저 python arena_games/samguk_p2p/build.py')
+datas.append((samguk_loader, 'samguk_p2p'))
 SGC = os.path.join('arena_games', 'samguk_core')
 for f in ('README.md', 'UPSTREAM.json'):
     datas.append((os.path.join(SGC, f), SGC))
