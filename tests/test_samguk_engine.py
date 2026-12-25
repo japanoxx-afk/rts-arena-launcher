@@ -327,7 +327,7 @@ class RelayLoaderTest(unittest.TestCase):
         # 파일은 있는데 기능이 꺼져 올라오지 않으면 FAIL (중계를 시작하려다 그만둠 — 게임은 그대로 돈다)
         self.assertIn(result, ("OK", "NODP", "FAIL"))
         if result != "NODP":
-            self.assertIn("mmp2p 시작".encode("cp949"), (out / "mmp2p.log").read_bytes())
+            self.assertIn("mmp2p 시작".encode("utf-8"), (out / "mmp2p.log").read_bytes())
         # 변수가 없으면 아무것도 하지 않는다
         (out / "relay.txt").unlink()
         quiet = {k: v for k, v in os.environ.items() if not k.startswith("SAMGUK_RELAY_")}
@@ -432,7 +432,7 @@ class ModuleRunTest(unittest.TestCase):
         self.assertEqual(started["flags"], "spin,latency,rally,timer,rice")
         self.assertEqual(Path(started["args"][0]).name, E.PATCHED_EXE)
         self.assertEqual(Path(started["args"][0]).parent.name, "display")
-        self.assertEqual(Path(started["cwd"]), self.game)                              # 작업 폴더 = 게임 폴더
+        self.assertEqual(Path(started["cwd"]).resolve(), self.game.resolve())          # 작업 폴더 = 게임 폴더
         self.assertTrue((Path(started["args"][0]).parent / "ddraw.ini").is_file())
         names = [s["name"] for s in self.m.report_sections()]
         self.assertIn("삼국통일 설치·설정", names)
