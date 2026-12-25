@@ -1,0 +1,81 @@
+# 빌드·시험 공통 준비: Python·도구 설치, 게임 안 DLL·도우미 빌드, 비밀 값 파일.
+# release.yml 의 test · build 두 작업이 나란히 돌면서 같은 준비를 쓴다 (2026-12-25 빌드 시간 줄이기).
+name: Prepare RTS-Arena build
+description: Python, build tools, native DLLs and helper tools
+inputs:
+  arena-upload-token:
+    description: 전적 사이트 업로드 토큰 (저장소에는 넣지 않는다)
+    required: false
+    default: ""
+  iop-cd-key:
+    description: 임팩트 오브 파워 CD 키 (저장소에는 넣지 않는다)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: .github/actions/prepare/action.yml
+
+    # zig 는 처음 쓰는 대상·옵션마다 C 라이브러리를 새로 컴파일한다 (빌드 서버에서 매번 2~3분) → 그 결과를 보관한다.
+    - uses: actions/cache@v4
+      with:
+        path: ~\AppData\Local\zig
+        key: zig-${{ runner.os }}-${{ hashFiles('arena_games/**/*.c', 'arena_games/**/*.h', 'arena_games/**/build.py', 'tools/build_*.py', 'tests/*.c') }}
+        restore-keys: |
+          zig-${{ runner.os }}-
+
+    - name: Install build tools
+      shell: pwsh
+      run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil unicorn truststore
+
+    - name: Native DLLs (hole punching · relay · loaders, zig)
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        foreach ($script in @(
+            'arena_games/rhakmu_p2p/build.py',      # rkp2p TG_Net.dll
+            'arena_games/wanggun_p2p/build.py',     # wgp2p WG_Net.dll
+            'arena_games/iop_p2p/build.py',         # iopp2p wsock32.dll
+            'arena_games/mmyth_loader/build.py',    # 천년의신화 엔진 불러오기
+            'tools/build_esl_engine.py',            # 조선의반격 esl_menu.dll (원본 C 소스)
+            'arena_games/esl_loader/build.py',
+            'arena_games/samguk_p2p/build.py')) {   # 삼국통일 중계·리플레이 불러오기
+          Write-Host "::group::$script"
+          python $script
+          if ($LASTEXITCODE -ne 0) { throw "$script failed" }
+          Write-Host "::endgroup::"
+        }
+
+    - name: Millennium Myth game engine (MythReplay.dll, compiled from the vendored C++ source with MSVC x86)
+      shell: pwsh
+      run: python tools/build_mmyth_engine.py
+
+    - name: C# helpers (Samchun replay observer tool, SamGuk game patcher) and TaejoWanggeon patch data
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        foreach ($script in @('tools/build_samchun_controls.py', 'tools/build_samguk_patcher.py', 'tools/fetch_wanggun_data.py')) {
+          python $script
+          if ($LASTEXITCODE -ne 0) { throw "$script failed" }
+        }
+
+    - name: Secrets (upload token, Impact of Power CD key)
+      shell: pwsh
+      env:
+        ARENA_UPLOAD_TOKEN: ${{ inputs.arena-upload-token }}
+        IOP_CD_KEY: ${{ inputs.iop-cd-key }}
+      run: |
+        # 라크무 전적 사이트 업로드 토큰 (저장소에는 넣지 않는다)
+        if ($env:ARENA_UPLOAD_TOKEN) {
+          python -c "import os; print('ARENA_TOKEN = %r' % os.environ['ARENA_UPLOAD_TOKEN'], file=open('arena_games/rhakmu_core/arena_secret.py', 'w', encoding='utf-8'))"
+          "arena_secret.py written"
+        } else { "ARENA_UPLOAD_TOKEN secret not set: replay uploads will be sent without a token" }
+        # 인터넷 대전 첫 접속 때 묻는 CD 키 (저장소에는 넣지 않는다). 없으면 게임에서 직접 입력한다.
+        if ($env:IOP_CD_KEY) {
+          python -c "import os; print('CD_KEY = %r' % os.environ['IOP_CD_KEY'].strip(), file=open('arena_games/iop_secret.py', 'w', encoding='utf-8'))"
+          "iop_secret.py written"
+        } else { "IOP_CD_KEY secret not set: the game will ask for the CD key" }

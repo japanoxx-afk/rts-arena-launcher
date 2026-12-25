@@ -1,6 +1,6 @@
 # RTS-Arena 통합런처 빌드·배포.
 #
-# - main 에 push(또는 수동/자동 실행)될 때마다 Windows 에서 테스트·빌드한다.
+# - main 에 push(또는 수동/자동 실행)될 때마다 Windows 에서 테스트·빌드한다 (두 작업을 나란히).
 # - ARENA_VERSION 의 Release(v<버전>)가 아직 없으면: 태그와 Release 를 만들고 RTS-Arena.exe 를 올린 뒤,
 #   arena.json(통합런처 최신 버전·주소·크기·SHA256)을 갱신해 main 에 올린다 → 사용자 런처가 업데이트를 안내.
 # - 라크무 런처가 새 버전을 내면 sync-rhakmu.yml 이 소스를 옮겨 오고 버전을 올린 뒤 이 워크플로를 실행한다.
@@ -19,8 +19,10 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# 시험(test)과 만들기(build)를 나란히 돌리고, 둘 다 통과하면 publish 가 Release 를 올린다
+# (예전에는 한 작업에서 차례로 — 시험 5분을 기다린 뒤에야 만들기 시작했다).
 jobs:
-  build:
+  test:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"
     runs-on: windows-latest
     steps:
@@ -28,68 +30,31 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
 
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/prepare
         with:
-          python-version: "3.12"
-
-      - name: Install build tools
-        run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil unicorn truststore
-
-      - name: Build rkp2p (hole punching TG_Net.dll)
-        run: python arena_games/rhakmu_p2p/build.py
-
-      - name: Build wgp2p (TaejoWanggeon hole punching WG_Net.dll)
-        run: python arena_games/wanggun_p2p/build.py
-
-      - name: Build iopp2p (Impact of Power hole punching wsock32.dll)
-        run: python arena_games/iop_p2p/build.py
-
-      - name: Build mmyth loader (Millennium Myth engine loader wsock32.dll)
-        run: python arena_games/mmyth_loader/build.py
-
-      - name: Joseon ESL in-game DLL (esl_menu.dll from the vendored C source) and loader (wsock32.dll)
-        run: |
-          python tools/build_esl_engine.py
-          python arena_games/esl_loader/build.py
-
-      - name: Millennium Myth game engine (MythReplay.dll, compiled from the vendored C++ source with MSVC x86)
-        run: python tools/build_mmyth_engine.py
-
-      - name: Samchun replay observer tool (compiled from the vendored C# source)
-        run: python tools/build_samchun_controls.py
-
-      - name: SamGuk game patcher (compiled from the vendored C# patch sources) and relay loader (wsock32.dll)
-        run: |
-          python tools/build_samguk_patcher.py
-          python arena_games/samguk_p2p/build.py
-
-      - name: TaejoWanggeon game patch data (from the TaejoWanggeon launcher release, sha256-checked)
-        run: python tools/fetch_wanggun_data.py
-
-      - name: Arena upload token
-        shell: pwsh
-        env:
-          ARENA_UPLOAD_TOKEN: ${{ secrets.ARENA_UPLOAD_TOKEN }}
-        run: |
-          # 라크무 전적 사이트 업로드 토큰 (저장소에는 넣지 않는다)
-          if ($env:ARENA_UPLOAD_TOKEN) {
-            python -c "import os; print('ARENA_TOKEN = %r' % os.environ['ARENA_UPLOAD_TOKEN'], file=open('arena_games/rhakmu_core/arena_secret.py', 'w', encoding='utf-8'))"
-            "arena_secret.py written"
-          } else { "ARENA_UPLOAD_TOKEN secret not set: replay uploads will be sent without a token" }
-
-      - name: Impact of Power CD key
-        shell: pwsh
-        env:
-          IOP_CD_KEY: ${{ secrets.IOP_CD_KEY }}
-        run: |
-          # 인터넷 대전 첫 접속 때 묻는 CD 키 (저장소에는 넣지 않는다). 없으면 게임에서 직접 입력한다.
-          if ($env:IOP_CD_KEY) {
-            python -c "import os; print('CD_KEY = %r' % os.environ['IOP_CD_KEY'].strip(), file=open('arena_games/iop_secret.py', 'w', encoding='utf-8'))"
-            "iop_secret.py written"
-          } else { "IOP_CD_KEY secret not set: the game will ask for the CD key" }
+          arena-upload-token: ${{ secrets.ARENA_UPLOAD_TOKEN }}
+          iop-cd-key: ${{ secrets.IOP_CD_KEY }}
 
       - name: Tests
         run: python -m unittest discover -s tests -v
+
+  build:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      size: ${{ steps.hash.outputs.size }}
+      sha: ${{ steps.hash.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+
+      - uses: ./.github/actions/prepare
+        with:
+          arena-upload-token: ${{ secrets.ARENA_UPLOAD_TOKEN }}
+          iop-cd-key: ${{ secrets.IOP_CD_KEY }}
 
       - name: Read version
         id: ver
@@ -140,11 +105,15 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist/RTS-Arena/RTS-Arena.exe -PassThru
-          Start-Sleep -Seconds 15
+          # 설치 프로그램(자체 업데이트)이 '런처가 켜져 있다' 를 아는 신호(뮤텍스)가 보일 때까지 (30초 안)
+          $up = $false
+          foreach ($i in 1..60) {
+            if ($p.HasExited) { throw "RTS-Arena.exe exited early with code $($p.ExitCode)" }
+            try { $m = [System.Threading.Mutex]::OpenExisting('RTSArenaLauncher'); $m.Dispose(); $up = $true; break } catch { Start-Sleep -Milliseconds 500 }
+          }
+          if (-not $up) { throw "RTS-Arena.exe did not create its mutex" }
+          Start-Sleep -Seconds 5
           if ($p.HasExited) { throw "RTS-Arena.exe exited early with code $($p.ExitCode)" }
-          # 설치 프로그램(자체 업데이트)이 '런처가 켜져 있다' 를 아는 신호
-          $m = [System.Threading.Mutex]::OpenExisting('RTSArenaLauncher')
-          $m.Dispose()
           Stop-Process -Id $p.Id -Force
           "RTS-Arena.exe stayed up"
 
@@ -184,11 +153,6 @@ jobs:
         id: hash
         shell: pwsh
         run: |
-          # 예전 단일 exe 런처·예전 다운로드 주소(…/RTS-Arena.exe)용으로 같은 설치 프로그램을 그 이름으로도 올린다
-          Copy-Item dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe
-          # 브라우저로 받는 사람용: 설치 프로그램을 ZIP 에 한 번 넣는다 (2026-12-06 사용자 지시 — exe 를 바로 받으면 브라우저가 막는 일이 많다).
-          # 자체 업데이트(arena.json arena_url)는 그대로 RTS-Arena-Setup.exe.
-          Compress-Archive -Path dist/RTS-Arena-Setup.exe -DestinationPath dist/RTS-Arena-Setup.zip -CompressionLevel Optimal
           $f = Get-Item dist/RTS-Arena-Setup.exe
           $sha = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
           "size=$($f.Length)" >> $env:GITHUB_OUTPUT
@@ -199,20 +163,47 @@ jobs:
         with:
           name: RTS-Arena-Setup
           path: dist/RTS-Arena-Setup.exe
+          compression-level: 0          # 설치 프로그램은 이미 압축돼 있다
+
+  publish:
+    needs: [test, build]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: RTS-Arena-Setup
+          path: dist
 
       - name: Publish release and catalog (new version only)
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          VER: ${{ steps.ver.outputs.version }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VER: ${{ needs.build.outputs.version }}
         run: |
           gh release view $env:TAG 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $env:TAG already exists - skipping (bump ARENA_VERSION to publish)"
             exit 0
           }
+          # 받은 파일이 build 가 만든 그 파일인지 (크기·SHA-256)
+          $f = Get-Item dist/RTS-Arena-Setup.exe
+          $sha = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+          if ($sha -ne '${{ needs.build.outputs.sha }}' -or "$($f.Length)" -ne '${{ needs.build.outputs.size }}') { throw "installer does not match the build ($sha, $($f.Length))" }
+          # 예전 단일 exe 런처·예전 다운로드 주소(…/RTS-Arena.exe)용으로 같은 설치 프로그램을 그 이름으로도 올린다
+          Copy-Item dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe
+          # 브라우저로 받는 사람용: 설치 프로그램을 ZIP 에 한 번 넣는다 (2026-12-06 사용자 지시 — exe 를 바로 받으면 브라우저가 막는 일이 많다).
+          # 자체 업데이트(arena.json arena_url)는 그대로 RTS-Arena-Setup.exe. 이미 압축된 파일이라 빠른 압축으로 충분하다.
+          Compress-Archive -Path dist/RTS-Arena-Setup.exe -DestinationPath dist/RTS-Arena-Setup.zip -CompressionLevel Fastest
           $engine = (Get-Content arena_games/rhakmu_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
           $wg = (Get-Content arena_games/wanggun_core/UPSTREAM.json -Raw | ConvertFrom-Json).launcher_version
           $notes = @"
@@ -222,15 +213,15 @@ jobs:
           - 태조왕건 엔진: 태조왕건 런처 v$wg 소스 내장
           - 내려받기: RTS-Arena-Setup.zip (압축을 풀고 RTS-Arena-Setup.exe 실행)
           - 설치 프로그램: RTS-Arena-Setup.exe (RTS-Arena.exe 는 같은 파일 — 예전 런처의 자동 업데이트·예전 주소용)
-          - 크기: ${{ steps.hash.outputs.size }} bytes
-          - SHA256: ${{ steps.hash.outputs.sha }}
+          - 크기: ${{ needs.build.outputs.size }} bytes
+          - SHA256: ${{ needs.build.outputs.sha }}
           "@
           gh release create $env:TAG dist/RTS-Arena-Setup.zip dist/RTS-Arena-Setup.exe dist/RTS-Arena.exe --target $(git rev-parse HEAD) --title "RTS-Arena Launcher $env:TAG" --notes $notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # 사용자 런처가 읽는 arena.json 을 새 Release 로 (Release 가 생긴 뒤에 바꿔야 404 가 없다)
           git fetch origin main
           git checkout -B main origin/main
-          python tools/release_meta.py catalog $env:VER ${{ steps.hash.outputs.size }} ${{ steps.hash.outputs.sha }}
+          python tools/release_meta.py catalog $env:VER ${{ needs.build.outputs.size }} ${{ needs.build.outputs.sha }}
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add arena.json
