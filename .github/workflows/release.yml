@@ -34,9 +34,11 @@ jobs:
         with:
           arena-upload-token: ${{ secrets.ARENA_UPLOAD_TOKEN }}
           iop-cd-key: ${{ secrets.IOP_CD_KEY }}
+          job: test
 
+      # 시험 파일마다 한 작업자(--dist loadfile)에서 차례로, 파일끼리는 나란히 — 시험용 프로그램 컴파일·실제 통신 시험이 겹쳐 돈다.
       - name: Tests
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest tests -n 4 --dist loadfile -q -rfEs --durations=25
 
   build:
     if: "!contains(github.event.head_commit.message, '[skip ci]')"

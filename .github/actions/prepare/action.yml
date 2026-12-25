@@ -7,6 +7,10 @@ inputs:
     description: 전적 사이트 업로드 토큰 (저장소에는 넣지 않는다)
     required: false
     default: ""
+  job:
+    description: 보관(zig) 이름에 붙는 작업 이름 — 시험 작업은 시험용 프로그램까지 컴파일하므로 따로 보관한다
+    required: false
+    default: build
   iop-cd-key:
     description: 임팩트 오브 파워 CD 키 (저장소에는 넣지 않는다)
     required: false
@@ -24,18 +28,21 @@ runs:
     - uses: actions/cache@v4
       with:
         path: ~\AppData\Local\zig
-        key: zig-${{ runner.os }}-${{ hashFiles('arena_games/**/*.c', 'arena_games/**/*.h', 'arena_games/**/build.py', 'tools/build_*.py', 'tests/*.c') }}
+        key: zig-${{ runner.os }}-${{ inputs.job }}-${{ hashFiles('arena_games/**/*.c', 'arena_games/**/*.h', 'arena_games/**/build.py', 'tools/build_*.py', 'tests/*.c') }}
         restore-keys: |
+          zig-${{ runner.os }}-${{ inputs.job }}-
           zig-${{ runner.os }}-
 
     - name: Install build tools
       shell: pwsh
-      run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil unicorn truststore
+      run: python -m pip install --upgrade pip pyinstaller sv-ttk ziglang pillow pefile psutil unicorn truststore pytest pytest-xdist
 
     - name: Native DLLs (hole punching · relay · loaders, zig)
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
+        $t = Get-Date; python -m ziglang version; "zig start: $([int]((Get-Date) - $t).TotalSeconds)s"
+        python -m ziglang env
         foreach ($script in @(
             'arena_games/rhakmu_p2p/build.py',      # rkp2p TG_Net.dll
             'arena_games/wanggun_p2p/build.py',     # wgp2p WG_Net.dll
