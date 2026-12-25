@@ -20,13 +20,18 @@ SRC = (iop_engine.CORE / "iop_launcher.py").read_text(encoding="utf-8-sig")
 
 
 def can_show():
-    try:
-        import tkinter as tk
-        r = tk.Tk()
-        r.destroy()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+    """화면을 만들 수 있나. Windows 는 늘 화면이 있다 — 시험을 나란히 돌릴 때(pytest -n) 여러 프로세스가 한꺼번에
+    Tk 를 처음 만들다 한 번 실패해도 이 시험들을 조용히 건너뛰지 않는다 (2026-12-25 빌드 서버에서 4개가 빠졌다)."""
+    import time
+    import tkinter as tk
+    for _ in range(5 if os.name == "nt" else 1):
+        try:
+            r = tk.Tk()
+            r.destroy()
+            return True
+        except Exception:  # noqa: BLE001
+            time.sleep(0.5)
+    return os.name == "nt"
 
 
 class CopyTests(unittest.TestCase):
