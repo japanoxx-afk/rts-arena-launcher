@@ -98,6 +98,11 @@ class Samguk(GameModule):
             {"type": "action", "label": "서버 연결 확인", "run": self._test_connection},
             {"type": "action", "label": "이 PC 에서 서버 닫기" if running else "이 PC 에서 서버 열기 (친구가 내 IP 로 접속)",
              "run": self._toggle_server},
+            {"type": "check", "label": "경기 자동 기록 (리플레이)", "value": self.recording(),
+             "set": lambda v: self._set("replay_record", bool(v))},
+            {"type": "choice", "label": "리플레이 재생 속도", "value": self.replay_speed(),
+             "choices": [(100, "1배속 (기록한 속도)"), (200, "2배속"), (400, "4배속"), (800, "8배속")],
+             "set": lambda v: self._set("replay_speed", int(v))},
             self._check("wide", "창모드·테두리 없는 전체화면을 16:9 로 늘려 표시 (시야 확장 아님)"),
             self._check("reduce_spin", "송신 스레드 CPU 점유 완화"),
             self._check("right_rally", "우클릭으로 집결 장소 지정"),
@@ -234,6 +239,124 @@ class Samguk(GameModule):
             raise NotReady(f"폴더를 열지 못했습니다: {E.sync_folder()} ({exc})") from None
         return None
 
+    # ── 리플레이 (통합런처가 더한 기능 — 원본 게임·전용 런처에는 없다) ─────────────────────
+    # 게임 안의 불러오기 DLL(samguk_p2p/replay.c)이 경기 시작 상태와 실행된 모든 명령을 적고, 재생 때 같은 프레임에 다시 넣는다.
+    # 게임 진행에는 손대지 않아 기록하는 사람·안 하는 사람·전용 런처 사용자가 함께 대전해도 된다.
+    # ⚠ 시험 기능: 이 게임은 같은 명령으로도 PC 마다 결과가 달라지는 일이 있어(동기화 보호 기록) 재생이 중간부터 실제 경기와
+    #   달라질 수 있다 — 달라지면 DLL 이 replay.log 에 프레임을 적고, 게임이 끝난 뒤 상태 줄에 알린다.
+    replay_hint = "더블클릭하면 게임 화면으로 재생합니다 (기록한 사람의 화면) · 속도는 ⚙ 리플레이 재생 속도 · 끝나면 게임이 닫힙니다"
+
+    def recording(self) -> bool:
+        return bool(self.state.get("replay_record", True))
+
+    def replay_speed(self) -> int:
+        try:
+            value = int(self.state.get("replay_speed") or 100)
+        except (TypeError, ValueError):
+            value = 100
+        return value if value in (100, 200, 400, 800) else 100
+
+    def replay_dirs(self) -> list:
+        from . import samguk_engine as E
+        return [E.replay_dir()]
+
+    def _collect_replays(self, busy=False) -> list:
+        from . import samguk_engine as E
+        from . import samguk_replay as R
+        try:
+            return R.collect(E.replay_dir(), busy)
+        except OSError:
+            return []
+
+    def list_replays(self) -> list:
+        from . import samguk_engine as E
+        from . import samguk_replay as R
+        last = self._last
+        self._collect_replays(busy=(last is not None and last.poll() is None) or E.game_running())
+        cache = self.__dict__.setdefault("_replay_cache", {})
+        rows = []
+        try:
+            files = sorted((p for p in E.replay_dir().iterdir() if p.name.endswith(R.EXT)), reverse=True)
+        except OSError:
+            files = []
+        for p in files:
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            key = (str(p), st.st_size, st.st_mtime_ns)
+            row = cache.get(key)
+            if row is None:
+                info = R.describe(p)
+                row = {"path": p, "mtime": R.when(info), "date": R.date_text(info), "ok": info["valid"],
+                       "map": (info["map"] or "(맵 이름 없음)") + ("" if info.get("network") or not info["valid"] else " · 혼자하기"),
+                       "players": (f"{R.players_text(info)}   · {R.duration_text(info)}" if info["valid"]
+                                   else f"(손상됨) {info.get('error', '')}")}
+                cache[key] = row
+            rows.append(row)
+        rows.sort(key=lambda r: r["mtime"], reverse=True)
+        return rows
+
+    def play_replay(self, path):
+        from . import samguk_engine as E
+        from . import samguk_replay as R
+        game = self.game_dir
+        if not game:
+            raise NotReady("먼저 삼국통일 설치 경로를 지정하세요.")
+        if E.game_running():
+            raise NotReady("삼국통일이 실행 중입니다. 게임을 끈 뒤 다시 재생하세요.")
+        info = R.describe(path)
+        if not info["valid"]:
+            raise NotReady(f"이 리플레이는 재생할 수 없습니다: {info.get('error', '')}")
+        # 기록할 때의 패치 옵션으로 띄운다 (36명 선택·관전자·쌀 집결 등은 게임 진행 코드가 달라진다). 화면 설정은 지금 것.
+        flags = set(filter(None, info["info"].split(",")))
+        s = E.settings({**self.prefs(), **{key: flag in flags for key, flag in E.PATCH_FLAGS}})
+        self._install_info(game)
+        self._music_registry(game)
+        try:
+            raw = R.unpack(path, E.replay_dir())
+            handle = E.start(game, s, "127.0.0.1", self._note, play=raw, speed=self.replay_speed(), after=self._after_game)
+        except (E.SamgukError, R.ReplayError, OSError) as exc:
+            raise NotReady(str(exc)) from None
+        self._last = handle
+        return handle
+
+    def _after_game(self, handle):
+        """게임이 끝난 뒤 (감시 스레드): 기록한 경기를 리플레이로 정리하고, 재생이었으면 결과를 알린다."""
+        from . import samguk_engine as E
+        from . import samguk_replay as R
+        lines = R.log_lines(E.replay_dir(), handle.pid)
+        if handle.replay:
+            try:
+                Path(handle.replay).unlink()
+            except OSError:
+                pass
+            lost = next((line for line in lines if "OUT OF SYNC at frame" in line), "")
+            if lost:
+                frame = re.search(r"frame (\d+)", lost)
+                self._note("리플레이 재생이 중간부터 실제 경기와 달라졌습니다"
+                           + (f" (프레임 {frame.group(1)}부터)" if frame else "") + " — [문제 보내기]로 알려 주시면 원인을 찾는 데 씁니다.")
+            elif not any(line.startswith("play: start") for line in lines):
+                self._note("리플레이 재생을 시작하지 못했습니다 — [문제 보내기]로 알려 주세요.")
+            return
+        made = self._collect_replays()
+        if made:
+            E.log("리플레이 저장: " + ", ".join(p.name for p in made))
+            self._note(f"경기 리플레이 {len(made)}개를 저장했습니다 (▶ 리플레이)")
+
+    def replay_summary(self, path) -> tuple:
+        from . import samguk_replay as R
+        info = R.describe(path)
+        if not info["valid"]:
+            return {"key": "", "label": Path(path).name}, f"리플레이 {Path(path).name}: 읽지 못함 ({info.get('error', '')})"
+        names = ",".join(sorted(p["name"] for p in info["players"]))
+        label = f"{info['map']} · {R.players_text(info)} · {R.duration_text(info)}"
+        # 같은 경기면 모든 PC 에서 같다: 맵·참가자·시작 난수 (난수 씨앗은 방장이 정해 모두 같은 값으로 시작한다)
+        key = {"key": f"samguk|{info['map']}|{names}|{info['seed']:08X}", "label": label}
+        return key, (f"리플레이 {Path(path).name}: {label}\n프레임 {info['frames']}, 명령 {info['commands']}, 난수 확인 {info['checks']}, "
+                     f"시작 난수 {info['seed']:08X}/{info['rng_count']}, 기록한 자리 {info['local']}, 패치 옵션 {info['info'] or '(없음)'}, "
+                     f"끝 표시 {'있음' if info['ended'] else '없음'}, 중간에 빠진 자리 {info['drops'] or '없음'}")
+
     # ── 버전·업데이트 내역 ──────────────────────────────
     def engine_info(self) -> dict:
         from . import samguk_engine as E
@@ -246,7 +369,8 @@ class Samguk(GameModule):
         """원본 README 의 '## v1.14.4: 제목' 묶음 — 최근 8개 판."""
         from . import samguk_engine as E
         head = (f"v{self.module_version()} — 삼국통일 FreeNet 런처 기능 (통합런처 내장)\n"
-                "조작: F2 전투 유닛 전체 선택 · 같은 건물 더블클릭 뒤 생산 · Shift+우클릭 예약 이동 · 우클릭 집결\n")
+                "조작: F2 전투 유닛 전체 선택 · 같은 건물 더블클릭 뒤 생산 · Shift+우클릭 예약 이동 · 우클릭 집결\n"
+                "리플레이 (통합런처 기능, 시험 중): 경기가 자동으로 기록됩니다 → ▶ 리플레이. 혼자하기·인터넷 대전 모두.\n")
         try:
             text = (E.CORE / "README.md").read_text(encoding="utf-8-sig")
         except OSError:
@@ -288,15 +412,36 @@ class Samguk(GameModule):
         if resolution is not None:
             s = E.settings({**s, "display": resolution})
         address = ip or self.game_address()
+        self._install_info(game)
         self._directplay_warning()
         self._music_registry(game)
+        self._collect_replays()                             # 지난번에 게임이 꺼져 정리하지 못한 기록
         try:
-            handle = E.start(game, s, address, self._note, relay=None if ip else self.relay())
+            handle = E.start(game, s, address, self._note, relay=None if ip else self.relay(), record=self.recording(),
+                             after=self._after_game)
         except (E.SamgukError, OSError) as exc:
             raise NotReady(str(exc)) from None
         self._last = handle
         self._maps_in_background()
         return handle, True
+
+    @staticmethod
+    def _install_info(game):
+        """게임은 시작할 때 레지스트리의 설치 정보를 읽는다 (없으면 '게임을 먼저 설치 하셔야 합니다' 로 끝남) — samguk_reg.
+        설치 폴더가 다른 사본을 가리키면 통합런처의 게임 폴더로 맞춘다 (맵·저장·리플레이 시작 상태가 엇갈리지 않게)."""
+        from . import samguk_engine as E
+        from . import samguk_reg
+        try:
+            done = samguk_reg.ensure(game)
+            if done:
+                E.log(done)
+        except OSError as exc:
+            E.log(f"설치 정보(레지스트리)를 쓰지 못함: {exc}")
+        lacking = samguk_reg.missing(game)
+        if lacking:
+            raise NotReady("삼국통일 설치 정보(레지스트리)가 없어 게임이 실행되지 않습니다 (없는 값: " + ", ".join(lacking) + ").\n\n"
+                           "게임 폴더에 DOOGIE\\_SamKook.reg 가 있어야 통합런처가 채울 수 있습니다. "
+                           "통합런처의 [설치]로 게임을 다시 받거나, 두기 런처(DGGL)로 한 번 실행한 뒤 다시 시도해 주세요.")
 
     @staticmethod
     def _music_registry(game):
@@ -348,6 +493,11 @@ class Samguk(GameModule):
                              + ("(지원하는 판)" if digest == E.GAME_SHA256 else "(지원하지 않는 판 — 패치가 적용되지 않습니다)"))
             except OSError as exc:
                 lines.append(f"  {E.GAME_EXE}: 읽지 못함 ({exc})")
+            try:
+                from . import samguk_reg
+                lines.append("  " + samguk_reg.report(game))
+            except Exception as exc:  # noqa: BLE001
+                lines.append(f"  설치 정보(레지스트리): 확인 실패 ({exc})")
             for name in ("ddraw.dll", "dpwsockx.dll", "wsock32.dll"):
                 p = game / name
                 lines.append(f"  게임 폴더 {name}: " + (f"{p.stat().st_size:,} 바이트" if p.is_file() else "없음"))
@@ -373,6 +523,14 @@ class Samguk(GameModule):
         reports = E.recent_reports()
         out.append({"name": "삼국통일 동기화 보호 기록 (sync-logs, 최근 3개)",
                     "text": "\n\n".join(f"{p.name}\n{text}" for p, text in reports) or "(없음 — 보호가 작동한 적 없음)"})
+        from . import samguk_replay as R
+        try:
+            count = sum(1 for p in E.replay_dir().iterdir() if p.name.endswith(R.EXT))
+        except OSError:
+            count = 0
+        out.append({"name": "삼국통일 리플레이 기록 (replay.log, 끝부분)",
+                    "text": f"경기 자동 기록: {'켬' if self.recording() else '끔'}, 저장된 리플레이 {count}개, 재생 속도 {self.replay_speed()}%\n"
+                            + (R.recent_log(E.replay_dir()) or "(기록 없음)")})
         relay_text = E.relay_log()
         if relay_text:
             out.append({"name": "삼국통일 경기 중계 기록 (mmp2p.log, 끝부분)", "text": relay_text})

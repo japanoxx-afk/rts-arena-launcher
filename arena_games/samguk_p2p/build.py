@@ -2,7 +2,7 @@
 
     python arena_games/samguk_p2p/build.py        →  arena_games/samguk_p2p/wsock32.dll
 
-loader.c 가 천년의신화의 중계 코드(../mmyth_p2p/mmp2p.c)를 그대로 넣어 컴파일한다 — mmp2p.c 를 고치면 이것도 다시 빌드된다.
+loader.c 가 천년의신화의 중계 코드(../mmyth_p2p/mmp2p.c)와 리플레이 코드(replay.c)를 넣어 컴파일한다 — 둘 중 하나를 고치면 다시 빌드된다.
 thunks.inc = wsock32.def 의 함수마다 'jmp [진짜 함수]' (만들어지는 파일, 저장소에 넣지 않음).
 """
 import os
@@ -30,6 +30,20 @@ def thunks():
         f.write("\n".join(out) + "\n")
 
 
+def replay_host(out, windows):
+    """리플레이 시험 프로그램 (test/replay_host.c = replay.c + 가짜 게임). Windows 용은 진짜 Win32 로,
+    그 밖(개발·CI 의 Linux)은 32비트 Linux 실행 파일 + test/fake/windows.h (Win32 흉내)로 만든다."""
+    source = os.path.join("test", "replay_host.c")
+    if windows:
+        cmd = CC + ["-o", out, source]
+    else:
+        # -fno-builtin: 16비트 wchar 의 길이 세기를 libc(32비트 wchar)의 wcslen 으로 바꾸지 않게. -mstackrealign: 가짜 call 을 거쳐 온 스택.
+        cmd = [sys.executable, "-m", "ziglang", "cc", "-target", "x86-linux-musl", "-static", "-O1", "-fshort-wchar", "-fno-builtin",
+               "-mstackrealign", "-fno-sanitize=undefined", "-I", os.path.join("test", "fake"), "-o", out, source]
+    subprocess.run(cmd, check=True, cwd=HERE)
+    return out
+
+
 def main():
     thunks()
     cmd = CC + ["-shared", "-o", "wsock32.dll", "loader.c", "wsock32.def", "-lws2_32", "-luser32"]
@@ -38,6 +52,8 @@ def main():
     test = os.path.join(HERE, "test")
     if os.path.isfile(os.path.join(test, "host.c")):
         subprocess.run(CC + ["-o", os.path.join("test", "host.exe"), os.path.join("test", "host.c")], check=True, cwd=HERE)
+    if os.path.isfile(os.path.join(test, "replay_host.c")):
+        replay_host(os.path.join(test, "replay_host.exe"), windows=True)
     for folder in (HERE, test):
         if os.path.isdir(folder):
             for name in os.listdir(folder):

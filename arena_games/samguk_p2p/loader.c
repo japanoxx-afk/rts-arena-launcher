@@ -1,4 +1,4 @@
-/* 삼국통일 경기 중계 불러오기 (패치한 게임 실행 파일 옆의 wsock32.dll — 게임 폴더에는 두지 않는다).
+/* 삼국통일 경기 중계·리플레이 불러오기 (패치한 게임 실행 파일 옆의 wsock32.dll — 게임 폴더에는 두지 않는다).
  *
  * 삼국통일의 대전은 DirectPlay(TCP/IP)로 서로의 PC 에 직접 붙는다 → 공유기 뒤에서는 방장도 참가자도 포트를 열어야 했다.
  * 이 DLL 은 게임이 원래 불러오는 WSOCK32.dll (로비 접속용, 14개 함수) 자리에 놓여:
@@ -6,6 +6,7 @@
  *   - 환경 변수 SAMGUK_RELAY_SERVER 가 있으면, 게임 창이 뜨고 메시지를 처리하기 시작한 뒤 경기 중계(mmp2p — 천년의신화와 같은
  *     코드, ../mmyth_p2p/mmp2p.c 를 그대로 넣어 컴파일)를 시작한다: DirectPlay(dpwsockx.dll)의 소켓 호출을 받아 모든 경기 연결을
  *     통합런처 서버(deploy/samguk-live 의 Relay, TCP·UDP 7106)로 돌린다. 게임은 밖으로 나가는 연결만 쓴다.
+ *   - 환경 변수 SAMGUK_REPLAY_DIR 가 있으면 리플레이를 기록하고, SAMGUK_REPLAY_PLAY 가 있으면 그 파일을 재생한다 (replay.c).
  *   - 변수가 없으면 아무것도 하지 않는다 (그냥 Winsock).
  *   - Windows 기능 DirectPlay 가 꺼져 있으면(dpwsockx.dll 없음) 시작하지 않는다 — 없는 DLL 을 불러 Windows 의 설치 안내를 띄우지 않게.
  * 결과는 %SAMGUK_RELAY_DIR%relay.txt ("OK" / "NODP" / "FAIL"), 기록은 같은 폴더의 mmp2p.log.
@@ -16,7 +17,9 @@
 #define MMP2P_EMBEDDED
 #include "../mmyth_p2p/mmp2p.c"
 
-const char samguk_loader_mark[] = "RTS-Arena samguk relay loader 1";
+#include "replay.c"          /* 리플레이 기록·재생 (SAMGUK_REPLAY_DIR 가 있을 때만) */
+
+const char samguk_loader_mark[] = "RTS-Arena samguk relay loader 2";
 
 #include "thunks.inc"        /* ORDINALS[], COUNT, void *g_real[COUNT], naked t_<이름> */
 
@@ -94,10 +97,13 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
         HANDLE t;
         DisableThreadLibraryCalls(self);
         resolve();
+        samguk_replay_install();
         if (GetEnvironmentVariableA("SAMGUK_RELAY_SERVER", NULL, 0)) {
             t = CreateThread(NULL, 0, start_relay, NULL, 0, NULL);
             if (t) CloseHandle(t);
         }
+    } else if (reason == DLL_PROCESS_DETACH) {
+        samguk_replay_close();
     }
     return TRUE;
 }

@@ -32,7 +32,7 @@ GAME_SHA256 = "39a11e76f5328a66a4fe8dcb1318ece6362843d8192caa8c7e15f0fc08abdc62"
 PATCHED_EXE = "SamKook.FreeNet.exe"                       # [StartGame] runtime\<original|display>\SamKook.FreeNet.exe
 LOBBY_PORT = 7104                                         # 게임 실행 파일에 들어 있는 포트 — 주소만 바꾼다
 RELAY_PORT = 7106                                         # 경기 중계 (deploy/samguk-live 의 Relay, TCP+UDP)
-LOADER_NAME = "wsock32.dll"                               # 경기 중계 불러오기 — 패치한 실행 파일 옆에만 둔다 (arena_games/samguk_p2p)
+LOADER_NAME = "wsock32.dll"                               # 경기 중계·리플레이 불러오기 — 패치한 실행 파일 옆에만 둔다 (arena_games/samguk_p2p)
 LOADER_MARK = b"RTS-Arena samguk relay loader"
 DDRAW_SHA256 = "85e0f7d530dfda134793a57cb3e76b0287dcc96892ee57162dd68f47283b03a9"   # [GameOptions.DdrawHash]
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -155,20 +155,54 @@ def relay_dir() -> Path:
     return p
 
 
-def install_relay(runtime: Path, on: bool):
-    """중계를 쓰면 불러오기 DLL 을 패치한 실행 파일 옆에 둔다 (게임이 로비용으로 불러오는 WSOCK32.dll 자리), 안 쓰면 치운다.
-    게임 폴더는 건드리지 않는다."""
+def replay_dir() -> Path:
+    p = home() / "replays"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def install_loader(runtime: Path, need_relay: bool) -> bool:
+    """불러오기 DLL(경기 중계 + 리플레이)을 패치한 실행 파일 옆에 둔다 (게임이 로비용으로 불러오는 WSOCK32.dll 자리).
+    게임 폴더는 건드리지 않는다. DLL 은 환경 변수(SAMGUK_RELAY_*·SAMGUK_REPLAY_*)가 있을 때만 일한다.
+    돌려주는 값 = 놓았는가. 모듈이 없으면 중계가 필요할 때만 오류 (리플레이는 없이 실행)."""
     target = runtime / LOADER_NAME
-    if not on:
+    source = relay_loader()
+    if not source.is_file() or LOADER_MARK not in source.read_bytes():
         try:
             target.unlink()
         except OSError:
             pass
-        return
-    source = relay_loader()
-    if not source.is_file() or LOADER_MARK not in source.read_bytes():
-        raise SamgukError("경기 중계 모듈이 없습니다. 통합런처를 다시 설치하거나 ⚙ 대전 연결 방식을 '직접 연결'로 바꾸세요.")
+        if need_relay:
+            raise SamgukError("경기 중계 모듈이 없습니다. 통합런처를 다시 설치하거나 ⚙ 대전 연결 방식을 '직접 연결'로 바꾸세요.")
+        return False
     target.write_bytes(source.read_bytes())
+    return True
+
+
+# replay.c SAVE_NAME — 시작 상태를 게임의 저장 함수로 쓰고 읽는 임시 파일, 재생 때 잠깐 두는 맵 파일
+REPLAY_TEMP_FILES = (("Save", "~arena.sav"), ("Mission", "~arena.SKM"))
+
+
+def clean_replay_temp(game_dir):
+    """게임이 꺼져 지우지 못한 임시 파일 (게임의 '불러오기'·맵 목록에 보이지 않게)."""
+    for parts in REPLAY_TEMP_FILES:
+        try:
+            Path(game_dir, *parts).unlink()
+        except OSError:
+            pass
+
+
+def replay_env(record: bool, play=None, speed=100, info="") -> dict:
+    """리플레이 환경 변수 (불러오기 DLL replay.c 가 읽는다). record = 경기를 기록, play = 재생할 파일(풀어 놓은 것)."""
+    if not record and not play:
+        return {}
+    from . import samguk_replay as R
+    folder = replay_dir()
+    R.trim_log(folder)
+    env = {"SAMGUK_REPLAY_DIR": str(folder) + os.sep, "SAMGUK_REPLAY_INFO": info}
+    if play:
+        env.update(SAMGUK_REPLAY_PLAY=str(play), SAMGUK_REPLAY_SPEED=str(int(speed)))
+    return env
 
 
 def relay_env(relay) -> dict:
@@ -305,9 +339,11 @@ class Game:
     RELAY_NOTICES = {"NODP": "Windows 기능 DirectPlay 가 꺼져 있어 경기 중계를 시작하지 못했습니다 (방 만들기·참가가 되지 않습니다).",
                      "FAIL": "경기 중계를 시작하지 못했습니다 — 방 만들기·참가가 안 되면 [문제 보내기]로 알려 주세요."}
 
-    def __init__(self, proc, sync_log: Path, profile: str, note=None, relay=None):
+    def __init__(self, proc, sync_log: Path, profile: str, note=None, relay=None, after=None, replay=None):
         self.proc, self.sync_log, self.profile = proc, sync_log, profile
         self.relay = relay
+        self.after = after                                 # 게임이 끝난 뒤 한 번 (리플레이 정리 등)
+        self.replay = replay                               # 재생 중인 리플레이 파일 (없으면 보통 실행)
         self.relay_state = ""
         self.pid = proc.pid
         self.note = note
@@ -372,6 +408,11 @@ class Game:
         if not told and self._check():
             self._tell("게임 상태 또는 통신 이상이 감지되어 안전성 보호로 중단했습니다 (자동 복구된 것은 아닙니다). "
                        "양쪽 PC 의 기록을 [문제 보내기]로 보내 주세요.")
+        if self.after:
+            try:
+                self.after(self)
+            except Exception as exc:  # noqa: BLE001 — 뒷정리 실패가 감시 스레드를 죽이지 않게
+                log(f"게임 뒤 정리 실패: {exc}")
 
 
 def check_game(game_dir: Path) -> Path:
@@ -401,20 +442,24 @@ def prepare(game_dir: Path, s: dict, address: str, area=None, relay=None) -> tup
                 pass
     w, h = window_size(area or work_area(), s["wide"])
     prepare_display(runtime, mode, s["wide"], w, h)
-    install_relay(runtime, bool(relay))
+    loader = install_loader(runtime, bool(relay))
     log(f"게임 준비: 서버 {address}:{LOBBY_PORT} / 화면 {dict(DISPLAY_MODES)[mode]}"
         + (f" {w}x{h} {'16:9' if s['wide'] else '4:3'}" if mode else "") + f" / 옵션 {patch_flags(s) or '(없음)'} / {profile}"
-        + (f" / 경기 중계 {relay[0]}:{relay[1]}" if relay else " / 직접 연결"))
+        + (f" / 경기 중계 {relay[0]}:{relay[1]}" if relay else " / 직접 연결") + ("" if loader else " / 불러오기 모듈 없음"))
     return patched, sync_log, profile
 
 
-def start(game_dir: Path, s: dict, address: str, note=None, area=None, relay=None) -> Game:
+def start(game_dir: Path, s: dict, address: str, note=None, area=None, relay=None, record=False, play=None, speed=100,
+          after=None) -> Game:
+    """게임을 띄운다. record = 경기를 리플레이로 기록, play = 그 리플레이(풀어 놓은 파일)를 재생 (서버·중계 없이)."""
     patched, sync_log, profile = prepare(game_dir, s, address, area, relay)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("SAMGUK_RELAY_")}
-    env.update(PYINSTALLER_RESET_ENVIRONMENT="1", **relay_env(relay))
+    clean_replay_temp(game_dir)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SAMGUK_RELAY_", "SAMGUK_REPLAY_"))}
+    env.update(PYINSTALLER_RESET_ENVIRONMENT="1", **relay_env(relay),
+               **replay_env(record and not play, play, speed, patch_flags(s)))
     proc = subprocess.Popen([str(patched)], cwd=str(game_dir), env=env)
-    log(f"게임 시작 PID={proc.pid}")
-    return Game(proc, sync_log, profile, note, relay)
+    log(f"게임 시작 PID={proc.pid}" + (f" (리플레이 재생 {Path(play).name}, {speed}%)" if play else " (리플레이 기록)" if record else ""))
+    return Game(proc, sync_log, profile, note, relay, after, play)
 
 
 def recent_reports(limit=3) -> list:

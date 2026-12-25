@@ -545,7 +545,8 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 | `arena_games/samguk_engine.py` | **C# 이식**: 설정 기본값·화면 준비(GameOptions — cnc-ddraw 를 만든 exe 옆에만), 실행·동기화 기록 감시(StartGame), 맵 내려받기(MapDownloads) |
 | `arena_games/samguk_server.py` | **C# 이식**: 로비 서버(LobbyServer·AccountStore·LegacyHash) — NAS 서버이자 '이 PC 에서 서버 열기'. `deploy/samguk-live/app/samguk_nas_server.py` 는 **같은 파일의 사본** (고치면 복사 — 시험이 확인) |
 | `arena_games/samguk.py` | 화면 ↔ 엔진 (`Samguk`, server_key `samguk`): 게임 시작, 화면 모드 3개(해상도 자리), 톱니(접속 서버·대전 연결 방식·IP 입력·연결 확인·이 PC 에서 서버 열기·확인란 8개·맵 다운로드·sync-logs 폴더), 진단 |
-| `arena_games/samguk_p2p/` | **경기 중계 불러오기 DLL** (패치한 실행 파일 옆의 `wsock32.dll`, 천년의신화 mmp2p 포함 — 아래 '대전 연결') |
+| `arena_games/samguk_p2p/` | **불러오기 DLL** (패치한 실행 파일 옆의 `wsock32.dll`): 경기 중계(천년의신화 mmp2p 포함 — 아래 '대전 연결') + 리플레이 기록·재생(`replay.c` — 아래 '리플레이') |
+| `arena_games/samguk_replay.py`·`samguk_reg.py` | 리플레이 파일(목록·줄이기·풀기) · 설치 정보(레지스트리) |
 | `tests/test_samguk_engine.py`·`test_samguk_server.py` | 복사본 무수정, **이식 계약**(패치 순서·컴파일하는 패치 파일·기본값·화면 설정·맵 규칙을 원본 글에서 확인), 맵 내려받기, 패치 도우미(Windows csc / mono), 서버 규약(게임 흉내 클라이언트). `SAMGUK_GAME_EXE=<원본 SamKook.exe>` 를 주면 실제 패치 적용·서버 응답을 실제 게임의 받는 코드(Unicorn)에 넣어 확인 |
 
 - **패치는 손으로 옮기지 않는다 (다른 게임과 다른 점)**: 멀티는 모든 PC 의 실행본이 같아야 하고(실행 파일에 동기화 프로필 해시가 들어가 다르면 대전 연결이 안 된다),
@@ -564,7 +565,7 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   UDP 홀펀칭으로는 안 된다 (천년의신화에서 확인) → **천년의신화의 중계(mmp2p)를 그대로 쓴다**.
   - `arena_games/samguk_p2p/` (`loader.c`·`wsock32.def`·`build.py`, zig): `wsock32.dll` = 게임이 로비용으로 불러오는 WSOCK32 14개 함수(순서 번호 3·4·9·10·11·16·19·22·23·57·101·111·115·116)를
     Windows 것으로 그대로 넘기고, `#include "../mmyth_p2p/mmp2p.c"`(MMP2P_EMBEDDED)로 중계 코드를 넣어 컴파일. **패치한 실행 파일 옆(runtime 폴더)에만** 둔다 — 게임 폴더는 그대로
-    (`E.install_relay`; 직접 연결이면 치운다). 환경 변수 `SAMGUK_RELAY_SERVER`·`_PORT`·`_DIR` 이 있으면 게임 창이 뜬 뒤 `mmp2p_start_with` — Windows DirectPlay 가 꺼져 있으면(dpwsockx.dll 없음) 시작하지 않는다.
+    (`E.install_loader` — 리플레이 때문에 직접 연결이어도 그대로 두고, 중계는 변수가 있을 때만 한다). 환경 변수 `SAMGUK_RELAY_SERVER`·`_PORT`·`_DIR` 이 있으면 게임 창이 뜬 뒤 `mmp2p_start_with` — Windows DirectPlay 가 꺼져 있으면(dpwsockx.dll 없음) 시작하지 않는다.
     결과 `modules\samguk\relay\relay.txt`(OK·NODP·FAIL — NODP·FAIL 은 상태 줄 알림), 기록 `relay\mmp2p.log`(진단 리포트에 들어감). **mmp2p.c 를 고치면 이 DLL 도 바뀐다.**
   - 서버 1.1 `Relay` (TCP+UDP **7106**, `--relay-port`): 천년의신화 서버의 Relay 를 옮김 (같은 규약 — CTL·ENUM·ENUMR·OUT·IN·ACC·UDP MMR). 다른 점: `same_place` —
     서버와 같은 공유기 안의 방장(사설 주소로 보임)은 방 목록에 서버 공인 주소로 나가므로, 그 주소로 온 방 찾기는 사설 주소의 중계 접속에게도 보낸다. `/healthz` 의 `relay`.
@@ -572,9 +573,37 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   - 방장·참가자가 **모두 통합런처(중계)** 여야 중계로 이어진다. 상대가 전용 런처면 서버가 'ENUMR 0' → 게임이 원래대로 직접 보낸다 (그때는 포트가 열려 있어야 한다).
   - 시험: `tests/test_samguk_server.py RelayTest`, `test_samguk_engine.py RelayLoaderTest`(순서 번호·Windows 에서 불러오기 실행), **실제 DirectPlay** = `mmyth-p2p.yml` 의
     `run.py samguk` (방장 1 + 참가자 2 가 삼국통일 서버의 중계를 거쳐 방 찾기·들어가기·TCP·UDP). **실제 게임(SamKook) 두 대로는 확인 전.**
+- **리플레이 (2026-12-25 사용자 지시 '리플레이 기능이 없다면 추가' — 원본 게임·전용 런처에는 없다, 시험 기능)**: 게임 안에서 불러오기 DLL 이 한다
+  (`arena_games/samguk_p2p/replay.c`, loader.c 에 넣어 컴파일 — 그래서 DLL 은 이제 **늘** 패치한 실행 파일 옆에 놓는다; `E.install_loader`).
+  - 게임 구조 (SamKook.exe): 혼자하기·대전 모두 프레임 끝에서 439DB0 이 플레이어별 명령 고리(0x49871C + 1168×자리)를 43A210(자리, 명령)으로 실행한다
+    (명령 = [+0 종류|자리][+4 플레이어 프레임][+8 전체 길이][+9 내용], 0x8000 = 묶음 끝). 틱 = 442660·442800·403BD0·442AD0 (컴퓨터 AI 4422C0 은 그 안, 모든 PC 가 스스로 돌림).
+    난수 4436C0 하나 (씨앗 6124E0·횟수 6124E8). 전투 = 443080 (준비 442060 → 5173E4≠0 이면 대전 루프, 아니면 혼자하기 루프 442E90). 메인 루프 443410, 상태 611E14 (0x41 메뉴 430B50).
+  - **기록** (`SAMGUK_REPLAY_DIR`): 준비(443115·443340 의 call — 동기화 보호가 먼저 받는 자리라 이어 부른다) 직후·첫 틱 전에 게임의 저장 함수(42B250 → `Save\~arena.sav`, 읽고 지움)로
+    시작 상태를 얻고 난수·자리·관전자 표(0x63B000)·맵 파일(.SKM 통째)을 함께 적는다. 43A12A 의 call 43A210 에서 실행되는 모든 명령(프레임·자리·바이트),
+    자기 묶음 끝마다 난수 확인값, 명령 아닌 길로 플레이어를 빼는 곳 셋(4397EB·439BF9·443793 → 441310)을 적는다. 게임 진행은 읽기만 → 기록 여부가 달라도·전용 런처와도 대전된다.
+  - **재생** (`SAMGUK_REPLAY_PLAY`): 메뉴 호출(44355E) 대신 게임의 '저장한 게임 불러오기'와 같은 값(611E1A |= 1, 상태 0x43, 59E550 = 이름)을 넣는다 → 442060 이 42B890 으로 불러온다.
+    그 뒤 난수·관전자 표를 되돌리고, 혼자하기 프레임의 438A90(명령 만들기, 442F08)은 건너뛰고 439DB0(442F12) 자리에서 그 프레임의 기록을 순서대로 43A210 에 넣는다
+    (0x8000·0x8400 은 대전 지연 계산뿐이라 건너뜀, 보는 사람이 누른 명령은 고리를 비워 버림). 시작 안내 창(477FA8 = 0x10)은 0 으로. 끝나면 상태 0x43 → 전투 뒤 0xC0 (게임 닫힘).
+  - ⚠ 게임은 불러올 때 **맵 파일을 저장 파일 속 경로로 다시 연다** (441E50 → 415FE0 → 415850, 저장 파일 = [자리][임무][임무 0 이면 맵 정보 0x132 — 앞 0x100 이 전체 경로]…
+    사용자 PC 의 실제 Quick.sav 로 배치를 바이트까지 확인). 그래서 재생 때 기록 속 맵을 `MISSION\~arena.SKM` 으로 잠깐 놓고 저장 파일 속 경로를 그리로 바꾼다
+    (다른 PC·다른 폴더·맵이 바뀐 뒤에도 재생). 임시 파일 둘은 준비가 끝나면 지우고, 남았으면 다음 실행 때 `E.clean_replay_temp`.
+  - ⚠ 재생은 보는 사람 PC 가 다시 계산하는 것이다. 이 게임은 같은 명령으로도 PC 마다 결과가 달라진 사례가 있어(동기화 보호 기록) 중간부터 실제 경기와 달라질 수 있다 —
+    난수 확인값이 다르면 DLL 이 `replay.log` 에 `play: OUT OF SYNC at frame N` 을 한 번 적고, 게임이 끝나면 모듈이 상태 줄에 알린다. 저장 파일이 담지 않는 게임 상태가 있으면 그것도 여기서 드러난다.
+  - 받는 자리는 모두 call 5바이트이고 원래 대상이 맞을 때만 바꾼다 (`game_matches` — 다른 판이면 아무것도 안 함). 원본·패치한 사본 넷(옵션 조합)에서 자리가 그대로인지 시험이 확인 (`SAMGUK_GAME_EXE`).
+    **원본 런처가 이 자리들을 건드리는 패치를 내면 리플레이가 꺼진다** (`replay: this is not the supported game build`, 시험 실패) → replay.c 를 맞춘다.
+  - 파일: `%LOCALAPPDATA%\RTS-Arena\modules\samguk\replays\replay-<시각>.sgreplay` (게임이 쓴 `.sgreplay.raw` 를 게임이 끝난 뒤 gzip — `samguk_replay.collect`, 300프레임 미만은 버림).
+    머리 1024바이트(`REPLAY_HEAD` ↔ `samguk_replay.HEAD`) + 시작 상태 + 맵 파일 + 기록 줄. 재생은 기록할 때의 패치 옵션(머리 `info` = 패치 flags)으로 띄운다, 화면 설정은 지금 것.
+    글자: 게임 자체의 글(진영·'컴퓨터')은 **조합형(johab)**, 로비 이름은 cp949 (`samguk_replay.text`).
+  - 화면: ▶ 리플레이(목록·재생), ⚙ `경기 자동 기록`(기본 켬)·`리플레이 재생 속도`(1·2·4·8배 = 혼자하기 프레임 간격 47690A). 재생은 기록한 사람의 화면(시야)이다.
+  - 시험: `tests/test_samguk_replay.py` — replay.c 를 **가짜 게임**(`samguk_p2p/test/replay_host.c`: 진짜와 같은 주소 배치(옮긴 값 `rp_delta`)·같은 자리의 call)에 붙여 기록 → 재생이 같은 순서·같은 끝 상태인지,
+    어긋남 알림, 잘린 파일, 맵 없는 기록, 다른 폴더. Windows 는 진짜 Win32, 그 밖은 32비트 Linux + `test/fake/windows.h`(Win32 흉내, zig `-fshort-wchar -fno-builtin -mstackrealign`).
+  - **실제 게임으로 확인한 것은 없다.** 특히: 대전 중 저장 함수 호출, 그 저장을 혼자하기로 불러와 이어 계산한 결과가 실제 경기와 같은지, 메뉴를 건너뛴 시작.
+- **설치 정보(레지스트리)**: SamKook.exe 는 시작할 때(0x4104E0) HKLM `…\Uninstall\U2D_SAM` 의 CDDir·InstallDirectory·KEY·SN 을 읽고(없으면 '게임을 먼저 설치 하셔야 합니다'),
+  InstallDirectory(0x476930)를 자료 폴더로 쓴다. DGGL 이 넣던 것 → `arena_games/samguk_reg.ensure` 가 게임·재생 전에 InstallDirectory = 통합런처의 게임 폴더,
+  나머지는 게임 폴더 `DOOGIE\_SamKook.reg` 값으로 (winreg, 32비트 보기; DisplayName 은 넣지 않음; 제품 번호 KEY·SN 은 저장소·기록에 넣지 않는다). 값이 없고 채울 파일도 없으면 실행 전에 알린다.
 - 배경음악: SamKook.exe 도 `_INMM.dll` 을 쓴다 → 게임 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워와 같은 처리, 원본 런처에는 없던 것).
 - 맵: 게임 시작 때·⚙ `맵 다운로드` — GitHub `maps/catalog.tsv` (못 받으면 들어 있는 목록)의 맵을 게임 `Mission` 폴더에 (크기·SHA-256·P32M 확인, 있는 파일은 덮어쓰지 않음).
-- **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),
+- **옮기지 않은 것** (삼국통일): 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),
   hosts 파일 열기, 네트워크 지연 측정(ICMP), F2 등 게임 안 기능은 패치에 들어 있어 그대로 된다.
 - **자동 반영**: `sync-samguk.yml`(매시 12분, SamKookLauncher.cs AssemblyVersion 비교). 패치(*Patch.cs·manifest)만 바뀐 판은 그대로 통과.
   손으로 옮긴 파일(`sync_samguk.PORTED`)은 **판 번호만 바뀐 것은 같은 것으로 본다**(`port_hash`) — 그 밖에 바뀌면 이식 계약 실패 → 이슈 → 맞추고 `python tools/sync_samguk.py --mark-ported`.

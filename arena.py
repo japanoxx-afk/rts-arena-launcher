@@ -1552,7 +1552,8 @@ class ReplayWindow(tk.Toplevel):
 
         foot = tk.Frame(self, bg=C["panel"], padx=20, pady=14)
         foot.pack(fill="x")
-        tk.Label(foot, text="더블클릭하면 게임 화면으로 재생합니다 · 재생 중 1·2·4 배속, Esc → 나가기",
+        tk.Label(foot, text=getattr(module, "replay_hint", None)
+                 or "더블클릭하면 게임 화면으로 재생합니다 · 재생 중 1·2·4 배속, Esc → 나가기",
                  bg=C["panel"], fg=C["dim"], font=font(9)).pack(side="left")
         self.play_btn = FlatButton(foot, text="▶  재생", variant="primary", command=self.play, padx=22)
         self.play_btn.pack(side="right")
@@ -1951,10 +1952,13 @@ def self_test(out_path):
             sync.write_bytes(record)
             result["samguk_patcher"] = "frame=777" in (SG.read_report(sync) or "")
         result["samguk_relay_loader"] = SG.relay_loader().is_file() and SG.LOADER_MARK in SG.relay_loader().read_bytes()
+        from arena_games import samguk_reg, samguk_replay
+        result["samguk_replay"] = (SG.relay_loader().is_file() and samguk_replay.MAGIC in SG.relay_loader().read_bytes()
+                                   and bool(samguk_reg.KEY))      # 리플레이 기록·재생 코드가 불러오기 DLL 에 들어 있다
         result["samguk_server"] = samguk_server.legacy_hash(b"abc").hex() == "7a7af57b99e91bcce6dc75f981fe2255d6c878ab"
         result["ok"] = bool(result["ok"] and result["samguk_source"] and result["samguk_ddraw"] and result["samguk_maps"]
                             and (result["samguk_patcher"] or os.name != "nt") and result["samguk_server"]
-                            and result["samguk_relay_loader"])
+                            and result["samguk_relay_loader"] and result["samguk_replay"])
     except Exception as exc:  # noqa: BLE001
         result["ok"] = False
         result["samguk_error"] = repr(exc)

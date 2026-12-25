@@ -361,7 +361,7 @@ class ModuleRunTest(unittest.TestCase):
         items = self.m.options()
         self.assertEqual({it["type"] for it in items}, {"check", "choice", "action"})
         checks = [it for it in items if it["type"] == "check"]
-        self.assertEqual(len(checks), 8)
+        self.assertEqual(len(checks), 9)                                               # 원본의 확인란 8 + 경기 자동 기록
         for it in checks:                                                              # 확인란을 바꾸면 설정이 바뀐다
             it["set"](not it["value"])
         s = self.m.prefs()
@@ -415,11 +415,12 @@ class ModuleRunTest(unittest.TestCase):
                              ("112.159.73.235", str(E.RELAY_PORT)))
             self.assertTrue(started["env"]["SAMGUK_RELAY_DIR"].endswith(os.sep))
             self.assertEqual(sorted(p.name for p in self.game.iterdir()), [E.GAME_EXE])
-            # 직접 연결로 바꾸면 치운다
+            # 직접 연결로 바꾸면 중계 주소를 넘기지 않는다 (DLL 은 리플레이 기록 때문에 그대로 — 변수가 없으면 중계는 하지 않는다)
             self.m.state["link"] = "direct"
             self.m.launch("play", "1")
-            self.assertFalse((runtime / "wsock32.dll").exists())
+            self.assertTrue((runtime / "wsock32.dll").is_file())
             self.assertNotIn("SAMGUK_RELAY_SERVER", started["env"])
+            self.assertIn("SAMGUK_REPLAY_DIR", started["env"])
             self.m.state["link"] = "relay"
         self.assertTrue(direct)
         self.assertEqual(handle.poll(), 0)
