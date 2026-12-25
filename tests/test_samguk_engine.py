@@ -433,6 +433,9 @@ class ModuleRunTest(unittest.TestCase):
         self.assertEqual(Path(started["args"][0]).name, E.PATCHED_EXE)
         self.assertEqual(Path(started["args"][0]).parent.name, "display")
         self.assertEqual(Path(started["cwd"]).resolve(), self.game.resolve())          # 작업 폴더 = 게임 폴더
+        # 게임 폴더의 DLL(_INMM.dll)을 찾게: 설치형 런처의 DLL 폴더 설정이 자식에게 물려져 작업 폴더를 찾는 길에서 뺀다 (v1.0.58 0xC0000135)
+        self.assertEqual(Path(started["env"]["PATH"].split(os.pathsep)[0]).resolve(), self.game.resolve())
+        self.assertIn("SetDllDirectoryW(None)", Path(E.__file__).read_text(encoding="utf-8"))
         self.assertTrue((Path(started["args"][0]).parent / "ddraw.ini").is_file())
         names = [s["name"] for s in self.m.report_sections()]
         self.assertIn("삼국통일 설치·설정", names)

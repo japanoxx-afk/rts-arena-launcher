@@ -601,6 +601,10 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 - **설치 정보(레지스트리)**: SamKook.exe 는 시작할 때(0x4104E0) HKLM `…\Uninstall\U2D_SAM` 의 CDDir·InstallDirectory·KEY·SN 을 읽고(없으면 '게임을 먼저 설치 하셔야 합니다'),
   InstallDirectory(0x476930)를 자료 폴더로 쓴다. DGGL 이 넣던 것 → `arena_games/samguk_reg.ensure` 가 게임·재생 전에 InstallDirectory = 통합런처의 게임 폴더,
   나머지는 게임 폴더 `DOOGIE\_SamKook.reg` 값으로 (winreg, 32비트 보기; DisplayName 은 넣지 않음; 제품 번호 KEY·SN 은 저장소·기록에 넣지 않는다). 값이 없고 채울 파일도 없으면 실행 전에 알린다.
+- **게임 시작을 눌러도 반응 없음 = 0xC0000135 (v1.0.58, 2026-12-25 사용자 PC `freenet.log`)**: 패치한 실행 파일은 runtime 폴더에 있고 게임 폴더의 `_INMM.dll` 은
+  '작업 폴더에서 찾기'로 불러온다. 설치형 통합런처(PyInstaller)가 부른 SetDllDirectory(_internal) 은 **자식 프로세스에 물려지고 작업 폴더를 DLL 찾는 길에서 뺀다** → DLL 없음.
+  `E.spawn_game`: 띄우는 동안만 `SetDllDirectoryW(None)` (뒤에 되돌림) + 게임 폴더를 PATH 맨 앞에. 바로 끝난 종료 코드는 상태 줄에 알린다 (`EXIT_NOTES`).
+  **실행 파일을 게임 폴더 밖에서 띄우는 새 게임은 같은 처리를 할 것** (개발 PC 의 python 실행·CI 시험에서는 드러나지 않는다).
 - 배경음악: SamKook.exe 도 `_INMM.dll` 을 쓴다 → 게임 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워와 같은 처리, 원본 런처에는 없던 것).
 - 맵: 게임 시작 때·⚙ `맵 다운로드` — GitHub `maps/catalog.tsv` (못 받으면 들어 있는 목록)의 맵을 게임 `Mission` 폴더에 (크기·SHA-256·P32M 확인, 있는 파일은 덮어쓰지 않음).
 - **옮기지 않은 것** (삼국통일): 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),

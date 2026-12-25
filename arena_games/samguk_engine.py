@@ -405,6 +405,8 @@ class Game:
                            "양쪽 PC 의 기록을 [문제 보내기]로 보내 주세요.")
         self.exit_code = self.proc.returncode
         log(f"게임 실행 종료 / 종료 코드 0x{(self.exit_code or 0) & 0xFFFFFFFF:08X}")
+        if (self.exit_code or 0) & 0xFFFFFFFF in EXIT_NOTES:
+            self._tell(EXIT_NOTES[(self.exit_code or 0) & 0xFFFFFFFF])
         if not told and self._check():
             self._tell("게임 상태 또는 통신 이상이 감지되어 안전성 보호로 중단했습니다 (자동 복구된 것은 아닙니다). "
                        "양쪽 PC 의 기록을 [문제 보내기]로 보내 주세요.")
@@ -449,6 +451,42 @@ def prepare(game_dir: Path, s: dict, address: str, area=None, relay=None) -> tup
     return patched, sync_log, profile
 
 
+def spawn_game(patched: Path, game_dir: Path, env: dict):
+    """패치한 실행 파일(runtime 폴더)을 게임 폴더를 작업 폴더로 띄운다.
+
+    게임은 게임 폴더의 DLL(_INMM.dll)을 '작업 폴더에서 찾기'로 불러온다. 그런데 설치형 통합런처(PyInstaller)는 시작할 때
+    SetDllDirectory(_internal) 를 부르고, 그 설정은 **자식 프로세스에 물려지며 작업 폴더를 DLL 찾는 길에서 뺀다** →
+    게임이 DLL 을 못 찾아 창도 없이 0xC0000135 로 끝났다 (v1.0.58, 2026-12-25 사용자 PC 기록). 그래서:
+      - 띄우는 동안만 DLL 폴더 설정을 기본값으로 되돌린다 (게임이 통합런처의 64비트 DLL 을 집지 않게도 된다),
+      - 게임 폴더를 PATH 맨 앞에 둔다 (설정을 되돌리지 못해도 찾게)."""
+    env = dict(env)
+    env["PATH"] = str(game_dir) + os.pathsep + env.get("PATH", "")
+    kernel32 = saved = None
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            buf = ctypes.create_unicode_buffer(32768)
+            kernel32.GetDllDirectoryW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p]
+            kernel32.SetDllDirectoryW.argtypes = [ctypes.c_wchar_p]
+            saved = buf.value if kernel32.GetDllDirectoryW(len(buf), buf) else ""
+            kernel32.SetDllDirectoryW(None)
+        except (OSError, AttributeError) as exc:
+            kernel32 = None
+            log(f"DLL 폴더 설정을 되돌리지 못함: {exc}")
+    try:
+        return subprocess.Popen([str(patched)], cwd=str(game_dir), env=env)
+    finally:
+        if kernel32 is not None and saved:
+            kernel32.SetDllDirectoryW(saved)
+
+
+EXIT_NOTES = {
+    0xC0000135: "게임이 필요한 DLL 을 찾지 못해 바로 끝났습니다 — 게임 폴더의 _inmm.dll, Windows 기능 'DirectPlay'(레거시 구성 요소)를 확인해 주세요.",
+    0xC000007B: "게임이 맞지 않는 DLL 을 불러와 바로 끝났습니다 — [문제 보내기]로 알려 주세요.",
+}
+
+
 def start(game_dir: Path, s: dict, address: str, note=None, area=None, relay=None, record=False, play=None, speed=100,
           after=None) -> Game:
     """게임을 띄운다. record = 경기를 리플레이로 기록, play = 그 리플레이(풀어 놓은 파일)를 재생 (서버·중계 없이)."""
@@ -457,7 +495,7 @@ def start(game_dir: Path, s: dict, address: str, note=None, area=None, relay=Non
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SAMGUK_RELAY_", "SAMGUK_REPLAY_"))}
     env.update(PYINSTALLER_RESET_ENVIRONMENT="1", **relay_env(relay),
                **replay_env(record and not play, play, speed, patch_flags(s)))
-    proc = subprocess.Popen([str(patched)], cwd=str(game_dir), env=env)
+    proc = spawn_game(patched, game_dir, env)
     log(f"게임 시작 PID={proc.pid}" + (f" (리플레이 재생 {Path(play).name}, {speed}%)" if play else " (리플레이 기록)" if record else ""))
     return Game(proc, sync_log, profile, note, relay, after, play)
 
