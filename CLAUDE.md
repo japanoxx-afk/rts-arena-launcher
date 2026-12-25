@@ -605,6 +605,9 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   '작업 폴더에서 찾기'로 불러온다. 설치형 통합런처(PyInstaller)가 부른 SetDllDirectory(_internal) 은 **자식 프로세스에 물려지고 작업 폴더를 DLL 찾는 길에서 뺀다** → DLL 없음.
   `E.spawn_game`: 띄우는 동안만 `SetDllDirectoryW(None)` (뒤에 되돌림) + 게임 폴더를 PATH 맨 앞에. 바로 끝난 종료 코드는 상태 줄에 알린다 (`EXIT_NOTES`).
   **실행 파일을 게임 폴더 밖에서 띄우는 새 게임은 같은 처리를 할 것** (개발 PC 의 python 실행·CI 시험에서는 드러나지 않는다).
+- **뜨자마자 꺼짐 (종료 코드 0, v1.0.59 사용자 PC) → 화면 모드 기본 = 창모드 (2026-12-25 사용자 지시)**: 원본 전체화면에서는 게임이 1~2초 만에 창 없이 끝났고 창모드(cnc-ddraw)는 정상.
+  게임은 화면 준비(0x44AF6B 의 44C9A0)가 실패하면 오류 창 없이 끝난다. `E.DEFAULT_DISPLAY = 1` (원본 런처 기본은 0 — 이것만 다르다), 8초 안에 끝나면 상태 줄에 화면 모드를 바꿔 보라는 안내,
+  `replay.log` 의 `game closed (state, main menu N times, matches N)` 로 어디까지 갔는지 남긴다.
 - 배경음악: SamKook.exe 도 `_INMM.dll` 을 쓴다 → 게임 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워와 같은 처리, 원본 런처에는 없던 것).
 - 맵: 게임 시작 때·⚙ `맵 다운로드` — GitHub `maps/catalog.tsv` (못 받으면 들어 있는 목록)의 맵을 게임 `Mission` 폴더에 (크기·SHA-256·P32M 확인, 있는 파일은 덮어쓰지 않음).
 - **옮기지 않은 것** (삼국통일): 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),

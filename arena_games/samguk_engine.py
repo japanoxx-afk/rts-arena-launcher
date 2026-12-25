@@ -39,7 +39,10 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # [LauncherForm] 화면 모드 (displayMode) 와 확인란 기본값 (LoadSetting 의 둘째 값)
 DISPLAY_MODES = [(0, "원본 전체화면"), (1, "창모드 (최대 1280×720)"), (2, "테두리 없는 전체화면")]
-DEFAULTS = {"display": 0, "wide": True, "reduce_spin": True, "low_latency": True, "select36": False,
+# 화면 모드 기본값만 원본(0 = 원본 전체화면)과 다르다: 요즘 Windows 에서는 게임이 원본 전체화면을 준비하지 못하고 창 없이
+# 끝나는 PC 가 있다 (2026-12-25 사용자 PC — 창모드는 정상). 사용자가 고르면 원본 전체화면도 그대로 쓸 수 있다.
+DEFAULT_DISPLAY = 1
+DEFAULTS = {"display": DEFAULT_DISPLAY, "wide": True, "reduce_spin": True, "low_latency": True, "select36": False,
             "right_rally": True, "timer": True, "rice_rally": True, "observer": False}
 # 설정 → 패치 도우미 옵션 이름 (samguk_patcher/Main.cs)
 PATCH_FLAGS = (("reduce_spin", "spin"), ("low_latency", "latency"), ("select36", "select36"), ("right_rally", "rally"),
@@ -105,9 +108,9 @@ def settings(state: dict) -> dict:
     try:
         s["display"] = int(s["display"])
     except (TypeError, ValueError):
-        s["display"] = 0
+        s["display"] = DEFAULT_DISPLAY
     if s["display"] not in dict(DISPLAY_MODES):
-        s["display"] = 0
+        s["display"] = DEFAULT_DISPLAY
     return s
 
 

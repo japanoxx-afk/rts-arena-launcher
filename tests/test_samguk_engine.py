@@ -87,7 +87,13 @@ class ContractTest(unittest.TestCase):
             m = re.search(r'LoadSetting\("%s","(true|false)"\)' % re.escape(name), text)
             self.assertIsNotNone(m, name)
             self.assertEqual(E.DEFAULTS[key], m.group(1) == "true", key)
-        self.assertIn('LoadSetting("display-mode.txt","0")', text)
+        self.assertIn('LoadSetting("display-mode.txt","0")', text)                     # 원본 기본 = 원본 전체화면
+        self.assertEqual((E.DEFAULT_DISPLAY, E.DEFAULTS["display"]), (1, 1))            # 통합런처 기본 = 창모드 (원본 전체화면이 안 뜨는 PC)
+        from arena_games.samguk import Samguk
+        self.assertEqual(Samguk.default_resolution, "1")
+        self.assertEqual(E.settings({})["display"], 1)
+        self.assertEqual(E.settings({"display": "0"})["display"], 0)                    # 고르면 원본 전체화면도 된다
+        self.assertEqual(E.settings({"display": "x"})["display"], 1)
         self.assertIn('new object[]{"' + '","'.join(label for _, label in E.DISPLAY_MODES) + '"}', text)
         self.assertEqual(set(files) | {"display"}, set(E.DEFAULTS))
         self.assertEqual({key for key, _ in E.PATCH_FLAGS}, set(files) - {"wide"})

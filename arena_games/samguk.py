@@ -25,7 +25,7 @@ class Samguk(GameModule):
     play_actions = [("play", "게임 시작")]
     # 해상도 자리에 원본 런처의 화면 모드 [displayMode]
     resolutions = [("0", "원본 전체화면"), ("1", "창모드 (최대 1280×720)"), ("2", "테두리 없는 전체화면")]
-    default_resolution = "0"
+    default_resolution = "1"                # 창모드 (samguk_engine.DEFAULT_DISPLAY — 원본 전체화면이 안 뜨는 PC 가 있다)
 
     _app = None
     _last = None
