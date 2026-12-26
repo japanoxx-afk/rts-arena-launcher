@@ -21,9 +21,9 @@
   16 비밀번호 변경                              66 00 / 02 비밀번호 다름 / 03 없는 이름
   02 채팅 ([길이 BE 2][종류][글]; 03 = 귓속말)     02 [모양][보낸 사람 21][길이 BE 2][글]
   18 대화방 이동 (이름 20)                       68 02 + 이름 20
-  19 방 만들기 (이름 20 + 비밀번호 21 + 인원)      69 00,  모두에게 75 01 + 방 27바이트
+  19 방 만들기 (이름 20 + 비밀번호 21 + 인원)      69 00,  모두에게 75 01 + 방 27바이트, 1초 뒤 75 00 전체 목록 (1.13)
   20 방 들어가기 (이름 20 + 비밀번호 21 + 방장 IP)  70 00 / 01 가득 참 / 02 비밀번호 다름 / 03 없는 방
-  21 방 나가기·경기 뒤 복귀                       73 00
+  21 방 나가기·경기 뒤 복귀                       73 00  (조금 뒤 76 · 75 전체를 다시 — 1.13)
   22 경기 중 신호 (경기 화면에서 2초마다)
   23 경기 결과 ([01 승 | 02 패 | 03 무효][점수 BE 4])
   27·28·29 방·대화방·사용자 목록 다시 요청         75 · 74 · 76
@@ -59,7 +59,7 @@ import struct
 import time
 from pathlib import Path
 
-VERSION = "1.12"
+VERSION = "1.13"
 LOG = logging.getLogger("mmyth")
 LOBBY_PORT = 6114
 RELAY_PORT = 6116
@@ -336,6 +336,7 @@ class Lobby:
         self.started = time.time()
         self.fails = {}                          # IP -> 비밀번호를 틀린 시각들 (맞히기 막기)
         self.signups = {}                        # IP -> 계정을 만든 시각들 (계정 무더기 만들기 막기)
+        self._refresh_due = False                # 방 목록 전체를 곧 다시 보낼 예정
 
     def _recent(self, book, ip, window):
         now = time.monotonic()
@@ -403,12 +404,56 @@ class Lobby:
         """채팅 연결이 따로 있으면 그쪽으로, 없으면 로비 연결로."""
         return [s.peer if (s.peer and s.peer.chat_socket) else s for s in self.members(room)]
 
+    # ── 방 목록 다시 보내기 (1.13) ─────────────────────
+    # 게임(MMyth.exe 0x4A0DB0)은 방 하나의 변화(75 01 추가 · 02 삭제)를 '목록을 이미 받았다'는 표시가 있을 때만 받아들이고,
+    # 추가는 **방장 주소가 같은 줄을 덮어쓴다** (같은 공유기 뒤의 두 방은 하나만 보인다). 또 경기·방에서 돌아오는 화면은
+    # 목록을 스스로 비운다. 그래서 '방을 만들었는데 다른 사람 화면에 안 보인다'가 생길 수 있었다 (2026-12-26 사용자 리포트).
+    # 전체 목록(75 00)은 언제나 받아들이고 고른 줄도 지켜 주므로, 변화가 있으면 조금 뒤 전체를 다시 보내고,
+    # 방이 있는 동안에는 REFRESH_EVERY 초마다, 로비로 돌아온 사람에게는 REFRESH_AFTER 뒤에 또 보낸다.
+    REFRESH_SOON = 1.0
+    REFRESH_AFTER = (1.5, 5.0)
+    REFRESH_EVERY = 15.0
+
+    @staticmethod
+    def _later(delay, fn, *args):
+        try:
+            asyncio.get_running_loop().call_later(delay, fn, *args)
+        except RuntimeError:                      # 이벤트 루프 밖 (시험에서 직접 부를 때)
+            pass
+
+    def refresh(self, s, users=False, token=None):
+        """그 사람에게 방 목록 전체(와 사용자 목록)를 다시 보낸다 — 로비에 있고 방 안이 아닐 때만."""
+        if s not in self.sessions or not (s.in_lobby and s.authed) or s.game is not None:
+            return
+        if token is not None and getattr(s, "refresh_token", None) is not token:
+            return                                # 그 뒤에 또 돌아왔다: 나중 것만 보낸다
+        if users:
+            s.send(0x76, self.user_list(s))
+        s.send(0x75, self.game_list())
+        s.send(0x08, self.counts())
+
+    def refresh_all(self):
+        self._refresh_due = False
+        for s in self.members():
+            self.refresh(s)
+
+    def games_changed(self):
+        if not self._refresh_due:
+            self._refresh_due = True
+            self._later(self.REFRESH_SOON, self.refresh_all)
+
+    def refresh_returned(self, s):
+        s.refresh_token = token = object()
+        for delay in self.REFRESH_AFTER:
+            self._later(delay, self.refresh, s, True, token)
+
     # ── 방 ───────────────────────────────────────────
     def close_game(self, game):
         if self.games.get(game.name.lower()) is game:
             del self.games[game.name.lower()]
             self.broadcast(0x75, b"\x02" + game.entry())
             self.count_changed()
+            self.games_changed()
             LOG.info("ROOM closed %s", game.name)
         for m in game.members:
             m.game = None
@@ -427,6 +472,7 @@ class Lobby:
         """방 상태가 바뀌었다 — 게임은 '삭제 뒤 추가'로 받아야 목록의 칸을 옮긴다."""
         self.broadcast(0x75, b"\x02" + game.entry_as(0))
         self.broadcast(0x75, b"\x01" + game.entry())
+        self.games_changed()
 
     # ── 연결 ─────────────────────────────────────────
     @staticmethod
@@ -647,9 +693,12 @@ class Lobby:
         s.send(0x69, b"\0")
         self.broadcast(0x75, b"\x01" + game.entry(), exclude=s)
         self.count_changed()
+        self.games_changed()
         if getattr(self, "relay", None):
             asyncio.get_running_loop().create_task(self._check_host_relay(game))
-        LOG.info("ROOM created %s by %s (%s) max=%d", name, s.name, s.ip, game.capacity)
+        seen = [m.name for m in self.members() if m is not s and m.game is None]
+        LOG.info("ROOM created %s by %s (%s) max=%d — 로비에서 보는 사람 %d명%s", name, s.name, s.ip, game.capacity,
+                 len(seen), (": " + ", ".join(seen[:12])) if seen else "")
 
     RELAY_CHECK = 8.0
     NOTICE = "안내"
@@ -712,6 +761,7 @@ class Lobby:
             s.send(0x08, self.counts())
             LOG.info("ROOM %s: %s 나감 (%s)", was.name, s.name, "방장 — 방 닫힘" if was.host is s else "참가자")
         s.send(0x73, b"\0")
+        self.refresh_returned(s)                  # 돌아온 화면이 목록을 비운 뒤에도 다시 채워지게
         note, s.pending_notice = getattr(s, "pending_notice", None), None
         if note:
             self.notice(s, note)
@@ -723,6 +773,7 @@ class Lobby:
         s.send(0x75, self.game_list())
         s.send(0x08, self.counts())
         s.send(0x73, b"\0")
+        self.refresh_returned(s)
 
     def playing(self, s, data):
         """22: 경기 화면에 들어가 있는 동안 2초마다 온다 → 방을 '경기 중'으로."""
@@ -1051,9 +1102,17 @@ async def serve(host, data_dir, lobby_port=LOBBY_PORT, http_port=6113, ready=Non
              ports["http"], ports["relay"])
     if ready is not None:
         ready(ports, lobby)
+
+    async def keep_lists_fresh():                # 방이 있는 동안 로비 사람들의 방 목록을 주기적으로 맞춘다
+        while True:
+            await asyncio.sleep(lobby.REFRESH_EVERY)
+            if lobby.games:
+                lobby.refresh_all()
+    fresh = asyncio.get_running_loop().create_task(keep_lists_fresh())
     try:
         await asyncio.Future()
     finally:
+        fresh.cancel()
         for srv in servers:
             srv.close()
         if relay_udp is not None:

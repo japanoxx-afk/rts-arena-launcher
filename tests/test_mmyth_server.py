@@ -343,6 +343,54 @@ class LobbyTest(unittest.TestCase):
         rec = {srv.text(users[4 + i:25 + i]): struct.unpack(">HH", users[34 + i:38 + i]) for i in range(0, len(users) - 4, 50)}
         self.assertEqual((rec["alpha"], rec["bravo"]), ((1, 0), (0, 1)))
 
+    def rooms_in(self, packets):
+        """받은 패킷들 가운데 전체 방 목록(75 00)들: [방 이름들, …]."""
+        out = []
+        for d in packets:
+            if d[0] == 0x75 and d[1] == 0:
+                body = d[4:4 + struct.unpack(">H", d[2:4])[0]]
+                out.append([srv.text(body[i:i + 20]) for i in range(0, len(body), srv.GAME_ENTRY)])
+        return out
+
+    def test_whole_room_list_follows_every_change(self):
+        """방 하나의 변화(75 01·02)를 놓친 게임도 볼 수 있게 조금 뒤 전체 목록(75 00)이 따라온다 (1.13)."""
+        lobby = self.srv.lobby
+        lobby.REFRESH_SOON, lobby.REFRESH_AFTER = 0.15, (0.2, 0.5)
+        a, b, c = self.game(), self.game(), self.game()
+        a.signup_login("alpha"), b.signup_login("bravo"), c.signup_login("charlie")
+        a.drain(), b.drain(), c.drain()
+        a.send(0x19, srv.field("같이 해요", 21)[:20] + srv.field("", 21) + bytes([4]))
+        self.assertEqual(a.expect(0x69), bytes([0x69, 0]))
+        got = b.drain(0.6)
+        self.assertTrue(any(d[0] == 0x75 and d[1] == 1 for d in got))          # 바로: 방 하나 추가
+        self.assertEqual(self.rooms_in(got), [["같이 해요"]])                   # 조금 뒤: 전체 목록 (한 번)
+        self.assertEqual(self.rooms_in(a.drain(0.1)), [])                      # 방 안에 있는 사람에게는 보내지 않는다
+        # 방에 들어갔다 나온 사람: 73 뒤에 사용자 목록·방 목록이 다시 온다 (돌아오는 화면이 목록을 비운다)
+        b.send(0x20, srv.field("같이 해요", 21)[:20] + srv.field("", 21) + bytes(4))
+        self.assertEqual(b.expect(0x70), bytes([0x70, 0]))
+        b.drain(0.1)
+        b.send(0x21)
+        b.expect(0x73)
+        later = b.drain(0.9)
+        self.assertEqual(self.rooms_in(later), [["같이 해요"], ["같이 해요"]])
+        self.assertEqual(len([d for d in later if d[0] == 0x76 and d[1] == 0]), 2)
+        # 방이 이미 닫혀 서버가 그 사람을 방 밖으로 본 뒤에 온 21 에도 (1.12 까지는 73 만 보냈다)
+        c.send(0x21)
+        c.expect(0x73)
+        self.assertEqual(self.rooms_in(c.drain(0.9)), [["같이 해요"], ["같이 해요"]])
+        # 방이 닫히면 빈 목록
+        a.send(0x21)
+        a.expect(0x73)
+        self.assertEqual(self.rooms_in(b.drain(0.5))[-1], [])
+        # 방이 있는 동안에는 주기적으로도 맞춘다
+        time.sleep(0.1)
+        a.drain(1.0)
+        a.send(0x19, srv.field("둘째 방", 21)[:20] + srv.field("", 21) + bytes([2]))
+        a.expect(0x69)
+        # 주기(REFRESH_EVERY)는 serve 의 반복 작업이 부른다 → 여기서는 같은 함수를 직접 한 번 돌린다
+        self.srv.loop.call_soon_threadsafe(lobby.refresh_all)
+        self.assertIn(["둘째 방"], self.rooms_in(c.drain(0.6)))
+
     def test_void_and_solo_games_are_not_recorded(self):
         a, b = self.game(), self.game()
         a.signup_login("alpha")
