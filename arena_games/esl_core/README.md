@@ -20,6 +20,8 @@
 
 **와이드 화면 (1024×600)**(기본 꺼짐): 게임의 화면 모드 표(`0x464B68`)에서 800×600 모드를 1024×600으로 바꿔 실행하고, 메인 메뉴 뒤 주입되는 DLL이 832폭으로 고정된 지형 버퍼(`0xBA3D30`)를 1024폭으로 옮기고, 하단 패널을 가운데로 옮겨 양쪽에 지형이 보이게 합니다(`native/esl_wide.c`). 패널 클릭 판정도 함께 옮깁니다. 창 비율은 게임에 내장된 DxWnd의 ADAPTIVERATIO로 맞춥니다. 1024×576은 800×600 전체 그림이 넘쳐 게임이 종료되어 쓰지 않습니다.
 
+**800×600을 16:9로 늘리기**(기본 꺼짐): 게임은 800×600으로 실행하고, 내장된 DxWnd가 그 그림을 16:9로 늘립니다. DxWnd의 비율 유지(KEEPASPECTRATIO)는 켜 둔 채 ADAPTIVERATIO를 끄고 `dxwnd.ini`의 `sizx:sizy`를 16:9로 적으면 전체 화면과 창모드 모두 그 비율을 따릅니다(`src/WindowMode.cs`). 게임 코드와 마우스 판정은 건드리지 않습니다.
+
 **창모드**(기본 꺼짐): 게임에 내장된 DxWnd의 `dxwnd.ini`에서 이 게임 대상의 창 위치·크기·테두리 값을 바꿉니다(`src/WindowMode.cs`). 원래 값은 `dxwnd.ini.esl-window`에 적어 두었다가 전체 화면으로 되돌릴 때 복원합니다.
 
 ### 메뉴 버튼 구현
@@ -76,5 +78,7 @@ Windows의 .NET Framework 4.x 컴파일러(`csc.exe`)만 필요합니다.
 ```powershell
 ./scripts/build.ps1
 ```
+
+런처 아이콘은 `assets/launcher.ico`(16~256px)이고, 큰 원본 그림은 `assets/launcher.png`입니다. 빌드 때 실행 파일 아이콘과 내장 리소스로 함께 들어갑니다.
 
 결과는 `dist/`에 생성됩니다. `src/AppInfo.cs`의 `Version`을 올려 `main`에 push하면 GitHub Actions가 빌드 후 `v<Version>` 릴리스에 `ESLLauncher.exe`와 `.sha256`을 올리고, 실행 중인 런처들이 다음 시작 때 업데이트합니다.

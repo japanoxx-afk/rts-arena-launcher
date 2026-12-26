@@ -133,7 +133,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(E.DEFAULTS["match_server"], m.group(2))
         self.assertIn('lstrcmpA(choice, "chungmugong")', (CORE / "native" / "esl_net.c").read_text(encoding="utf-8"))
         for cs_name, ours in (("RecordReplays", "record"), ("SkipIntro", "skip_intro"), ("ReplaySpeed", "replay_speed"),
-                              ("WideScreen", "wide"), ("Windowed", "windowed"), ("WindowScale", "window_scale"),
+                              ("WideScreen", "wide"), ("Stretch", "stretch"), ("Windowed", "windowed"), ("WindowScale", "window_scale"),
                               ("LockMouse", "lock_mouse"), ("HeroProfile", "hero_profile")):
             m = re.search(rf"\b{cs_name}\s*=\s*(\w+)", s)
             self.assertIsNotNone(m, cs_name)
@@ -236,8 +236,9 @@ class WindowModeTest(unittest.TestCase):
             self.assertIn(f"flagg0={1207959560 & ~8}", t)
             self.assertIn(f"flagi0={138412036 & ~0x8000}", t)
             self.assertIn(f"flag0={134217762 | 4}", t)
+            self.assertIn("flagp0=2048", t)
             E.apply_window_mode(d, dict(s, windowed=False), area=(1920, 1040))
-            self.assertEqual(ini.read_bytes(), self.INI.encode("cp949"))
+            self.assertEqual(ini.read_bytes(), self.INI.replace("flagp0=0", "flagp0=2048").encode("cp949"))
             self.assertFalse((d / "dxwnd" / "dxwnd.ini.esl-window").exists())
             E.prepare_dxwnd(d)
             self.assertIn("flagp0=2048", ini.read_text(encoding="cp949"))
@@ -247,6 +248,37 @@ class WindowModeTest(unittest.TestCase):
         self.assertLessEqual(w, 1366 - 20)
         self.assertLessEqual(h, 728 - 44)
         self.assertEqual(E.client_size(dict(E.DEFAULTS, wide=True, window_scale=100), area=(4000, 3000)), (1024, 600))
+
+    def test_stretch_16_9(self):
+        src = cs("WindowMode.cs")
+        self.assertIn("Math.Round(600*percent/900.0); return new Size(n*16,n*9)", src)
+        self.assertIn('v["coord"]=3; v["sizx"]=1600; v["sizy"]=900;', src)
+        for scale in E.SCALES:
+            for area in ((4000, 3000), (1366, 728)):
+                w, h = E.client_size(dict(E.DEFAULTS, stretch=True, window_scale=scale), area=area)
+                self.assertEqual(w * 9, h * 16)
+        self.assertEqual(E.client_size(dict(E.DEFAULTS, stretch=True), area=(4000, 3000)), (1600, 900))
+        d = Path(tempfile.mkdtemp())
+        (d / "dxwnd").mkdir()
+        ini = d / "dxwnd" / "dxwnd.ini"
+        ini.write_bytes(self.INI.encode("cp949"))
+
+        def value(key):
+            return int(E._find(ini.read_text(encoding="cp949"), key, "0").group(1))
+
+        s = dict(E.DEFAULTS, stretch=True)
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(d / "la")}), mock.patch.object(E, "_ansi", return_value="cp949"):
+            E.apply_window_mode(d, s, area=(1920, 1040))                         # 전체 화면
+            self.assertEqual((value("coord"), value("sizx"), value("sizy"), value("flagp")), (3, 1600, 900, 0))
+            self.assertEqual(value("flagg") & 0x18, 0x18)
+            E.apply_window_mode(d, dict(s, windowed=True), area=(1920, 1040))    # 창모드
+            self.assertEqual((value("coord"), value("sizx"), value("sizy"), value("flagg") & 0x18), (1, 1600, 900, 0x10))
+            E.apply_window_mode(d, dict(s, stretch=False, wide=True), area=(1920, 1040))
+            self.assertEqual((value("coord"), value("sizx"), value("flagp")), (0, 800, 0x800))
+            E.apply_window_mode(d, s, area=(1920, 1040))
+            E.apply_window_mode(d, dict(E.DEFAULTS), area=(1920, 1040))          # 기본으로 되돌리기 (ADAPTIVERATIO 는 남아도 4:3)
+            self.assertEqual(ini.read_text(encoding="cp949").replace("flagp0=2048", "flagp0=0"), self.INI.replace("\r\n", "\n"))
+            self.assertFalse((d / "dxwnd" / "dxwnd.ini.esl-window").exists())
 
 
 class LoaderTest(unittest.TestCase):
@@ -332,6 +364,11 @@ class ModuleRunTest(unittest.TestCase):
         with mock.patch.object(E, "engine_source", return_value=dll), mock.patch.object(E, "loader_path", return_value=loader), \
                 mock.patch.object(E.subprocess, "Popen", popen), mock.patch.object(E, "game_held", return_value=False), \
                 mock.patch.object(self.m, "_directplay_warning"), mock.patch.object(E, "listen_open_replays"):
+            self.m.state["resolution"] = "stretch"
+            self.assertTrue(self.m.prefs()["stretch"])
+            self.assertFalse(self.m.prefs()["wide"])
+            self.assertIn("stretch", dict(self.m.resolutions))
+            self.m.state["resolution"] = "wide"
             handle, ok = self.m.launch("play", "wide")
             self.assertTrue(ok)
             self.assertEqual(handle.pid, 4242)

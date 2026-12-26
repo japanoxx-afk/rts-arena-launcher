@@ -26,7 +26,7 @@ class JoseonEsl(GameModule):
     server_key = "esl"                     # rtsarena /esl/ · /api/esl/replays · ESL_ONLINE_URL(:6119)
     default_server_ip = "akansas.synology.me"
     play_actions = [("play", "게임 시작")]
-    resolutions = [("800", "800×600"), ("wide", "1024×600 (와이드)")]
+    resolutions = [("800", "800×600 (4:3)"), ("stretch", "800×600 (16:9로 늘리기)"), ("wide", "1024×600 (와이드)")]
     default_resolution = "800"
     plays_in_running_game = True           # 게임이 켜져 있으면 재생 요청을 게임에 보낸다 [GameSession.RequestPlay]
 
@@ -49,7 +49,8 @@ class JoseonEsl(GameModule):
         from . import esl_engine as E
         s = dict(E.DEFAULTS)
         s.update({k: v for k, v in self.state.items() if k in E.DEFAULTS})
-        s["wide"] = self.state.get("resolution", self.default_resolution) == "wide"
+        res = self.state.get("resolution", self.default_resolution)
+        s["wide"], s["stretch"] = res == "wide", res == "stretch"
         return s
 
     def _set(self, key, value):

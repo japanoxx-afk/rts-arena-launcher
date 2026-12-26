@@ -41,7 +41,7 @@ SPEEDS = (100, 200, 400, 800)          # 리플레이 시작 배속(%)
 SCALES = (100, 150, 200, 250, 300)     # 창 크기(%)
 
 # [Settings] 기본값
-DEFAULTS = {"record": True, "skip_intro": True, "replay_speed": 100, "wide": False, "windowed": False,
+DEFAULTS = {"record": True, "skip_intro": True, "replay_speed": 100, "wide": False, "stretch": False, "windowed": False,
             "window_scale": 150, "lock_mouse": True, "hero_profile": True,
             "match_server": "chungmugong"}
 MATCH_SERVERS = ("chungmugong", "rtsarena")      # [Settings.Chungmugong·RtsArena] 인터넷 대전(HQNET) 서버
@@ -376,8 +376,9 @@ def _find(text, key, id_):
     return re.search(r"(?im)^" + key + id_ + r"=(-?\d+)", text)
 
 
-def prepare_dxwnd(game_dir):
-    """[WideScreen.PrepareDxWnd] 게임 대상에 ADAPTIVERATIO(flagp 0x800) — 창 비율이 게임 화면 크기를 따른다."""
+def prepare_dxwnd(game_dir, on=True):
+    """[WideScreen.PrepareDxWnd] 게임 대상에 ADAPTIVERATIO(flagp 0x800) — 창 비율이 게임 화면 크기를 따른다.
+    끄면(on=False, 16:9 늘리기) dxwnd.ini 의 sizx:sizy 를 따른다."""
     ini = Path(game_dir) / "dxwnd" / "dxwnd.ini"
     try:
         if not ini.is_file():
@@ -392,9 +393,10 @@ def prepare_dxwnd(game_dir):
             if not f:
                 continue
             v = int(f.group(1))
-            if v & ADAPTIVE_RATIO:
+            nv = v | ADAPTIVE_RATIO if on else v & ~ADAPTIVE_RATIO
+            if nv == v:
                 continue
-            text = text[:f.start(1)] + str(v | ADAPTIVE_RATIO) + text[f.end(1):]
+            text = text[:f.start(1)] + str(nv) + text[f.end(1):]
             changed = True
         if not changed:
             return
@@ -402,7 +404,7 @@ def prepare_dxwnd(game_dir):
         if not backup.exists():
             shutil.copyfile(ini, backup)
         _write_ini(ini, text)
-        log("DxWnd 창 비율을 게임 화면에 맞추도록 설정했습니다 (원본: dxwnd.ini.esl-backup).")
+        log(f"DxWnd 창 비율을 {'게임 화면' if on else '16:9'}에 맞추도록 설정했습니다 (원본: dxwnd.ini.esl-backup).")
     except (OSError, ValueError) as exc:
         log(f"DxWnd 설정 실패: {exc}")
 
@@ -418,26 +420,38 @@ def work_area() -> tuple:
     return 1920, 1040
 
 
+def stretched(s: dict) -> bool:
+    """[WindowMode.Stretched] 800×600 화면을 16:9 로 늘려 표시 (와이드가 먼저)."""
+    return bool(s.get("stretch")) and not s.get("wide")
+
+
 def client_size(s: dict, area=None) -> tuple:
-    """[WindowMode.ClientSize] 고른 배율, 모니터보다 크면 작업 영역에 맞춰 줄임."""
-    w, h = (WIDE_W if s.get("wide") else 800), 600
+    """[WindowMode.ClientSize] 고른 배율, 모니터보다 크면 작업 영역에 맞춰 줄임. 늘리기는 16 과 9 의 배수로 정확히 16:9."""
     aw, ah = area or work_area()
-    k = max(50, min(400, int(s.get("window_scale", 150)))) / 100.0
-    k = min(k, min((aw - 20) / w, (ah - 44) / h))
+    scale = max(50, min(400, int(s.get("window_scale", 150))))
+    if stretched(s):
+        n = min(round(600 * scale / 900), (aw - 20) // 16, (ah - 44) // 9)
+        return n * 16, n * 9
+    w, h = (WIDE_W if s.get("wide") else 800), 600
+    k = min(scale / 100.0, min((aw - 20) / w, (ah - 44) / h))
     return int(w * k), int(h * k)
 
 
 def apply_window_mode(game_dir, s: dict, area=None):
-    """[WindowMode.Apply] dxwnd.ini 의 게임 대상 창 위치·크기·테두리. 원래 값은 dxwnd.ini.esl-window 에 두고 끄면 되돌린다."""
+    """[WindowMode.Apply] dxwnd.ini 의 게임 대상 창 위치·크기·테두리. 원래 값은 dxwnd.ini.esl-window 에 두고 끄면 되돌린다.
+    16:9 늘리기: 게임은 800×600 그대로, DxWnd 가 sizx:sizy(16:9) 비율로 늘린다."""
     ini = Path(game_dir) / "dxwnd" / "dxwnd.ini"
     saved = Path(str(ini) + ".esl-window")
-    windowed = bool(s.get("windowed"))
+    windowed, stretch = bool(s.get("windowed")), stretched(s)
+    custom = windowed or stretch
+    if custom or s.get("wide") or saved.exists():
+        prepare_dxwnd(game_dir, not stretch)
     try:
         if not ini.is_file():
-            if windowed:
+            if custom:
                 log("창모드: dxwnd.ini가 없어 적용하지 못했습니다.")
             return
-        if not windowed and not saved.exists():
+        if not custom and not saved.exists():
             return
         text = _read_ini(ini)
         before, id_ = text, _target_id(text)
@@ -451,7 +465,7 @@ def apply_window_mode(game_dir, s: dict, area=None):
                 if k in WINDOW_KEYS and re.fullmatch(r"-?\d+", v.strip() or "x"):
                     original[k] = int(v)
         if len(original) != len(WINDOW_KEYS):
-            if not windowed:
+            if not custom:
                 log("창모드: 저장해 둔 원래 설정을 읽지 못해 그대로 둡니다.")
                 return
             original = {}
@@ -470,13 +484,18 @@ def apply_window_mode(game_dir, s: dict, area=None):
             v["flagi"] &= ~0x8000
             v["flag"] = v["flag"] | 0x4 if s.get("lock_mouse", True) else v["flag"] & ~0x4
             log(f"창모드 {w}x{h}")
+        if stretch:
+            v["flagg"] |= 0x10                             # 비율 유지
+            if not windowed:
+                v.update(coord=3, sizx=1600, sizy=900)     # 전체 화면에서는 비율만 쓰인다
+            log("800x600 화면을 16:9로 늘림")
         for k in WINDOW_KEYS:
             m = _find(text, k, id_)
             if m:
                 text = text[:m.start(1)] + str(v[k]) + text[m.end(1):]
         if text != before:
             _write_ini(ini, text)
-        if not windowed:
+        if not custom:
             saved.unlink()
             log("전체 화면 설정으로 되돌렸습니다.")
     except (OSError, ValueError) as exc:
@@ -661,8 +680,6 @@ def start(game_dir, s: dict, play_replay=None, version="") -> Game:
     if not exe.is_file():
         raise EslError(f"{GAME_EXE} 를 찾지 못했습니다: {game_dir}")
     replay_folder().mkdir(parents=True, exist_ok=True)
-    if s.get("wide") or s.get("windowed"):
-        prepare_dxwnd(game_dir)
     apply_window_mode(game_dir, s)
     engine = engine_copy()
     install_loader(game_dir)
@@ -911,7 +928,7 @@ def sync_text(info: dict) -> str:
 
 def sync_report(game_dir, prefs: dict, limit=10) -> str:
     """에러리포트 '대전 동기 확인': 지금 화면 설정, 최근 네트워크 경기마다 화면 크기·동기 결과, 게임 안 DLL 의 sync 줄."""
-    text = [f"지금 설정: 화면 {'1024x600 (와이드)' if prefs.get('wide') else '800x600'}, "
+    text = [f"지금 설정: 화면 {'1024x600 (와이드)' if prefs.get('wide') else '800x600 (16:9 늘리기)' if prefs.get('stretch') else '800x600'}, "
             f"장수 프로필 {'켬' if prefs.get('hero_profile', True) else '끔'}, 대전 서버 {prefs.get('match_server', '?')}",
             "게임은 턴마다 난수 상태 4비트를 서로 비교한다 (다르면 '컴퓨터 간의 동기가 끊어졌습니다'). 아래는 그 검사의 기록이다.",
             "최근 네트워크 경기 (리플레이 기록 정보):"]

@@ -62,7 +62,6 @@ namespace Esl {
             Environment.SetEnvironmentVariable("ESL_GAME_SHA256",sha);
             Environment.SetEnvironmentVariable("ESL_REPLAY_PLAY",playReplay);
             Directory.CreateDirectory(ReplayLibrary.UserFolder);
-            if(wide||settings.Windowed)WideScreen.PrepareDxWnd(gameFolder);
             WindowMode.Apply(gameFolder,settings);
             // 게임 중 Alt+Enter로 전체 화면에서 창으로 바꿀 때 쓸 창 크기 (native/esl_window.c)
             var size=WindowMode.ClientSize(settings);

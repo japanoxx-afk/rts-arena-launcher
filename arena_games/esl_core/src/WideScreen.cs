@@ -33,8 +33,9 @@ namespace Esl {
 
         // 게임에 내장된 DxWnd는 창을 4:3으로 고정합니다(KEEPASPECTRATIO). 같은 대상에 ADAPTIVERATIO(flagp 0x800)를 켜면
         // 창 비율이 게임 화면 크기를 따라갑니다. 800×600일 때는 그대로 4:3이라 켜 두어도 원래 화면과 같습니다.
+        // 800×600을 16:9로 늘릴 때(on=false)는 끕니다. 그러면 창 비율이 dxwnd.ini의 sizx:sizy를 따릅니다.
         const int AdaptiveRatio=0x800;
-        public static void PrepareDxWnd(string gameFolder) {
+        public static void PrepareDxWnd(string gameFolder,bool on) {
             string ini=Path.Combine(gameFolder,"dxwnd","dxwnd.ini");
             try {
                 if(!File.Exists(ini))return;
@@ -48,8 +49,8 @@ namespace Esl {
                     var f=Regex.Match(text,@"(?im)^flagp"+id+@"=(-?\d+)");
                     if(!f.Success)continue;
                     long v=long.Parse(f.Groups[1].Value);
-                    if((v&AdaptiveRatio)!=0)continue;
-                    long nv=v|AdaptiveRatio;
+                    long nv=on?v|AdaptiveRatio:v&~(long)AdaptiveRatio;
+                    if(nv==v)continue;
                     text=text.Substring(0,f.Groups[1].Index)+nv+text.Substring(f.Groups[1].Index+f.Groups[1].Length);
                     changed=true;
                 }
@@ -57,7 +58,7 @@ namespace Esl {
                 string backup=ini+".esl-backup";
                 if(!File.Exists(backup))File.Copy(ini,backup);
                 File.WriteAllText(ini,text,enc);
-                Log.Write("DxWnd 창 비율을 게임 화면에 맞추도록 설정했습니다 (원본: dxwnd.ini.esl-backup).");
+                Log.Write("DxWnd 창 비율을 "+(on?"게임 화면":"16:9")+"에 맞추도록 설정했습니다 (원본: dxwnd.ini.esl-backup).");
             } catch(Exception ex) { Log.Write("DxWnd 설정 실패: "+ex.Message); }
         }
 

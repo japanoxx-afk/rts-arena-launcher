@@ -92,7 +92,7 @@ namespace Esl {
         public LauncherContext(Settings settings,string replay) {
             this.settings=settings; Current=this;
             ui.CreateControl();
-            main=new LauncherForm(settings);
+            main=new LauncherForm(settings); var icon=AppInfo.LoadIcon(); if(icon!=null)main.Icon=icon;
             main.StartRequested+=()=>StartGame(null);
             main.ReplaysRequested+=()=>ShowReplays(null);
             main.FolderRequested+=()=>ChooseFolder();
@@ -110,22 +110,17 @@ namespace Esl {
             menu.Items.Add("에러리포트 보내기",null,delegate { ShowMain(); ShowReport(null); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("런처 종료",null,delegate { ExitThread(); });
-            tray.ContextMenuStrip=menu; tray.Text="ESL 런처 "+AppInfo.Version; tray.Icon=SystemIcons.Application; tray.Visible=true;
+            tray.ContextMenuStrip=menu; tray.Text="ESL 런처 "+AppInfo.Version; tray.Icon=AppInfo.LoadIcon(SystemInformation.SmallIconSize)??SystemIcons.Application; tray.Visible=true;
             tray.DoubleClick+=delegate { ShowMain(); };
             ReplayEngine.Launch=PlayReplay;
             OpenRequest.Listen(p=>ui.BeginInvoke((Action)(()=>{ if(p==null)ShowMain(); else ShowReplays(p); })));
 
-            gameFolder=GameLocator.Find(settings); main.SetFolder(gameFolder); UseGameIcon();
+            gameFolder=GameLocator.Find(settings); main.SetFolder(gameFolder);
             ShowMain();
             if(replay!=null)ShowReplays(replay);
             ui.BeginInvoke((Action)FirstRun);
             ArenaUpload.StatusChanged+=s=>{ try { ui.BeginInvoke((Action)(()=>Status(s))); } catch {} };
             ArenaUpload.Start(()=>ReplayLibrary.UserFolder,null); // 전적 사이트 자동 업로드: 런처가 떠 있는 동안 30초마다 리플레이 폴더를 살핍니다
-        }
-
-        void UseGameIcon() {
-            if(gameFolder==null)return;
-            try { tray.Icon=main.Icon=Icon.ExtractAssociatedIcon(Path.Combine(gameFolder,AppInfo.GameExe)); } catch {}
         }
 
         void Status(string s) { if(String.IsNullOrEmpty(s))return; Log.Write(s); if(!main.IsDisposed)main.SetStatus(s); }
@@ -168,7 +163,7 @@ namespace Esl {
             } finally { gettingGame=false; }
         }
 
-        void SetGameFolder(string folder) { gameFolder=Path.GetFullPath(folder); settings.GameFolder=gameFolder; settings.Save(); main.SetFolder(gameFolder); UseGameIcon(); }
+        void SetGameFolder(string folder) { gameFolder=Path.GetFullPath(folder); settings.GameFolder=gameFolder; settings.Save(); main.SetFolder(gameFolder); }
 
         bool ChooseFolder() {
             using(var dlg=new FolderBrowserDialog{Description=AppInfo.GameExe+"가 있는 게임 폴더를 선택하세요.",ShowNewFolderButton=false}) {
@@ -274,7 +269,7 @@ namespace Esl {
 
         void ShowReplays(string select) {
             if(replays==null||replays.IsDisposed) {
-                replays=new ReplayListForm(()=>gameFolder,select); replays.SettingsRequested+=ShowMain;
+                replays=new ReplayListForm(()=>gameFolder,select); if(main.Icon!=null)replays.Icon=main.Icon; replays.SettingsRequested+=ShowMain;
             }
             else if(select!=null)replays.SelectFile(select);
             bool overGame=GameRunning;

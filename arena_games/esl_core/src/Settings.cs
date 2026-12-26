@@ -14,6 +14,7 @@ namespace Esl {
         public bool HeroProfile=true; // 게임 화면 왼쪽 위의 장수 초상화
         public int ReplaySpeed=100;   // 리플레이 시작 배속(%)
         public bool WideScreen=false; // 1024×600 와이드 화면
+        public bool Stretch=false;    // 800×600 화면을 16:9로 늘려 표시 (WideScreen이 켜져 있으면 무시)
         public bool Windowed=false;   // 창모드
         public int WindowScale=150;   // 창 크기(%): 게임 화면의 몇 배로 띄울지
         public bool LockMouse=true;   // 창모드에서 마우스를 창 안에 가둠(화면 끝 스크롤이 쉬움)

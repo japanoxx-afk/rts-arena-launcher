@@ -490,7 +490,7 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 |---|---|
 | `arena_games/esl_core/` | esl 복사본 (`tools/sync_esl.py`, **직접 고치지 않음**). src/ = C# 원본, native/ = 게임 안 DLL C 소스·build.cmd, PATCHNOTES.md. `UPSTREAM.json` = 원본 커밋·버전·해시·`ported`(이식 기준 C# 해시) |
 | `arena_games/esl_engine.py` | **C# 이식**: 리플레이 파일(ReplayFile — ESLRPL01·섹션·맵 이름·플레이어 표), 목록(ReplayLibrary — %LOCALAPPDATA%\ESL\Replays + 게임 폴더 Replays), 재생 확인(같은 exe SHA-256), 업로드 판정(ArenaUpload.Inspect — net=1·사람 둘), DxWnd 창모드·와이드(WindowMode·WideScreen.PrepareDxWnd), 게임 환경 변수(GameSession.Start), 실행 중 게임에 재생 요청(PlayReplay 이벤트 + play-request-<pid>.txt), 게임의 '리플레이' 단추(OpenReplays 이벤트) |
-| `arena_games/esl.py` | 화면 ↔ 엔진 (`JoseonEsl`, server_key `esl`): 게임 시작, 해상도 800×600 / 1024×600(와이드), 톱니(인트로 건너뛰기·자동 녹화·장수 프로필(0.5.17 `ESL_HERO_PROFILE`)·재생 배속·창모드·창 크기·마우스 가두기), 리플레이 목록·재생(게임이 켜져 있으면 게임 안에서 — `plays_in_running_game`), 업로드(/api/esl/replays), 진단 |
+| `arena_games/esl.py` | 화면 ↔ 엔진 (`JoseonEsl`, server_key `esl`): 게임 시작, 해상도 800×600 / 800×600 을 16:9 로 늘리기(0.5.26 `Stretch`, DxWnd 의 ADAPTIVERATIO 를 끄고 sizx:sizy=16:9) / 1024×600(와이드), 톱니(인트로 건너뛰기·자동 녹화·장수 프로필(0.5.17 `ESL_HERO_PROFILE`)·재생 배속·창모드·창 크기·마우스 가두기), 리플레이 목록·재생(게임이 켜져 있으면 게임 안에서 — `plays_in_running_game`), 업로드(/api/esl/replays), 진단 |
 | `arena_games/esl_loader/` | **불러오기 DLL** (게임 폴더 `wsock32.dll`, 원래 것은 `wsock32_org.dll` 로 넘김, `build.py`, zig) — 아래 |
 | `tools/build_esl_engine.py` | 빌드 때 원본 `native/build.cmd` 의 gcc 줄(소스·라이브러리·옵션)을 읽어 zig 로 `arena_games/esl_bin/esl_menu.dll` |
 | `tests/test_esl_engine.py` | 복사본 무수정, **이식 계약**(인트로·와이드 주소·메인 메뉴 상태·환경 변수·이벤트 이름·리플레이 형식·배속·창 크기·업로드 규칙·기본값을 원본 글에서 확인), 리플레이 파일, 창모드 ini, 불러오기 설치 |
