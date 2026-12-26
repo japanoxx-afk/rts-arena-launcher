@@ -112,8 +112,6 @@
 #define FN_CLIP_DRAW    0x004D4620u  /* (surface) */
 #define TOOLTIP_FLAG    0x00B65070u  /* word: a tooltip is waiting to be drawn */
 #define MAP_PIXELS_H    0x0041BF45u  /* operand: height of the map picture copied to the screen */
-#define HERO_CHECK      0x0047F714u  /* hero trained: cmp owner,[LOCAL_PLAYER] in front of the entrance clip */
-#define FN_PICK_CLIP    0x00445930u  /* thiscall on 0x8924D4 (unit type, event, text, clip file): picks a clip */
 #define FN_PLAY_CLIP    0x004D45F0u  /* thiscall on 0x61E370 (channel, text, 0xFF, name, clip file) */
 #define UNIT_TYPES      0x009B5238u
 #define UNIT_TYPE_SIZE  0x394u
@@ -955,7 +953,7 @@ static int hookMapPanel(void) {
     return r;
 }
 
-/* ---------- sounds, messages and hero entrances during playback ---------- */
+/* ---------- sounds, messages and hero clips during playback ---------- */
 
 static int inCommands;     /* the command executor is running */
 static int testSound;      /* test: log every sound */
@@ -1008,8 +1006,9 @@ static int THISCALL hookUnitPanel(void *self,DWORD unit,void *surface) {
     return r;
 }
 static int hookHud(void) {
-    if(!play.active||!play.hideHud) { int r=((Fn0)hudOrig)(); heroDraw(play.active&&play.fogOff); return r; }
-    heroHide();
+    if(!play.active) { int r=((Fn0)hudOrig)(); heroDraw(0); return r; }
+    heroHide();   /* no hero portraits during playback */
+    if(!play.hideHud)return ((Fn0)hudOrig)();
     void *surf=*(void**)BACK_SURFACE; HDC dc;
     if(!surf)return 0;
     /* Outside 1024x600 the map ends above the command panel; clear what the panel left there. */
@@ -1029,31 +1028,27 @@ static int __cdecl hookMapText(void *surface) {
     return ((int (__cdecl *)(void*))mapTextOrig)(surface);
 }
 
-/* A hero of another player was trained: the game plays the entrance clip only for its owner. */
-void __attribute__((used,cdecl)) eslHeroEntrance(const BYTE *unit) {
-    if(!play.active)return;
-    DWORD type=*(DWORD*)(unit+0x320); char text[256]="",clip[256]="";
-    if(type>=400)return;
-    if(testSound)logLine("hero: type %lu of player %d, tick %lu",type,unit[0x8E],*(DWORD*)TICK);
-    if(((int (THISCALL *)(void*,DWORD,DWORD,char*,char*))FN_PICK_CLIP)((void*)0x008924D4u,type,6,text,clip)!=1)return;
-    ((int (THISCALL *)(void*,DWORD,char*,DWORD,DWORD,char*))FN_PLAY_CLIP)((void*)0x0061E370u,0,text,0xFF,
-        *(DWORD*)(0x009B53D0u+type*UNIT_TYPE_SIZE),clip);
+/* Hero clips (trained, died, back again: gamejvi\train*, die*, recover*) are not shown during
+ * playback: they cover the battle a spectator wants to watch. The game picks the clip as before
+ * (0x445930) and only the player is skipped, so nothing the simulation reads changes. */
+static DWORD clipOrig[3];
+static const DWORD clipSite[3]={0x00409C5Eu,0x0043FF56u,0x0047F774u};   /* died (event 4), back (5), trained (6) */
+#define HOOK_CLIP(n) static int THISCALL hookClip##n(void *self,DWORD channel,char *text,DWORD colour,DWORD name,char *clip) { \
+    if(play.active) { if(testSound)logLine("hero: clip %s skipped, tick %lu",clip?clip:"",*(DWORD*)TICK); return 0; } \
+    return ((int (THISCALL *)(void*,DWORD,char*,DWORD,DWORD,char*))clipOrig[n])(self,channel,text,colour,name,clip); }
+HOOK_CLIP(0) HOOK_CLIP(1) HOOK_CLIP(2)
+
+/* The command buttons at the bottom right (12 slots of 0x892410, set by 0x4A3B00) are filled only for
+ * units of the local player, so a spectator saw them for the recorded player and for nobody else.
+ * During playback no slot is filled: 0x498E60 adds a button through this one call, the two other
+ * callers only clear. The slots are local input (not hashed, see hashSkip). */
+#define SITE_CMD_SLOT   0x00498E9Au
+#define FN_CMD_SLOT     0x004A3B00u  /* thiscall on 0x892410 (slot, command, three values) */
+static DWORD cmdSlotOrig;
+static int THISCALL hookCmdSlot(void *self,DWORD slot,DWORD command,DWORD a,DWORD b,DWORD c) {
+    if(play.active)return 0;
+    return ((int (THISCALL *)(void*,DWORD,DWORD,DWORD,DWORD,DWORD))cmdSlotOrig)(self,slot,command,a,b,c);
 }
-__asm__(
-    ".text\n"
-    ".globl _eslHeroStub\n"
-    "_eslHeroStub:\n"          /* ecx = owner, esi = unit; leaves the flags of the replaced compare */
-    "  cmpl 0xB63FC4,%ecx\n"
-    "  je 1f\n"
-    "  pushal\n"
-    "  cld\n"
-    "  pushl %esi\n"
-    "  call _eslHeroEntrance\n"
-    "  addl $4,%esp\n"
-    "  popal\n"
-    "  cmpl 0xB63FC4,%ecx\n"
-    "1: ret\n");
-void eslHeroStub(void);
 
 /* Replaces the first n bytes (whole instructions without relative addresses) by a jump to hook and
  * returns code that runs the original function. */
@@ -1072,7 +1067,6 @@ static BYTE *detourEntry(DWORD at,const BYTE *expect,int n,void *hook) {
  * these places loses that part, not the replay. */
 static void installSpectator(void) {
     static const BYTE sound[7]={0x66,0x8B,0x15,0xFE,0xAA,0x05,0x01},notice[5]={0x66,0x8B,0x44,0x24,0x08};
-    static const BYTE hero[6]={0x3B,0x0D,0xC4,0x3F,0xB6,0x00};
     static const DWORD hasMap[]={0x0041C29Eu,0x0041C490u,0x0041C544u,0x0041E43Du};
     DWORD t; int ok=callTarget(SITE_MAP_PANEL,&t)&&t==FN_MAP_PANEL;
     for(int i=0;i<4;i++)ok=ok&&callTarget(hasMap[i],&t)&&t==FN_HAS_MAP;
@@ -1088,11 +1082,11 @@ static void installSpectator(void) {
     for(int i=0;i<4;i++)
         if(!callTarget(kept[i].site,kept[i].orig)||!patchCall(kept[i].site,kept[i].hook))logLine("replay: no call at %08lX",kept[i].site);
     heroInstall();
-    BYTE *p=(BYTE*)HERO_CHECK; DWORD old;
-    if(!memcmp(p,hero,6)&&VirtualProtect(p,6,PAGE_EXECUTE_READWRITE,&old)) {
-        p[0]=0xE8; *(LONG*)(p+1)=(LONG)((DWORD)eslHeroStub-(HERO_CHECK+5)); p[5]=0x90;
-        VirtualProtect(p,6,old,&old); FlushInstructionCache(GetCurrentProcess(),p,6);
-    } else logLine("replay: unexpected code at the hero entrance; only the recorded player's heroes are shown");
+    if(!callTarget(SITE_CMD_SLOT,&cmdSlotOrig)||cmdSlotOrig!=FN_CMD_SLOT||!patchCall(SITE_CMD_SLOT,(void*)hookCmdSlot))
+        logLine("replay: unexpected code at the command buttons; they stay on for the recorded player");
+    static void *const clipHook[3]={(void*)hookClip0,(void*)hookClip1,(void*)hookClip2};
+    for(int i=0;i<3;i++)   /* a game plugin may have hooked these too: keep its target */
+        if(!callTarget(clipSite[i],&clipOrig[i])||!patchCall(clipSite[i],clipHook[i]))logLine("replay: no call at %08lX; that hero clip stays on",clipSite[i]);
 }
 
 static int THISCALL hookMinimap(void *self) {
@@ -1162,17 +1156,37 @@ static void drawResources(HDC dc,int width) {
         shadowText(dc,width-right[c]-sz.cx,y,head[c],RGB(200,200,200));
     }
     y+=16;
+    /* Allies (the same alliance number, +5) stand together under a team line as soon as one team has
+     * two players; with everybody alone the list is as before. */
+    static const COLORREF teamColour[4]={RGB(255,230,150),RGB(150,215,255),RGB(170,240,170),RGB(255,180,170)};
+    int order[8],team[8],n=0,teams=0,shared=0;
     for(int i=0;i<8;i++) {
-        const BYTE *row=(const BYTE*)(PLAYER_TABLE+i*PLAYER_STRIDE);
+        const BYTE *row=(const BYTE*)(PLAYER_TABLE+i*PLAYER_STRIDE); int k;
         if(row[0]<1||row[0]>3)continue;
+        for(k=0;k<n&&((const BYTE*)(PLAYER_TABLE+order[k]*PLAYER_STRIDE))[5]!=row[5];k++);
+        if(k<n) { int t=team[k]; shared=1; while(k<n&&team[k]<=t)k++; memmove(order+k+1,order+k,(n-k)*sizeof(int)); memmove(team+k+1,team+k,(n-k)*sizeof(int)); order[k]=i; team[k]=t; }
+        else { order[n]=i; team[n]=teams++; }
+        n++;
+    }
+    for(int j=0;j<n;j++) {
+        int i=order[j]; const BYTE *row=(const BYTE*)(PLAYER_TABLE+i*PLAYER_STRIDE);
         static const WCHAR *const nation[4]={L"",L"조선",L"일본",L"명"};   /* 조선 일본 명 */
+        COLORREF colour=shared?teamColour[team[j]&3]:teamColour[0];
         WCHAR t[5][64];
+        if(shared&&(!j||team[j]!=team[j-1])) {
+            if(j)y+=4;
+            swprintf(t[0],64,L"%d팀",team[j]+1);
+            GetTextExtentPoint32W(dc,t[0],(int)wcslen(t[0]),&sz);
+            shadowText(dc,width-200-sz.cx,y,t[0],colour);
+            for(int x=width-196;x<width-8;x+=2)SetPixel(dc,x,y+7,colour);
+            y+=15;
+        }
         swprintf(t[1],64,play.names[i][0]?L"%ls (%ls)":L"%ls%ls",play.names[i],nation[row[0]]);
         swprintf(t[2],64,L"%ld",*(LONG*)(row+0x14)); swprintf(t[3],64,L"%ld",*(LONG*)(row+0x18));
         swprintf(t[4],64,L"%ld/%d",*(LONG*)(row+0x1C)+*(short*)(row+0x200C),*(short*)(row+0x2012));
         for(int c=1;c<5;c++) {
             GetTextExtentPoint32W(dc,t[c],(int)wcslen(t[c]),&sz);
-            shadowText(dc,width-(c==1?200:right[c])-sz.cx,y,t[c],c==1?RGB(255,230,150):RGB(240,240,240));
+            shadowText(dc,width-(c==1?200:right[c])-sz.cx,y,t[c],c==1?colour:RGB(240,240,240));
         }
         y+=16;
     }

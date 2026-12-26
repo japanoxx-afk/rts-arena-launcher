@@ -525,6 +525,10 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   그래서 ESL 0.5.21 `syncWatch` 가 네트워크 전투 프레임마다 게임의 검사(0x43B410)를 물어 `menu-hook.log` 의 `sync:` 줄과 리플레이 기록 정보
   (`screen=`·`sync=ok|lost|unknown`·`syncLostTick=`…)에 남긴다. 통합런처: 진단 리포트 '조선의반격 대전 동기 확인'(`esl_engine.sync_report` — 최근 네트워크 경기마다 화면 크기·결과 + sync 줄),
   어긋난 경기가 끝나면 상태 줄 알림. 미사용자 쪽은 기록이 없으므로 런처 사용자 쪽 기록으로 본다. 시험 `SyncTest`.
+- **리플레이 화면 정리 (2026-12-26 사용자 지시, ESL 0.5.22)**: 재생 중에는 ① 장수 영상(등장 `train*`·사망 `die*`·부활 `recover*` — 재생 호출 0x47F774·0x409C5E·0x43FF56 만 건너뜀,
+  0.5.11 의 '모든 플레이어의 등장 영상'도 없앰) ② 장수 초상화(장수 프로필 — 일반 게임에서만) ③ 오른쪽 아래 명령·생산 단추(칸을 채우는 유일한 호출 0x498E9A — 전에는 녹화한 플레이어 것만 보였다)를
+  보이지 않는다. 자원 현황은 같은 동맹 번호(플레이어 표 +5)끼리 묶어, 두 명 이상인 팀이 있으면 'N팀' 줄·팀 색으로 나눈다. 모두 게임 안 DLL(esl_replay.c) — 통합런처 쪽 코드는 없다.
+  시험 esl `tests/test_replay_clips.py EXE`. 실제 게임 확인 전.
 - **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이, 남은 게임 강제 종료.
 - **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
   게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.
