@@ -330,7 +330,7 @@ class ModuleRunTest(unittest.TestCase):
             return Proc()
 
         with mock.patch.object(E, "engine_source", return_value=dll), mock.patch.object(E, "loader_path", return_value=loader), \
-                mock.patch.object(E.subprocess, "Popen", popen), mock.patch.object(E, "game_running", return_value=False), \
+                mock.patch.object(E.subprocess, "Popen", popen), mock.patch.object(E, "game_held", return_value=False), \
                 mock.patch.object(self.m, "_directplay_warning"), mock.patch.object(E, "listen_open_replays"):
             handle, ok = self.m.launch("play", "wide")
             self.assertTrue(ok)
@@ -355,6 +355,7 @@ class ModuleRunTest(unittest.TestCase):
                 names = [s["name"] for s in self.m.report_sections()]
             self.assertIn("조선의반격 설치·설정", names)
             self.assertIn("조선의반격 오류 종료 기록", names)
+            self.assertIn("조선의반격 마지막 실행", names)
             # 톱니 메뉴의 선택 항목: 값이 글자(대전 서버)여도 고를 수 있다 (리포트 20261224-203426-8e1efe)
             import arena
             for o in self.m.options():
@@ -366,6 +367,88 @@ class ModuleRunTest(unittest.TestCase):
                 o["set"](entries[-1][2])
             self.assertEqual(self.m.prefs()["match_server"], "rtsarena")
             self.m.stop_services()
+
+
+class LaunchTraceTest(unittest.TestCase):
+    """게임이 메인 메뉴 전에 끝난 까닭 (2026-12-26 사용자 리포트 '먼저 켜지 않았는데 게임이 바로 종료되었습니다')."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+
+    def trace(self, code, seconds=0.5, engine="", held=False, others=()):
+        with mock.patch.object(E, "game_held", return_value=held), mock.patch.object(E, "other_games", return_value=list(others)):
+            t = E.LaunchTrace(self.dir)
+            t.pid = 77
+            t.clock -= seconds
+            t.exited(code, engine)
+        return t
+
+    def test_same_as_original(self):
+        g, t = cs("GameInstance.cs"), cs("LaunchTrace.cs")
+        name = bytes(ints(re.search(r"MappingName=\{([^}]*)\}", g).group(1)) + [0])
+        self.assertEqual(name, E.MAPPING_NAME + b"\0")
+        self.assertEqual(E.MAPPING_NAME.decode("cp949"), "조선의반격")
+        want = {}
+        for line in re.findall(r"^\s*(case .*?return \"[^\"]*\";)", t, re.M):
+            text = re.search(r'return "([^"]*)"', line).group(1)
+            want.update({int(c, 0): text for c in re.findall(r"case (0x[0-9A-Fa-f]+|\d+):", line)})
+        self.assertEqual(want, E.EXIT_MEANINGS)
+        self.assertIn(f"ExitMs<{E.SELF_EXIT_SECONDS * 1000}", t)
+
+    def test_other_program_is_named(self):
+        t = self.trace(0, held=True, others=[(5, "Map edit3.exe", r"C:\g\Map edit3.exe")])
+        self.assertTrue(t.problem and t.self_exit)
+        self.assertIn("Map edit3.exe (맵 에디터)", t.reason())
+        self.assertIn("Map edit3.exe pid 5", t.text())
+        self.assertIn("PC를 다시 시작", self.trace(0, held=True).reason())
+
+    def test_core_error_and_codes(self):
+        (self.dir / "ESL_error.log").write_text("pid=7 owner=8 error=old\npid=77 owner=8 error=Preflight mismatch: x\n", encoding="cp949")
+        t = self.trace(238, seconds=20)
+        self.assertTrue(t.problem)
+        self.assertIn("Preflight mismatch: x", t.reason())
+        (self.dir / "ESL_error.log").unlink()
+        self.assertIn("0xC0000005 · 잘못된 메모리 접근", self.trace(0xC0000005).reason())
+
+    def test_no_warning_when_the_user_closed_it(self):
+        self.assertFalse(self.trace(0, seconds=30).problem)                 # 인트로에서 직접 닫음
+        self.assertFalse(self.trace(0, seconds=300, engine="ok").problem)   # 메인 메뉴까지 왔음
+        self.assertFalse(self.trace(3, seconds=300, engine="ok").problem)   # 그 뒤의 오류 종료는 crash 기록이 맡는다
+
+    def test_other_games(self):
+        rows = [(1, "[HQ]Syw2plus.exe"), (2, "Map edit3.exe"), (3, "[ESL]Syw2plus.exe"), (4, "chrome.exe")]
+        found = E.other_games(3, lambda: rows, lambda pid: "")
+        self.assertEqual([p for p, _, _ in found], [1, 2])
+        self.assertEqual(E.game_labels(found), "[HQ]Syw2plus.exe, Map edit3.exe (맵 에디터)")
+
+    def test_close_other_games(self):
+        from arena_core.settings import Settings
+        from arena_games.base import NotReady
+        from arena_games.esl import JoseonEsl
+        m = JoseonEsl(Settings(), lambda: {})
+        ended = []
+        with mock.patch.object(E, "held_after", side_effect=lambda s: not ended), mock.patch.object(E, "log"), \
+                mock.patch.object(E, "other_games", return_value=[(5, "Map edit3.exe", "")]):
+            with self.assertRaises(NotReady):
+                m._close_other_games(ask=lambda: False, terminate=ended.append)
+            self.assertEqual(ended, [])
+            m._close_other_games(ask=lambda: True, terminate=ended.append)
+            self.assertEqual(ended, [5])
+
+    @unittest.skipUnless(os.name == "nt", "Windows 전용")
+    def test_real_mapping(self):
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.CreateFileMappingA.restype = ctypes.c_void_p
+        k.CreateFileMappingA.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_char_p]
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        self.assertFalse(E.game_held())
+        h = k.CreateFileMappingA(ctypes.c_void_p(-1), None, 4, 0, 0x400, E.MAPPING_NAME)
+        self.assertTrue(E.game_held())
+        self.assertTrue(E.held_after(0.2))
+        k.CloseHandle(h)
+        self.assertFalse(E.game_held())
+        self.assertTrue(E.compat_settings())
 
 
 class SyncTest(unittest.TestCase):

@@ -111,8 +111,7 @@ class JoseonEsl(GameModule):
         game = self.game_dir
         if not game:
             raise NotReady("먼저 조선의반격 설치 경로를 지정하세요.")
-        if E.game_running(game):
-            raise NotReady("선택한 폴더의 게임이 이미 실행 중입니다. 게임을 끈 뒤 다시 시작하세요.")
+        self._close_other_games()
         self._directplay_warning()
         try:
             handle = E.start(game, self.prefs(), play_replay, version=f"arena-{ARENA_VERSION}")
@@ -123,12 +122,55 @@ class JoseonEsl(GameModule):
         threading.Thread(target=self._after_exit, args=(handle,), daemon=True).start()
         return handle
 
+    def _close_other_games(self, ask=None, terminate=None):
+        """[Program.CloseOtherGame] 이미 켜진 게임·[HQ] 판·맵 에디터가 있으면 새 게임은 안내 없이 바로 끝난다 → 시작 전에 알려 주고 끝낸다."""
+        from arena_core import procs
+        from . import esl_engine as E
+        if not E.held_after(3):                                # 방금 끈 게임이 정리되는 동안은 기다린다
+            return
+        found = E.other_games()
+        if not found:
+            return                                             # 표시만 남음 — 그래도 켜 보고, 끝나면 까닭을 알린다
+        names = E.game_labels(found)
+        if ask is None:
+            if self._app is None:
+                raise NotReady(f"{names} 프로그램이 켜져 있습니다. 끈 뒤 다시 시작하세요.")
+            from arena_ui import confirm
+            ask = lambda: confirm(  # noqa: E731
+                self._app, "게임과 함께 켤 수 없는 프로그램",
+                f"{names} 프로그램이 켜져 있습니다 (창이 보이지 않아도 남아 있을 수 있습니다).\n"
+                "이대로 시작하면 게임이 바로 종료됩니다.\n\n그 프로그램을 강제로 끝내고 게임을 시작할까요?\n"
+                "저장하지 않은 내용은 사라집니다.", "끝내고 시작", "취소")
+        if not ask():
+            raise NotReady(f"{names} 프로그램을 끈 뒤 다시 시작하세요.")
+        for pid, _, _ in found:
+            (terminate or procs.terminate)(pid)
+        E.log(f"켜져 있던 프로그램을 끝냄: {names}")
+        if E.held_after(3):
+            raise NotReady(f"프로그램을 끝내지 못했습니다. 작업 관리자에서 {names} 를 끝낸 뒤 다시 시작하세요.")
+
     def _after_exit(self, handle):
         while handle.alive():
-            time.sleep(2)
-        self._crash_notice(handle.pid)
+            time.sleep(0.5)
+        trace = handle.trace
+        if trace is not None:
+            trace.exited(handle.poll(), handle.engine_result())
+        if trace is not None and trace.problem:
+            self._start_failed(trace)
+        else:
+            self._crash_notice(handle.pid)
         if self._uploader is not None:
             self._uploader.poke()
+
+    def _start_failed(self, trace):
+        """게임이 메인 메뉴에 오기 전에 끝남 → 까닭을 알리고 에러리포트를 권한다 [Program.OfferReport]."""
+        from . import esl_engine as E
+        E.log("게임이 시작 중에 종료됨\n" + trace.text())
+        app = self._app
+        if app is not None and hasattr(app, "offer_report"):
+            # after: 화면 처리(_pump)를 붙잡지 않고 창을 띄운다
+            app.events.put(("call", lambda: app.after(10, lambda: app.offer_report(
+                "조선의반격이 시작하지 못했습니다.", trace.reason(), module=self))))
 
     def _crash_notice(self, pid):
         """게임이 오류로 꺼졌으면 상태 줄·기록에 알린다 [Program.OnGameExited — CrashNotice]. 정상 종료면 아무것도 안 한다."""
@@ -280,6 +322,13 @@ class JoseonEsl(GameModule):
         lines.append(self.uploader().describe() if hasattr(self.uploader(), "describe") else "")
         out = [{"name": "조선의반격 설치·설정", "text": "\n".join(x for x in lines if x)},
                {"name": "Windows DirectPlay 확인", "text": M.directplay_report()}]
+        trace = self._last.trace if self._last is not None else None
+        held = "있음" if E.game_held() else "없음"
+        now = "\n".join(f"  {name} pid {pid} {path}" for pid, name, path in E.other_games()) or "  (없음)"
+        out.append({"name": "조선의반격 마지막 실행", "text": "\n".join([
+            trace.text() if trace is not None else "이번에 통합런처를 켠 뒤 실행하지 않음",
+            f"지금 켜져 있다는 표시: {held}", "지금 켜져 있는 같은 계열 프로그램:", now,
+            "호환성 설정(AppCompatFlags):", E.compat_settings()])})
         out.append({"name": "조선의반격 오류 종료 기록", "text": self._crash_report(game)})
         out.append({"name": "조선의반격 대전 동기 확인", "text": E.sync_report(game, self.prefs())})
         for name, limit in (("launcher.log", 12000), ("menu-hook.log", 20000)):

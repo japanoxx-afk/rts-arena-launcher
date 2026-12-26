@@ -24,11 +24,11 @@ namespace Esl {
         readonly ComboBox speed=new ComboBox(),scale=new ComboBox();
         readonly TextBox folder=new TextBox();
         readonly Label status=new Label();
-        readonly Button start=new DarkButton(),replays=new DarkButton(),change=new DarkButton(),update=new DarkButton(),history=new DarkButton(),site=new DarkButton();
+        readonly Button start=new DarkButton(),replays=new DarkButton(),change=new DarkButton(),update=new DarkButton(),history=new DarkButton(),site=new DarkButton(),report=new DarkButton();
         readonly Panel modes=new Panel(),servers=new Panel();
         bool gameRunning,busy,filling;
 
-        public event Action StartRequested,ReplaysRequested,FolderRequested,UpdateRequested;
+        public event Action StartRequested,ReplaysRequested,FolderRequested,UpdateRequested,ReportRequested;
 
         public LauncherForm(Settings settings) {
             Text="ESL 런처 "+PatchNotes.CurrentLabel; ClientSize=new Size(480,654);
@@ -71,7 +71,8 @@ namespace Esl {
             folder.Bounds=new Rectangle(30,497,344,23); folder.ReadOnly=true; folder.BackColor=Color.FromArgb(40,34,26); folder.ForeColor=Text1; folder.BorderStyle=BorderStyle.FixedSingle; folder.TabStop=false; Controls.Add(folder);
             Style(change,"변경",new Rectangle(382,495,80,27));
 
-            Option(autoUpdate,"자동으로 업데이트 확인",534,settings.AutoUpdate); autoUpdate.Width=230;
+            Option(autoUpdate,"자동으로 업데이트 확인",534,settings.AutoUpdate); autoUpdate.Width=190;
+            Style(report,"에러리포트",new Rectangle(226,532,90,27));
             Style(history,"업데이트 내역 보기",new Rectangle(140,598,134,40));
             Style(update,"지금 업데이트 확인",new Rectangle(322,532,140,27));
 
@@ -97,6 +98,7 @@ namespace Esl {
             replays.Click+=delegate { if(ReplaysRequested!=null)ReplaysRequested(); };
             change.Click+=delegate { if(FolderRequested!=null)FolderRequested(); };
             update.Click+=delegate { if(UpdateRequested!=null)UpdateRequested(); };
+            report.Click+=delegate { if(ReportRequested!=null)ReportRequested(); };
             history.Click+=delegate { using(var f=new PatchNotesForm(Icon)){ f.TopMost=TopMost; f.ShowDialog(this); } };
             site.Click+=delegate {
                 string url=ArenaUpload.PublicSite+"/esl/";

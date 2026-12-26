@@ -529,7 +529,12 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   0.5.11 의 '모든 플레이어의 등장 영상'도 없앰) ② 장수 초상화(장수 프로필 — 일반 게임에서만) ③ 오른쪽 아래 명령·생산 단추(칸을 채우는 유일한 호출 0x498E9A — 전에는 녹화한 플레이어 것만 보였다)를
   보이지 않는다. 자원 현황은 같은 동맹 번호(플레이어 표 +5)끼리 묶어, 두 명 이상인 팀이 있으면 'N팀' 줄·팀 색으로 나눈다. 모두 게임 안 DLL(esl_replay.c) — 통합런처 쪽 코드는 없다.
   시험 esl `tests/test_replay_clips.py EXE`. 실제 게임 확인 전.
-- **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이, 남은 게임 강제 종료.
+- **'게임이 바로 종료되었습니다' (2026-12-26 사용자 리포트, 일부 PC·먼저 켜지 않았는데 — 그 PC 들의 원인은 미확인, ESL 0.5.23)**: 게임은 시작할 때(0x423CE9 → 0x4637E0)
+  공유 메모리 `조선의반격` 을 만들고 이미 있으면 안내 없이 종료 코드 0 으로 끝난다. `[HQ]Syw2plus.exe`·`Map edit3.exe` 도 같은 이름을 써서, 그중 하나만 켜져 있어도 그렇게 된다 (실행 파일을 읽어 확인).
+  → 시작 전 `JoseonEsl._close_other_games` (표시가 있으면 3초 기다리고, 남은 프로그램 이름을 알려 주고 끝낼지 물음). 그래도 메인 메뉴 전에 끝나면 `esl_engine.LaunchTrace` 가 종료 코드·
+  `ESL_error.log`(ESL 코어 초기화 실패 = 종료 코드 238)·켜져 있던 프로그램으로 까닭을 말하고 에러리포트를 권한다. 리포트 '조선의반격 마지막 실행'. 메인 메뉴 도달 여부 = 세션 `engine.txt`.
+  **다음 리포트의 종료 코드로 원인을 가린다.** 게임에 `__COMPAT_LAYER` 를 넘기지 않는다. 에러리포트 화면(C# ErrorReport·ReportForm)은 옮기지 않는다 — 통합런처 것이 이미 있다. 시험 `LaunchTraceTest`.
+- **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이.
 - **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
   게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.
   변수 `ESL_AUTO_RELEASE=true` 는 사용자가 켜는 설정 (켜면 main·Release 까지, 아니면 `sync/esl-v<버전>` 브랜치 + 이슈).

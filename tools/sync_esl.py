@@ -26,7 +26,7 @@ DEST = ROOT / "arena_games" / "esl_core"
 REPO = "japanoxx-afk/esl"
 # esl_engine.py / esl.py 에 손으로 옮긴 C#. 바뀌면 이식을 다시 맞춰야 한다.
 PORTED = ("AppInfo.cs", "GameSession.cs", "Settings.cs", "ReplayFile.cs", "ReplayListForm.cs", "WideScreen.cs",
-          "WindowMode.cs", "ArenaUpload.cs", "Program.cs", "LauncherForm.cs")
+          "WindowMode.cs", "ArenaUpload.cs", "Program.cs", "LauncherForm.cs", "GameInstance.cs", "LaunchTrace.cs")
 NATIVE_SKIP = ()
 
 

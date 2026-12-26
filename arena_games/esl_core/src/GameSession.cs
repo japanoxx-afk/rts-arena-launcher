@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -11,6 +12,8 @@ namespace Esl {
     // 게임을 실행하고 메뉴 확장 DLL(native/esl_menu.c)을 주입합니다. 게임 파일은 바꾸지 않습니다.
     public sealed class GameSession : IDisposable {
         public Process Process { get; private set; }
+        public LaunchTrace Trace { get; private set; }
+        IntPtr game; // 종료 코드를 읽을 핸들
         public event Action OpenReplaysRequested;
         public event Action Exited;
         readonly ManualResetEvent stop=new ManualResetEvent(false);
@@ -46,6 +49,10 @@ namespace Esl {
             bool skipIntro=settings.SkipIntro,wide=settings.WideScreen;
             string dll=ExtractHookDll();
             string exe=Path.Combine(gameFolder,AppInfo.GameExe);
+            var trace=Trace=new LaunchTrace{GameFolder=gameFolder,HeldBefore=GameInstance.Held(),OthersBefore=GameInstance.Others()};
+            // 런처 파일에 걸린 호환성 설정은 이 변수로 게임에도 이어져, 직접 실행할 때와 다르게 동작하게 합니다.
+            trace.CompatLayer=Environment.GetEnvironmentVariable("__COMPAT_LAYER");
+            Environment.SetEnvironmentVariable("__COMPAT_LAYER",null);
             // 아래 값은 주입된 DLL(native/esl_replay.c)이 읽습니다. 게임은 런처의 환경 변수를 물려받습니다.
             Environment.SetEnvironmentVariable("ESL_REPLAY_RECORD",record?"1":"0");
             Environment.SetEnvironmentVariable("ESL_REPLAY_DIR",ReplayLibrary.UserFolder);
@@ -61,30 +68,47 @@ namespace Esl {
             var size=WindowMode.ClientSize(settings);
             Environment.SetEnvironmentVariable("ESL_WINDOW_SIZE",size.Width+"x"+size.Height);
             Environment.SetEnvironmentVariable("ESL_WINDOW_LOCK",settings.LockMouse?"1":"0");
-            Process=Launch(exe,gameFolder,skipIntro,wide);
+            Process=Launch(exe,gameFolder,skipIntro,wide,out game);
+            trace.Pid=Process.Id;
             Process.EnableRaisingEvents=true;
             Process.Exited+=delegate { End(); };
             new Thread(Watch){IsBackground=true,Name="ESL game watch"}.Start();
             Log.Write("게임 실행 pid="+Process.Id);
-            WaitForLoader(Process);
-            WaitForTitle(Process);
+            WaitForLoader();
+            WaitForTitle();
             Inject(Process,dll);
             new Thread(Listen){IsBackground=true,Name="ESL replay button"}.Start();
         }
 
         // 실행 파일이 정적으로 불러오는 [ESL]Syw2plus.dll이 보이면 로더 초기화가 끝난 것입니다.
-        static void WaitForLoader(Process p) {
-            var clock=Stopwatch.StartNew();
+        void WaitForLoader() {
+            var p=Process; var clock=Stopwatch.StartNew();
             while(clock.ElapsedMilliseconds<15000) {
-                if(p.HasExited)throw new IOException("게임이 바로 종료되었습니다.");
-                try {
-                    p.Refresh();
-                    foreach(ProcessModule m in p.Modules)
-                        if(String.Equals(m.ModuleName,"[ESL]Syw2plus.dll",StringComparison.OrdinalIgnoreCase))return;
-                } catch(Win32Exception) {} catch(InvalidOperationException) {}
+                if(p.HasExited)throw ExitedEarly();
+                if(ReadModules(p)) { Trace.LoaderMs=Trace.Now; return; }
                 Thread.Sleep(30);
             }
             Log.Write("ESL DLL 로드를 확인하지 못해 그대로 주입합니다.");
+        }
+
+        // 게임이 불러온 모듈을 적어 둡니다(끼어든 프로그램을 알아보려고). ESL DLL이 보이면 true.
+        bool ReadModules(Process p) {
+            try {
+                p.Refresh(); var list=new List<string>(); bool esl=false;
+                foreach(ProcessModule m in p.Modules) {
+                    list.Add(m.FileName);
+                    if(String.Equals(m.ModuleName,"[ESL]Syw2plus.dll",StringComparison.OrdinalIgnoreCase))esl=true;
+                }
+                if(list.Count>=Trace.Modules.Count)Trace.Modules=list;
+                return esl;
+            } catch(Win32Exception) {} catch(InvalidOperationException) {}
+            return false;
+        }
+
+        GameExitedException ExitedEarly() {
+            uint code; Trace.Exited(game!=IntPtr.Zero&&GetExitCodeProcess(game,out code)?(uint?)code:null);
+            Log.Write("게임이 시작 중에 종료됨\n"+Trace.Text().TrimEnd());
+            return new GameExitedException(Trace);
         }
 
         // 게임을 멈춘 상태로 만든 뒤, 인트로를 건너뛸 때는 영상을 여는 호출 두 곳을 지우고 실행을 재개합니다.
@@ -94,12 +118,16 @@ namespace Esl {
         static readonly int[] IntroSites={0x424790,0x424760};
         static readonly byte[][] IntroCalls={new byte[]{0xE8,0x9B,0x50,0x0A,0x00},new byte[]{0xE8,0x4B,0xA1,0x0A,0x00}};
         static readonly byte[] Nop5={0x0F,0x1F,0x44,0x00,0x00};
-        static Process Launch(string exe,string folder,bool skipIntro,bool wide) {
+        static Process Launch(string exe,string folder,bool skipIntro,bool wide,out IntPtr handle) {
+            handle=IntPtr.Zero; Process p=null;
             var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(typeof(STARTUPINFO));
             PROCESS_INFORMATION pi;
-            if(!CreateProcess(exe,null,IntPtr.Zero,IntPtr.Zero,false,0x4|0x400,IntPtr.Zero,folder,ref si,out pi)) // SUSPENDED|UNICODE_ENVIRONMENT
+            // 명령줄을 비우면 경로가 따옴표 없이 넘어가, 공백이 있는 폴더에서는 경로 뒷부분이 게임의 실행 인수가 됩니다.
+            if(!CreateProcess(exe,new StringBuilder("\""+exe+"\""),IntPtr.Zero,IntPtr.Zero,false,0x4|0x400,IntPtr.Zero,folder,ref si,out pi)) // SUSPENDED|UNICODE_ENVIRONMENT
                 throw new Win32Exception();
+            handle=pi.hProcess; // 이 핸들을 쥐고 있어야 게임이 곧바로 끝나도 종료 코드를 읽을 수 있습니다
             try {
+                p=Process.GetProcessById(pi.dwProcessId); // 멈춰 있는 동안 잡습니다 (곧바로 끝나면 찾지 못합니다)
                 if(skipIntro)PatchIntro(pi.hProcess);
             } catch(Exception ex) { Log.Write("인트로 건너뛰기 실패: "+ex.Message); }
             try {
@@ -109,9 +137,7 @@ namespace Esl {
                 ResumeThread(pi.hThread);
                 CloseHandle(pi.hThread);
             }
-            var p=Process.GetProcessById(pi.dwProcessId);
-            CloseHandle(pi.hProcess);
-            return p;
+            return p??Process.GetProcessById(pi.dwProcessId);
         }
 
         static void PatchIntro(IntPtr h) {
@@ -139,23 +165,26 @@ namespace Esl {
         [StructLayout(LayoutKind.Sequential)]
         struct PROCESS_INFORMATION { public IntPtr hProcess,hThread; public int dwProcessId,dwThreadId; }
         [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
-        static extern bool CreateProcess(string app,string cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string dir,ref STARTUPINFO si,out PROCESS_INFORMATION pi);
+        static extern bool CreateProcess(string app,StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string dir,ref STARTUPINFO si,out PROCESS_INFORMATION pi);
         [DllImport("kernel32.dll",SetLastError=true)] static extern uint ResumeThread(IntPtr t);
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool VirtualProtectEx(IntPtr h,IntPtr addr,UIntPtr size,uint prot,out uint old);
 
         // ESL 모드(ESL2606Core 등)가 게임 코드를 고치는 작업은 메인 메뉴가 뜨기 전에 끝납니다.
         // 그 뒤에 주입해야 서로 같은 위치를 덮어쓰지 않고, 우리 DLL이 고칠 위치를 정확히 확인할 수 있습니다.
         const int GameStateAddress=0x4ED818,TitleState=9;
-        static void WaitForTitle(Process p) {
+        void WaitForTitle() {
+            var p=Process;
             IntPtr h=OpenProcess(0x0410,false,p.Id); // QUERY_INFORMATION|VM_READ
             if(h==IntPtr.Zero)return;
             try {
-                var clock=Stopwatch.StartNew(); var buf=new byte[2];
+                var clock=Stopwatch.StartNew(); var buf=new byte[2]; long modules=0;
                 while(clock.ElapsedMilliseconds<60000) {
-                    if(p.HasExited)throw new IOException("게임이 바로 종료되었습니다.");
+                    if(p.HasExited)throw ExitedEarly();
                     UIntPtr read;
-                    if(ReadProcessMemory(h,(IntPtr)GameStateAddress,buf,(UIntPtr)2,out read)&&BitConverter.ToUInt16(buf,0)==TitleState) {
-                        Log.Write("메인 메뉴 확인 ("+clock.ElapsedMilliseconds+"ms)"); return;
+                    if(ReadProcessMemory(h,(IntPtr)GameStateAddress,buf,(UIntPtr)2,out read))Trace.State=BitConverter.ToUInt16(buf,0);
+                    if(clock.ElapsedMilliseconds>=modules) { ReadModules(p); modules=clock.ElapsedMilliseconds+500; }
+                    if(Trace.State==TitleState) {
+                        Trace.TitleMs=Trace.Now; Log.Write("메인 메뉴 확인 ("+clock.ElapsedMilliseconds+"ms)"); return;
                     }
                     Thread.Sleep(50);
                 }
@@ -213,7 +242,7 @@ namespace Esl {
             }
         }
 
-        public void Dispose() { stop.Set(); }
+        public void Dispose() { stop.Set(); IntPtr h=Interlocked.Exchange(ref game,IntPtr.Zero); if(h!=IntPtr.Zero)CloseHandle(h); }
 
         [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
         [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr VirtualAllocEx(IntPtr h,IntPtr addr,UIntPtr size,uint type,uint protect);
@@ -225,6 +254,7 @@ namespace Esl {
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w,int cmd);
+        [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h,out uint code);
         [DllImport("kernel32.dll")] static extern bool GetExitCodeThread(IntPtr h,out uint code);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);

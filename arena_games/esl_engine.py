@@ -635,6 +635,7 @@ class Game:
     def __init__(self, proc, session: Path):
         self.proc, self.session = proc, session
         self.pid = proc.pid
+        self.trace = None                  # start() 가 넣는 LaunchTrace
 
     def poll(self):
         return self.proc.poll()
@@ -671,31 +672,170 @@ def start(game_dir, s: dict, play_replay=None, version="") -> Game:
         shutil.rmtree(old, ignore_errors=True)
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     env.pop("ESL_REPLAY_PLAY", None)
+    trace = LaunchTrace(game_dir)
+    trace.compat_layer = env.pop("__COMPAT_LAYER", "")     # 런처 파일에 걸린 호환성 설정이 게임에 이어지지 않게
     env.update(environment(game_dir, s, play_replay, session, engine, version))
     try:
         proc = subprocess.Popen([str(exe)], cwd=str(game_dir), env=env)
     except OSError as exc:
         raise EslError(f"게임을 실행하지 못했습니다: {exc}") from None
     log(f"게임 실행 pid={proc.pid} (통합런처)")
-    return Game(proc, session)
+    game = Game(proc, session)
+    trace.pid, game.trace = proc.pid, trace
+    return game
 
 
-def game_running(directory, lister=None, path_of=None) -> bool:
-    """그 폴더의 Syw2plus 실행 파일이 떠 있는가 (arena_core.procs — Windows API)."""
+# ── 게임이 바로 끝날 때 [GameInstance·LaunchTrace] ────────────────────────────
+# 게임은 시작할 때(0x4637E0) "조선의반격" 이라는 공유 메모리를 만들고, 이미 있으면 안내 없이 종료 코드 0 으로 끝난다.
+# [HQ]Syw2plus.exe 와 맵 에디터(Map edit3.exe)도 같은 이름을 쓴다. A 함수에 넘기는 바이트 그대로 (CP949).
+MAPPING_NAME = bytes((0xC1, 0xB6, 0xBC, 0xB1, 0xC0, 0xC7, 0xB9, 0xDD, 0xB0, 0xDD))
+SELF_EXIT_SECONDS = 10
+EXIT_MEANINGS = {
+    0: "오류 없이 스스로 종료", 1: "다른 프로그램이 끝냈을 수 있음",
+    0xEE: "ESL 모드 초기화 실패", 0xEF: "ESL 모드 초기화 중 오류", 0xE501: "ESL 모드 실행 확인 실패",
+    0xC0000005: "잘못된 메모리 접근", 0xC000007B: "맞지 않는 DLL", 0xC0000135: "필요한 DLL이 없음",
+    0xC0000138: "DLL 버전이 맞지 않음", 0xC0000139: "DLL 버전이 맞지 않음", 0xC0000142: "DLL 초기화 실패",
+    0xC0000022: "접근이 거부됨", 0xC0000409: "프로그램 내부 오류", 0xC0000428: "서명 확인에 막힘",
+}
+
+
+def game_held() -> bool:
+    """지금 게임을 켜면 스스로 끝나는 상태인가 (같은 이름의 공유 메모리가 있는가)."""
+    if os.name != "nt":
+        return False
+    k = ctypes.WinDLL("kernel32")
+    k.OpenFileMappingA.restype = ctypes.c_void_p
+    k.OpenFileMappingA.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_char_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenFileMappingA(6, 0, MAPPING_NAME)             # FILE_MAP_READ | FILE_MAP_WRITE
+    if h:
+        k.CloseHandle(h)
+    return bool(h)
+
+
+def held_after(seconds: float) -> bool:
+    """방금 끝난 게임이 정리되는 동안 기다린다. 그래도 남아 있으면 True."""
+    end = time.monotonic() + seconds
+    while game_held():
+        if time.monotonic() >= end:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def other_games(except_pid=0, lister=None, path_of=None) -> list:
+    """켜져 있는 같은 계열 프로그램 [(pid, 이름, 경로)] — ESL·HQ 판 게임, 맵 에디터."""
     from arena_core import procs
     if lister is None:
         if not procs.WINDOWS:
-            return False
+            return []
         lister = procs._snapshot
     path_of = path_of or procs._path
-    want = os.path.normcase(os.path.abspath(str(directory)))
-    for pid, name in lister():
-        if "syw2plus" not in name.lower():
+    return [(pid, name, path_of(pid)) for pid, name in lister()
+            if pid != except_pid and ("syw2plus" in name.lower() or name.lower().startswith("map edit"))]
+
+
+def game_labels(games) -> str:
+    return ", ".join(dict.fromkeys(name + (" (맵 에디터)" if "map edit" in name.lower() else "") for _, name, _ in games))
+
+
+def core_error(game_dir, pid) -> str:
+    """ESL 코어([ESL]Syw2plus.dll)가 시작에 실패하면 게임 폴더 ESL_error.log 에 남기는 "pid=N owner=8 error=…" 의 까닭. 없으면 ""."""
+    try:
+        text = (Path(game_dir) / "ESL_error.log").read_bytes()[-16384:].decode("cp949", "replace")
+    except OSError:
+        return ""
+    found = ""
+    for line in text.splitlines():
+        if line.startswith(f"pid={pid} "):
+            found = line.partition("error=")[2].strip() or line.strip()
+    return found
+
+
+class LaunchTrace:
+    """게임을 한 번 실행하는 동안 본 것 — 게임이 메인 메뉴 전에 끝났을 때 까닭을 알려 주고 에러리포트에 담는다."""
+
+    def __init__(self, game_dir):
+        self.game_dir, self.pid, self.compat_layer = Path(game_dir), 0, ""
+        self.started, self.clock = time.strftime("%Y-%m-%d %H:%M:%S"), time.monotonic()
+        self.held_before, self.others_before = game_held(), other_games()
+        self.held_after, self.others_after = False, []
+        self.seconds = self.code = None
+        self.core_error = self.engine = ""
+
+    def exited(self, code, engine=""):
+        """게임이 끝난 직후. engine = 게임 안 DLL 결과(Game.engine_result) — 비어 있으면 메인 메뉴에 오지 못했다."""
+        self.seconds, self.engine = time.monotonic() - self.clock, engine
+        self.code = None if code is None else code & 0xFFFFFFFF
+        self.core_error = core_error(self.game_dir, self.pid)
+        self.held_after, self.others_after = game_held(), other_games(self.pid)
+
+    @property
+    def early(self) -> bool:
+        return self.seconds is not None and not self.engine
+
+    @property
+    def self_exit(self) -> bool:
+        return self.early and self.code == 0 and not self.core_error and self.seconds < SELF_EXIT_SECONDS
+
+    @property
+    def problem(self) -> bool:
+        """메인 메뉴 전에 끝났고, 사용자가 직접 닫은 것(시간이 지난 뒤 종료 코드 0)도 아니다."""
+        return self.early and (self.self_exit or self.code != 0 or bool(self.core_error))
+
+    def reason(self) -> str:
+        if self.core_error:
+            return "게임의 ESL 모드가 시작을 멈췄습니다.\n" + self.core_error
+        if self.code is None:
+            return "게임이 바로 종료되었습니다. (종료 코드를 읽지 못함)"
+        if self.self_exit and (self.held_before or self.held_after):
+            others = self.others_after or self.others_before
+            if others:
+                return "같은 계열 프로그램이 이미 켜져 있어 게임이 스스로 종료되었습니다: " + game_labels(others)
+            return "게임이 이미 켜져 있다는 표시가 윈도우에 남아 있어 게임이 스스로 종료되었습니다. PC를 다시 시작하면 지워집니다."
+        code = str(self.code) if self.code < 0x10000 else f"0x{self.code:08X}"
+        meaning = EXIT_MEANINGS.get(self.code)
+        return f"게임이 바로 종료되었습니다. (종료 코드 {code}{' · ' + meaning if meaning else ''})"
+
+    def text(self) -> str:
+        def games(rows):
+            return " / ".join(f"{name} pid {pid} {path}" for pid, name, path in rows) or "없음"
+
+        def yes(held):
+            return "있음" if held else "없음"
+        out = [f"실행 시각: {self.started} · pid {self.pid}",
+               f"이미 켜져 있다는 표시(공유 메모리 '조선의반격'), 실행 전: {yes(self.held_before)}",
+               f"같은 계열 프로그램, 실행 전: {games(self.others_before)}",
+               f"런처에 걸린 호환성 설정(__COMPAT_LAYER, 게임에는 넘기지 않음): {self.compat_layer or '없음'}"]
+        if self.seconds is None:
+            return "\n".join(out + ["아직 끝나지 않음"])
+        code = "-" if self.code is None else f"{self.code} (0x{self.code:08X}) {EXIT_MEANINGS.get(self.code, '')}".rstrip()
+        return "\n".join(out + [
+            f"종료: {self.seconds:.1f}초 뒤 · 종료 코드 {code}",
+            f"게임 안 DLL: {self.engine or '결과 없음 (메인 메뉴에 오기 전에 끝남)'}",
+            f"ESL 모드 오류(ESL_error.log): {self.core_error or '없음'}",
+            f"종료 뒤 표시: {yes(self.held_after)} · 같은 계열 프로그램: {games(self.others_after)}",
+            "판단: " + (self.reason() if self.problem else "이상 없음")])
+
+
+def compat_settings() -> str:
+    """게임·런처 실행 파일에 걸린 호환성 모드·관리자 권한 설정 (AppCompatFlags\\Layers, 읽기만)."""
+    if os.name != "nt":
+        return "-"
+    import winreg
+    out = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            key = winreg.OpenKey(hive, r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", 0,
+                                 winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
+        except OSError:
             continue
-        path = path_of(pid)
-        if path and os.path.normcase(os.path.dirname(os.path.abspath(path))) == want:
-            return True
-    return False
+        with key:
+            for i in range(winreg.QueryInfoKey(key)[1]):
+                name, value, _ = winreg.EnumValue(key, i)
+                if any(x in os.path.basename(name).lower() for x in ("syw2plus", "rts-arena")):
+                    out.append(f"{name} = {value}")
+    return "\n".join(out) or "없음"
 
 
 # ── 오류 종료 기록 [CrashNotice] — 게임 안 DLL(native/esl_crash.c)이 menu-hook.log 에 남기는 "crash:" 줄 ──
