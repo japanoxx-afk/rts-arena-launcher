@@ -625,6 +625,13 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 - **뜨자마자 꺼짐 (종료 코드 0, v1.0.59 사용자 PC) → 화면 모드 기본 = 창모드 (2026-12-25 사용자 지시)**: 원본 전체화면에서는 게임이 1~2초 만에 창 없이 끝났고 창모드(cnc-ddraw)는 정상.
   게임은 화면 준비(0x44AF6B 의 44C9A0)가 실패하면 오류 창 없이 끝난다. `E.DEFAULT_DISPLAY = 1` (원본 런처 기본은 0 — 이것만 다르다), 8초 안에 끝나면 상태 줄에 화면 모드를 바꿔 보라는 안내,
   `replay.log` 의 `game closed (state, main menu N times, matches N)` 로 어디까지 갔는지 남긴다.
+- **메뉴 화면의 입력 칸·단추가 그림과 어긋남 (2026-12-27 사용자 리포트 '1280 해상도로 인터넷 플레이 — 로그인·계정 만들기·방 만들기')**: 게임의 메뉴는 Win32 대화상자다
+  (리소스 16개, 모두 320×240 단위 · 글꼴 "System" 10pt · WS_POPUP; CreateDialogParamA 7곳·DialogBoxParamA 9곳). System 글꼴이 8×16 일 때 640×480 픽셀이고 게임은 그 위에 640×480 그림을 그린다.
+  창모드의 cnc-ddraw 는 프로세스를 DPI 인식으로 바꾼다 → **Windows 배율이 100% 가 아니면**(125% = 글꼴 10×20) 대화상자와 컨트롤이 그만큼 커지고 그림은 그대로 (원본 전체화면은 cnc-ddraw 가 없어 맞는다).
+  `arena_games/samguk_p2p/dialogs.c`(불러오기 DLL 에 넣어 컴파일, 표시 문자열 `… loader 3`): 실행 파일 import 표의 두 함수를 받아, 게임이 WM_INITDIALOG 를 처리한 직후 단위(MapDialogRect)가 8×16 이 아니면
+  대화상자·컨트롤의 자리·크기를 8/가로 · 16/세로 로 줄이고 16픽셀 글꼴(System, 안 되면 굴림)을 넣는다. 콤보 상자는 펼친 높이로. 배율 100% 면 아무것도 안 함. 끄기 = 환경 변수 `SAMGUK_DIALOG_FIT=0`.
+  게임은 컨트롤을 스스로 옮기지 않는다(SetWindowPos 없음). 시험 `tests/test_samguk_dialogs.py` (Windows: `test/dialog_host.c` + `dialog.rc` — 글꼴을 크게 한 대화상자로 같은 상황). **실제 게임 확인 전.**
+  남은 것: 메뉴는 여전히 창의 왼쪽 위 640×480 자리에만 나온다 (cnc-ddraw `fixchilds=2` — 창 크기만큼 늘리지는 않는다, 원본 런처도 같음).
 - 배경음악: SamKook.exe 도 `_INMM.dll` 을 쓴다 → 게임 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워와 같은 처리, 원본 런처에는 없던 것).
 - 맵: 게임 시작 때·⚙ `맵 다운로드` — GitHub `maps/catalog.tsv` (못 받으면 들어 있는 목록)의 맵을 게임 `Mission` 폴더에 (크기·SHA-256·P32M 확인, 있는 파일은 덮어쓰지 않음).
 - **옮기지 않은 것** (삼국통일): 자체 업데이트(통합런처가 대신), 충돌 진단 모드(GameMonitor.exe — 게임을 디버거로 띄움: 백신 규칙), 맵 미니맵 프리뷰(MapPreviewRenderer.exe — 게임의 MapEditor.dll 을 쓰는 x86 도우미),

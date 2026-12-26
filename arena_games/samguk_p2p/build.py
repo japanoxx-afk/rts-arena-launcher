@@ -2,7 +2,7 @@
 
     python arena_games/samguk_p2p/build.py        →  arena_games/samguk_p2p/wsock32.dll
 
-loader.c 가 천년의신화의 중계 코드(../mmyth_p2p/mmp2p.c)와 리플레이 코드(replay.c)를 넣어 컴파일한다 — 둘 중 하나를 고치면 다시 빌드된다.
+loader.c 가 천년의신화의 중계 코드(../mmyth_p2p/mmp2p.c)·리플레이 코드(replay.c)·메뉴 화면 맞춤(dialogs.c)을 넣어 컴파일한다 — 하나를 고치면 다시 빌드된다.
 thunks.inc = wsock32.def 의 함수마다 'jmp [진짜 함수]' (만들어지는 파일, 저장소에 넣지 않음).
 """
 import os
@@ -46,7 +46,7 @@ def replay_host(out, windows):
 
 def main():
     thunks()
-    cmd = CC + ["-shared", "-o", "wsock32.dll", "loader.c", "wsock32.def", "-lws2_32", "-luser32"]
+    cmd = CC + ["-shared", "-o", "wsock32.dll", "loader.c", "wsock32.def", "-lws2_32", "-luser32", "-lgdi32"]
     print(" ".join(cmd))
     subprocess.run(cmd, check=True, cwd=HERE)
     test = os.path.join(HERE, "test")
@@ -54,6 +54,9 @@ def main():
         subprocess.run(CC + ["-o", os.path.join("test", "host.exe"), os.path.join("test", "host.c")], check=True, cwd=HERE)
     if os.path.isfile(os.path.join(test, "replay_host.c")):
         replay_host(os.path.join(test, "replay_host.exe"), windows=True)
+    if os.path.isfile(os.path.join(test, "dialog_host.c")):       # dialogs.c 시험 (대화상자 리소스는 zig 가 컴파일)
+        subprocess.run(CC + ["-o", os.path.join("test", "dialog_host.exe"), os.path.join("test", "dialog_host.c"),
+                             os.path.join("test", "dialog.rc"), "-luser32"], check=True, cwd=HERE)
     for folder in (HERE, test):
         if os.path.isdir(folder):
             for name in os.listdir(folder):

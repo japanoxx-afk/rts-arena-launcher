@@ -18,8 +18,9 @@
 #include "../mmyth_p2p/mmp2p.c"
 
 #include "replay.c"          /* 리플레이 기록·재생 (SAMGUK_REPLAY_DIR 가 있을 때만) */
+#include "dialogs.c"         /* 메뉴 화면의 입력 칸·단추를 그림에 맞춘다 (Windows 배율이 100% 가 아닐 때) */
 
-const char samguk_loader_mark[] = "RTS-Arena samguk relay loader 2";
+const char samguk_loader_mark[] = "RTS-Arena samguk relay loader 3";
 
 #include "thunks.inc"        /* ORDINALS[], COUNT, void *g_real[COUNT], naked t_<이름> */
 
@@ -98,6 +99,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(self);
         resolve();
         samguk_replay_install();
+        samguk_dialogs_install();
         if (GetEnvironmentVariableA("SAMGUK_RELAY_SERVER", NULL, 0)) {
             t = CreateThread(NULL, 0, start_relay, NULL, 0, NULL);
             if (t) CloseHandle(t);
