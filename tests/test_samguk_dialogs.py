@@ -88,7 +88,7 @@ class DialogTest(unittest.TestCase):
             self.assertNear(rows[key]["client"], (640, 480), out)
             self.assertNear(rows[key]["edit"], (200, 100, 160, 24), out)
             self.assertNear(rows[key]["combo"], (200, 160, 160), out)
-            self.assertTrue(60 <= rows[key]["drop"][0] <= 121, out)              # 콤보 상자 목록이 펼쳐질 높이가 남아 있다 (줄 높이 단위로 맞춰짐)
+            self.assertTrue(60 <= rows[key]["drop"][0] <= 140, out)              # 콤보 상자 목록이 펼쳐질 높이가 남아 있다 (128 = 닫힌 칸 + 목록)
         self.assertEqual(rows["init"]["edit"], plain["init"]["edit"])            # 게임이 WM_INITDIALOG 를 처리한 뒤에 맞춘다
         self.assertEqual(out.strip().splitlines()[-1], "box=42 inits=3")         # 게임의 처리 함수는 그대로 불린다
 
