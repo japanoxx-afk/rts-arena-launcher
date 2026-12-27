@@ -20,7 +20,7 @@ namespace Esl {
         static readonly Color Back=Color.FromArgb(28,24,18),Gold=Color.FromArgb(214,180,110),Text1=Color.FromArgb(230,220,195),Dim=Color.FromArgb(190,180,150);
         static readonly int[] Speeds={100,200,400,800},Scales={100,150,200,250,300};
         readonly RadioButton normal=new RadioButton(),stretch=new RadioButton(),wide=new RadioButton(),full=new RadioButton(),windowed=new RadioButton(),arena=new RadioButton(),chungmu=new RadioButton();
-        readonly CheckBox intro=new CheckBox(),lockMouse=new CheckBox(),record=new CheckBox(),hero=new CheckBox(),autoUpdate=new CheckBox();
+        readonly CheckBox intro=new CheckBox(),lockMouse=new CheckBox(),record=new CheckBox(),hero=new CheckBox(),music=new CheckBox(),autoUpdate=new CheckBox();
         readonly ComboBox speed=new ComboBox(),scale=new ComboBox();
         readonly TextBox folder=new TextBox();
         readonly Label status=new Label();
@@ -31,7 +31,7 @@ namespace Esl {
         public event Action StartRequested,ReplaysRequested,FolderRequested,UpdateRequested,ReportRequested;
 
         public LauncherForm(Settings settings) {
-            Text="ESL 런처 "+PatchNotes.CurrentLabel; ClientSize=new Size(480,680);
+            Text="ESL 런처 "+PatchNotes.CurrentLabel; ClientSize=new Size(480,706);
             FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false; StartPosition=FormStartPosition.CenterScreen;
             BackColor=Back; ForeColor=Text1; Font=new Font("맑은 고딕",9f);
 
@@ -63,30 +63,31 @@ namespace Esl {
             Option(intro,"인트로 영상 건너뛰기",376,settings.SkipIntro);
             Option(record,"전투 자동 녹화",402,settings.RecordReplays);
             Option(hero,"장수 프로필 표시 (왼쪽 위 초상화, 체력·마나)",428,settings.HeroProfile);
-            Controls.Add(new Label{Text="리플레이 시작 배속",Bounds=new Rectangle(30,459,130,20)});
-            speed.DropDownStyle=ComboBoxStyle.DropDownList; speed.Bounds=new Rectangle(164,456,80,24);
+            Option(music,"배경음악 (게임 설정의 배경음악을 켜고 시작)",454,settings.Music);
+            Controls.Add(new Label{Text="리플레이 시작 배속",Bounds=new Rectangle(30,485,130,20)});
+            speed.DropDownStyle=ComboBoxStyle.DropDownList; speed.Bounds=new Rectangle(164,482,80,24);
             foreach(int v in Speeds)speed.Items.Add((v/100)+"배");
             speed.SelectedIndex=Math.Max(0,Array.IndexOf(Speeds,settings.ReplaySpeed)); Controls.Add(speed);
 
-            Title("게임 폴더",496);
-            folder.Bounds=new Rectangle(30,523,344,23); folder.ReadOnly=true; folder.BackColor=Color.FromArgb(40,34,26); folder.ForeColor=Text1; folder.BorderStyle=BorderStyle.FixedSingle; folder.TabStop=false; Controls.Add(folder);
-            Style(change,"변경",new Rectangle(382,521,80,27));
+            Title("게임 폴더",522);
+            folder.Bounds=new Rectangle(30,549,344,23); folder.ReadOnly=true; folder.BackColor=Color.FromArgb(40,34,26); folder.ForeColor=Text1; folder.BorderStyle=BorderStyle.FixedSingle; folder.TabStop=false; Controls.Add(folder);
+            Style(change,"변경",new Rectangle(382,547,80,27));
 
-            Option(autoUpdate,"자동으로 업데이트 확인",560,settings.AutoUpdate); autoUpdate.Width=190;
-            Style(report,"에러리포트",new Rectangle(226,558,90,27));
-            Style(history,"업데이트 내역 보기",new Rectangle(140,624,134,40));
-            Style(update,"지금 업데이트 확인",new Rectangle(322,558,140,27));
+            Option(autoUpdate,"자동으로 업데이트 확인",586,settings.AutoUpdate); autoUpdate.Width=190;
+            Style(report,"에러리포트",new Rectangle(226,584,90,27));
+            Style(history,"업데이트 내역 보기",new Rectangle(140,650,134,40));
+            Style(update,"지금 업데이트 확인",new Rectangle(322,584,140,27));
 
-            status.Bounds=new Rectangle(18,596,444,20); status.ForeColor=Dim; status.AutoEllipsis=true; Controls.Add(status);
-            Style(replays,"리플레이 목록",new Rectangle(18,624,114,40));
-            Style(start,"게임 시작",new Rectangle(282,624,180,40)); start.Font=new Font("맑은 고딕",12f,FontStyle.Bold);
+            status.Bounds=new Rectangle(18,622,444,20); status.ForeColor=Dim; status.AutoEllipsis=true; Controls.Add(status);
+            Style(replays,"리플레이 목록",new Rectangle(18,650,114,40));
+            Style(start,"게임 시작",new Rectangle(282,650,180,40)); start.Font=new Font("맑은 고딕",12f,FontStyle.Bold);
             AcceptButton=start;
 
             EventHandler save=delegate {
                 if(filling)return;
                 settings.Windowed=windowed.Checked; settings.WindowScale=Scales[scale.SelectedIndex]; settings.LockMouse=lockMouse.Checked;
                 scale.Enabled=lockMouse.Enabled=windowed.Checked;
-                settings.WideScreen=wide.Checked; settings.Stretch=stretch.Checked; settings.SkipIntro=intro.Checked; settings.RecordReplays=record.Checked; settings.HeroProfile=hero.Checked;
+                settings.WideScreen=wide.Checked; settings.Stretch=stretch.Checked; settings.SkipIntro=intro.Checked; settings.RecordReplays=record.Checked; settings.HeroProfile=hero.Checked; settings.Music=music.Checked;
                 settings.MatchServer=chungmu.Checked?Settings.Chungmugong:Settings.RtsArena;
                 settings.AutoUpdate=autoUpdate.Checked; settings.ReplaySpeed=Speeds[speed.SelectedIndex]; settings.Save();
                 if(gameRunning)SetStatus("바꾼 설정은 게임을 껐다가 다시 켜면 적용됩니다.");
@@ -95,7 +96,7 @@ namespace Esl {
             EventHandler sizes=delegate { filling=true; int i=scale.SelectedIndex; FillScales(); scale.SelectedIndex=i; filling=false; };
             wide.CheckedChanged+=sizes; stretch.CheckedChanged+=sizes;
             windowed.CheckedChanged+=save; chungmu.CheckedChanged+=save; scale.SelectedIndexChanged+=save; lockMouse.CheckedChanged+=save;
-            wide.CheckedChanged+=save; stretch.CheckedChanged+=save; intro.CheckedChanged+=save; record.CheckedChanged+=save; hero.CheckedChanged+=save; autoUpdate.CheckedChanged+=save; speed.SelectedIndexChanged+=save;
+            wide.CheckedChanged+=save; stretch.CheckedChanged+=save; intro.CheckedChanged+=save; record.CheckedChanged+=save; hero.CheckedChanged+=save; music.CheckedChanged+=save; autoUpdate.CheckedChanged+=save; speed.SelectedIndexChanged+=save;
             start.Click+=delegate { if(StartRequested!=null)StartRequested(); };
             replays.Click+=delegate { if(ReplaysRequested!=null)ReplaysRequested(); };
             change.Click+=delegate { if(FolderRequested!=null)FolderRequested(); };

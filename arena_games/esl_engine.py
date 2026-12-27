@@ -42,7 +42,7 @@ SCALES = (100, 150, 200, 250, 300)     # 창 크기(%)
 
 # [Settings] 기본값
 DEFAULTS = {"record": True, "skip_intro": True, "replay_speed": 100, "wide": False, "stretch": False, "windowed": False,
-            "window_scale": 150, "lock_mouse": True, "hero_profile": True,
+            "window_scale": 150, "lock_mouse": True, "hero_profile": True, "music": True,
             "match_server": "chungmugong"}
 MATCH_SERVERS = ("chungmugong", "rtsarena")      # [Settings.Chungmugong·RtsArena] 인터넷 대전(HQNET) 서버
 
@@ -553,6 +553,32 @@ def engine_copy() -> Path:
     return out
 
 
+# [GameConfig] 게임 설정 파일 config.hq = 게임 메모리 0x669590 의 설정 블록 그대로(468바이트). +8 = 배경음악 켬
+# (전투 시작이 1일 때만 음악을 튼다), +12 = 지금 틀고 있음. 배포된 게임 폴더는 0 이라 배경음악이 나오지 않았다.
+CONFIG_FILE, CONFIG_SIZE, CONFIG_MUSIC, CONFIG_PLAYING = "config.hq", 468, 8, 12
+
+
+def set_music(game_dir, on: bool) -> bool:
+    """[GameConfig.SetMusic] 게임을 띄우기 전에 배경음악 설정을 옵션값으로. 파일이 없으면(게임이 기본값 = 켬 으로 만든다)·
+    크기가 다르면(모르는 판) 건드리지 않는다. 바꿨으면 True."""
+    path = Path(game_dir) / CONFIG_FILE
+    try:
+        data = bytearray(path.read_bytes())
+        if len(data) != CONFIG_SIZE:
+            return False
+        want = (1 if on else 0).to_bytes(4, "little")
+        if data[CONFIG_MUSIC:CONFIG_MUSIC + 4] == want and data[CONFIG_PLAYING:CONFIG_PLAYING + 4] == want:
+            return False
+        data[CONFIG_MUSIC:CONFIG_MUSIC + 4] = want
+        data[CONFIG_PLAYING:CONFIG_PLAYING + 4] = want
+        path.write_bytes(bytes(data))
+        log(f"배경음악 설정: {'켬' if on else '끔'} (config.hq)")
+        return True
+    except OSError as exc:
+        log(f"배경음악 설정 실패: {exc}")
+        return False
+
+
 def environment(game_dir, s: dict, play_replay=None, session=None, engine=None, version="") -> dict:
     """[GameSession.Start]·[LauncherContext.StartGame] 가 게임에 물려주는 환경 변수 (주입된 DLL 이 읽음) + 불러오기용."""
     exe = Path(game_dir) / GAME_EXE
@@ -929,7 +955,7 @@ def sync_text(info: dict) -> str:
 def sync_report(game_dir, prefs: dict, limit=10) -> str:
     """에러리포트 '대전 동기 확인': 지금 화면 설정, 최근 네트워크 경기마다 화면 크기·동기 결과, 게임 안 DLL 의 sync 줄."""
     text = [f"지금 설정: 화면 {'1024x600 (와이드)' if prefs.get('wide') else '800x600 (16:9 늘리기)' if prefs.get('stretch') else '800x600'}, "
-            f"장수 프로필 {'켬' if prefs.get('hero_profile', True) else '끔'}, 대전 서버 {prefs.get('match_server', '?')}",
+            f"장수 프로필 {'켬' if prefs.get('hero_profile', True) else '끔'}, 배경음악 {'켬' if prefs.get('music', True) else '끔'}, 대전 서버 {prefs.get('match_server', '?')}",
             "게임은 턴마다 난수 상태 4비트를 서로 비교한다 (다르면 '컴퓨터 간의 동기가 끊어졌습니다'). 아래는 그 검사의 기록이다.",
             "최근 네트워크 경기 (리플레이 기록 정보):"]
     rows = []

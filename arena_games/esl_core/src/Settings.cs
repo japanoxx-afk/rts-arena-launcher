@@ -12,6 +12,7 @@ namespace Esl {
         public bool RecordReplays=true;
         public bool SkipIntro=true;
         public bool HeroProfile=true; // 게임 화면 왼쪽 위의 장수 초상화
+        public bool Music=true;       // 배경음악: 게임 설정 파일(config.hq)의 배경음악 항목을 이 값으로 맞추고 시작
         public int ReplaySpeed=100;   // 리플레이 시작 배속(%)
         public bool WideScreen=false; // 1024×600 와이드 화면
         public bool Stretch=false;    // 800×600 화면을 16:9로 늘려 표시 (WideScreen이 켜져 있으면 무시)

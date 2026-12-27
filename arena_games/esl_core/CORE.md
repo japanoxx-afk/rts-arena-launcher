@@ -1,6 +1,6 @@
 # esl_core — 조선의반격 ESL 런처 소스 복사본
 
-- 원본: japanoxx-afk/esl@eb04c9f56fdd5dedf210d574c7c4cdd1e18a1620 (ESL 런처 v0.5.26)
+- 원본: japanoxx-afk/esl@32b83b012afbf7609c57bba61c8fa0954b799b8d (ESL 런처 v0.5.27)
 - `tools/sync_esl.py` 가 만든다. **직접 고치지 않는다** (다음 동기화 때 덮어써짐).
 - src/: C# 원본. `arena_games/esl_engine.py`·`esl.py` 에 이식
 - native/: 게임 안 DLL esl_menu.dll 소스. 빌드 때 `tools/build_esl_engine.py` 로 컴파일

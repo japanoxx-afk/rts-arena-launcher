@@ -222,6 +222,7 @@ namespace Esl {
             Environment.SetEnvironmentVariable("ESL_REPLAY_SPEED",settings.ReplaySpeed.ToString());
             Environment.SetEnvironmentVariable("ESL_HERO_PROFILE",settings.HeroProfile?"1":"0");
             Environment.SetEnvironmentVariable("ESL_NET_SERVER",settings.MatchServer==Settings.RtsArena?Settings.RtsArena:Settings.Chungmugong);
+            GameConfig.SetMusic(gameFolder,settings.Music);
             Exception failed=TryStart(playReplay);
             var exited=failed as GameExitedException;
             // 먼저 켜졌던 게임이 막 정리되던 순간이면 게임이 스스로 끝납니다. 그 표시가 사라졌으면 한 번만 다시 켭니다.

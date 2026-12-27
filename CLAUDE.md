@@ -542,6 +542,10 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   → 시작 전 `JoseonEsl._close_other_games` (표시가 있으면 3초 기다리고, 남은 프로그램 이름을 알려 주고 끝낼지 물음). 그래도 메인 메뉴 전에 끝나면 `esl_engine.LaunchTrace` 가 종료 코드·
   `ESL_error.log`(ESL 코어 초기화 실패 = 종료 코드 238)·켜져 있던 프로그램으로 까닭을 말하고 에러리포트를 권한다. 리포트 '조선의반격 마지막 실행'. 메인 메뉴 도달 여부 = 세션 `engine.txt`.
   **다음 리포트의 종료 코드로 원인을 가린다.** 게임에 `__COMPAT_LAYER` 를 넘기지 않는다. 에러리포트 화면(C# ErrorReport·ReportForm)은 옮기지 않는다 — 통합런처 것이 이미 있다. 시험 `LaunchTraceTest`.
+- **배경음악이 안 나옴 (2026-12-26 사용자 리포트 '리플레이·일반 게임 모두', ESL 0.5.27)**: 음악은 `[ESL]Syw2plus.dll` 이 게임의 CD 음악 호출(0x406366…)을 받아 `bgm\TrackNN.mp3` 를 튼다.
+  게임은 설정 블록 0x669590(468바이트 = `config.hq` 그대로)의 +8(0x669598)이 1일 때만 전투 시작(0x41B7AF·0x42497B)에서 재생을 부르는데, **배포된 게임 폴더의 config.hq 는 그 값이 0** 이었다.
+  톱니 `배경음악`(settings `music`, 기본 켬) → 게임 시작 전에 `esl_engine.set_music`(= 원본 `GameConfig.SetMusic`)이 +8·+12 를 맞춘다 (파일이 468바이트일 때만; 없으면 게임이 켬으로 만든다).
+  게임 안 설정 화면에서 끄면 다음 시작 때 다시 옵션값으로 돌아간다. 실제 게임 확인 전 — 켜도 안 나오면 DLL 쪽(mp3 재생)을 본다.
 - **옮기지 않은 것**: 자체 업데이트(통합런처가 대신), 게임 다운로드(통합런처 설치 — 같은 NAS 링크 `games.esl.setup_url`), .eslreplay 파일 연결·단일 실행 뮤텍스·트레이.
 - **자동 반영**: `sync-esl.yml`(매시 57분, esl `src/AppInfo.cs` Version 비교) → `tools/sync_esl.py` → Windows 에서 DLL 빌드·테스트 → ARENA_VERSION 올린 커밋.
   게임 안 DLL(C)만 바뀐 버전은 그대로 통과. C# 이 바뀌면 이식 계약이 실패해 이슈 → esl_engine.py 를 맞추고 `python tools/sync_esl.py --mark-ported`.

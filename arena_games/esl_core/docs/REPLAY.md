@@ -91,6 +91,10 @@ uint32 0xFFFFFFFF (끝 표시, 없으면 비정상 종료 기록으로 거부)
 
 메타 JSON: `FormatVersion`, `LauncherVersion`, `GameExeSha256`, `Recorded`, `Map`, `DurationSeconds`, `Ticks`, `Players[{Slot,Name,Nation,Human}]`.
 
+## 배경음악 (0.5.27)
+
+게임 설정 블록 `0x669590`(468바이트, 생성자 `0x416530`이 기본값을 넣고 `config.hq`에 그대로 저장)의 `+8`(`0x669598`)이 배경음악 켬이다. 전투 시작(`0x41B7AF`, 불러오기·재생 `0x42497B`)은 이 값이 1일 때만 CD 음악 재생 `0x406500`을 부르고, 설정 화면의 확인란(`0x4D2300`)도 이 값을 보인다. `+0xC`는 지금 틀고 있는지(`0x416670`). 음악 자체는 `[ESL]Syw2plus.dll`이 그 CD 호출들(`0x406366`…)을 받아 `bgm\TrackNN.mp3`를 튼다. 배포된 게임 폴더의 `config.hq`는 `+8`이 0이라 음악이 나오지 않았다 → 런처가 시작 전에 옵션값으로 맞춘다(`src/GameConfig.cs`, 파일이 468바이트일 때만). `tests/test_replay_clips.py EXE`가 주소를 확인.
+
 ## 현재 상태
 
 - 0.4.0: 배속·일시정지·한 틱 진행, 상태 줄과 경기 시간, 전체 시야, 끝·어긋남 안내, 강제 종료 복구, 목록의 맵·참가자, 파일 연결.

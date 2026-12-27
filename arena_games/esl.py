@@ -70,6 +70,8 @@ class JoseonEsl(GameModule):
              "set": lambda v: self._set("record", v)},
             {"type": "check", "label": "장수 프로필 표시 (왼쪽 위 초상화, 체력·마나)", "value": s["hero_profile"],
              "set": lambda v: self._set("hero_profile", v)},
+            {"type": "check", "label": "배경음악 (게임 설정의 배경음악을 켜고 시작)", "value": s["music"],
+             "set": lambda v: self._set("music", v)},
             {"type": "choice", "label": "리플레이 시작 배속", "value": s["replay_speed"],
              "choices": [(v, f"{v // 100}배") for v in E.SPEEDS], "set": lambda v: self._set("replay_speed", v)},
             {"type": "check", "label": "창모드", "value": s["windowed"], "set": lambda v: self._set("windowed", v)},
@@ -115,6 +117,7 @@ class JoseonEsl(GameModule):
         self._close_other_games()
         self._directplay_warning()
         try:
+            E.set_music(game, self.prefs().get("music", True))
             handle = E.start(game, self.prefs(), play_replay, version=f"arena-{ARENA_VERSION}")
         except (E.EslError, OSError) as exc:
             raise NotReady(str(exc)) from None

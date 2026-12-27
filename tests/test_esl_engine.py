@@ -125,6 +125,28 @@ class ContractTest(unittest.TestCase):
         self.assertIn('"/api/esl/replays"', a)
         self.assertIn('=="net=1"', a)
 
+    def test_music_setting_is_the_launchers(self):
+        g = cs("GameConfig.cs")
+        for name, value in (("FileName", f'"{E.CONFIG_FILE}"'), ("Size", E.CONFIG_SIZE), ("MusicOffset", E.CONFIG_MUSIC),
+                            ("PlayingOffset", E.CONFIG_PLAYING)):
+            self.assertRegex(g, rf"\b{name}={re.escape(str(value))}[,;]")
+        self.assertIn("GameConfig.SetMusic(gameFolder,settings.Music)", cs("Program.cs"))
+        tmp = Path(tempfile.mkdtemp())
+        self.assertFalse(E.set_music(tmp, True))                       # 파일 없음: 게임이 기본값으로 만든다
+        (tmp / E.CONFIG_FILE).write_bytes(bytes(100))
+        self.assertFalse(E.set_music(tmp, True))                       # 모르는 크기: 그대로
+        self.assertEqual((tmp / E.CONFIG_FILE).read_bytes(), bytes(100))
+        blank = bytearray(range(256)) + bytearray(212)
+        blank[8:16] = bytes(8)
+        (tmp / E.CONFIG_FILE).write_bytes(bytes(blank))
+        self.assertTrue(E.set_music(tmp, True))
+        got = (tmp / E.CONFIG_FILE).read_bytes()
+        self.assertEqual(got[8:16], b"\x01\0\0\0\x01\0\0\0")
+        self.assertEqual(got[:8] + got[16:], bytes(blank[:8] + blank[16:]))   # 나머지 설정은 그대로
+        self.assertFalse(E.set_music(tmp, True))                       # 이미 같은 값이면 쓰지 않는다
+        self.assertTrue(E.set_music(tmp, False))
+        self.assertEqual((tmp / E.CONFIG_FILE).read_bytes()[8:16], bytes(8))
+
     def test_settings_defaults(self):
         s = cs("Settings.cs")
         m = re.search(r'RtsArena="(\w+)",Chungmugong="(\w+)"', s)
@@ -134,7 +156,7 @@ class ContractTest(unittest.TestCase):
         self.assertIn('lstrcmpA(choice, "chungmugong")', (CORE / "native" / "esl_net.c").read_text(encoding="utf-8"))
         for cs_name, ours in (("RecordReplays", "record"), ("SkipIntro", "skip_intro"), ("ReplaySpeed", "replay_speed"),
                               ("WideScreen", "wide"), ("Stretch", "stretch"), ("Windowed", "windowed"), ("WindowScale", "window_scale"),
-                              ("LockMouse", "lock_mouse"), ("HeroProfile", "hero_profile")):
+                              ("LockMouse", "lock_mouse"), ("HeroProfile", "hero_profile"), ("Music", "music")):
             m = re.search(rf"\b{cs_name}\s*=\s*(\w+)", s)
             self.assertIsNotNone(m, cs_name)
             want = {"true": True, "false": False}.get(m.group(1), m.group(1))
