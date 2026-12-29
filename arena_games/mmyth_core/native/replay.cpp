@@ -25,6 +25,10 @@ struct Command {uint32_t player; Packet packet;};
 struct Frame {State before,after; uint32_t result,count;};
 static_assert(sizeof(Frame)==40,"wire format");
 std::wstring root;
+// A game process can play several battles. Each recording gets its own session folder: the
+// first one is the launcher's (root), the following ones are root-2, root-3, ... next to it
+// (see nextRecording). recordRoot is where the current recording and its status are written.
+std::wstring recordRoot;unsigned recordings=0;
 bool playback=false,active=false,failed=false,privateSave=false,inside=false;
 bool completed=false,hudOnly=false;
 #include "battle_music.h"
@@ -67,7 +71,7 @@ LRESULT CALLBACK replayWindowProc(HWND window,UINT message,WPARAM key,LPARAM dat
 struct StatusLock {CRITICAL_SECTION section;StatusLock(){InitializeCriticalSection(&section);}} statusLockStorage;
 CRITICAL_SECTION& statusLock=statusLockStorage.section;bool statusFinal=false;
 void writeStatus(const char* message){
- std::wstring path=root+L"\\status.txt";
+ std::wstring path=(recordRoot.empty()?root:recordRoot)+L"\\status.txt";
  HANDLE f=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,CREATE_ALWAYS,0,nullptr);
  if(f!=INVALID_HANDLE_VALUE){DWORD n;WriteFile(f,message,(DWORD)strlen(message),&n,nullptr);CloseHandle(f);}
 }
@@ -263,7 +267,7 @@ struct ObserverDots {
 // Record the table when a recording starts and put it back after the restore.
 bool playerPresent(unsigned slot){unsigned nation=mem<uint8_t>(0xb137bc+slot*0x33d4);return nation&&nation!=6;}
 bool playerHuman(unsigned slot){return playerPresent(slot)&&!mem<uint8_t>(0xb137bc+slot*0x33d4+2);}
-void saveNames(){FILE* f=_wfopen((root+L"\\names.bin").c_str(),L"wb");if(f){fwrite((void*)0x7a0d38,1,120,f);fclose(f);}}
+void saveNames(){FILE* f=_wfopen((recordRoot+L"\\names.bin").c_str(),L"wb");if(f){fwrite((void*)0x7a0d38,1,120,f);fclose(f);}}
 void restoreNames(){
  uint8_t names[120];bool recorded=false;FILE* f=_wfopen((root+L"\\names.bin").c_str(),L"rb");
  if(f){recorded=fread(names,1,120,f)==120;fclose(f);}
@@ -392,7 +396,14 @@ void finish(){
  if(playback&&musicAvailable)requestMusic(0);
  if(output){uint32_t end=0xffffffff;write(&end,4);fflush(output);fclose(output);output=nullptr;}
  active=false;
+#if defined(MYTH_REPLAY_TEST)||defined(MYTH_PERF_TEST)||defined(MYTH_HUD_TEST)
  completed=true;
+#else
+ // A finished recording does not end recording for this process: the next battle starts a new
+ // one (begin -> nextRecording). Until 2026-12-29 only the first battle of a launch was kept,
+ // so every later match of a lobby evening had no replay.
+ if(playback||failed)completed=true;else{frames=0;frame=Frame{};commands.clear();}
+#endif
  if(!failed)status("COMPLETE");
 }
 int __cdecl savePath(int /*slot*/,char* path){
@@ -421,8 +432,36 @@ bool checkpointOperation(bool load){
  privateSave=false;
  return result==1;
 }
+// The session folder of a following recording: "<root>-<n>" with a copy of the launcher's
+// identity.json whose RecordedAt is now. Both launchers publish every finished session they
+// find under R\ (Replays.Recover), so nothing else has to know about the new folder.
+bool copyIdentity(const std::wstring& to){
+ FILE* f=_wfopen((root+L"\\identity.json").c_str(),L"rb");if(!f)return false;
+ std::string text;char block[4096];size_t n;while((n=fread(block,1,sizeof(block),f))>0){text.append(block,n);if(text.size()>65536)break;}fclose(f);
+ size_t key=text.find("\"RecordedAt\"");if(key==std::string::npos||text.size()>65536)return false;
+ size_t colon=text.find(':',key+12);if(colon==std::string::npos)return false;
+ size_t first=text.find_first_not_of(" \t\r\n",colon+1);if(first==std::string::npos||text[first]!='"')return false;
+ size_t last=text.find('"',first+1);if(last==std::string::npos)return false;
+ SYSTEMTIME t;GetSystemTime(&t);char now[40];
+ sprintf_s(now,"%04u-%02u-%02uT%02u:%02u:%02u.%03u0000Z",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds);
+ text.replace(first+1,last-first-1,now);
+ f=_wfopen((to+L"\\identity.json").c_str(),L"wb");if(!f)return false;
+ bool ok=fwrite(text.data(),1,text.size(),f)==text.size();return fclose(f)==0&&ok;
+}
+bool nextRecording(){
+ std::wstring next=root+L"-"+std::to_wstring(recordings+1);
+ char path[MAX_PATH];BOOL replaced=FALSE;
+ if(!WideCharToMultiByte(CP_ACP,WC_NO_BEST_FIT_CHARS,(next+L"\\initial.dat").c_str(),-1,path,MAX_PATH,nullptr,&replaced)||replaced||strlen(path)>=120)return false;
+ if(!CreateDirectoryW(next.c_str(),nullptr)||!copyIdentity(next))return false;
+ strcpy_s(checkpoint,path);
+ EnterCriticalSection(&statusLock);recordRoot=next;statusFinal=false;pendingProgress[0]=0;LeaveCriticalSection(&statusLock);
+ return true;
+}
 void begin(){
  if(active||failed)return;
+ // No folder for a following recording (no identity.json = the launcher is not recording, or
+ // the folder cannot be made): keep what was recorded and stop, as before.
+ if(!playback&&recordings&&!nextRecording()){completed=true;return;}
  if(playback){
   // Start a local battle first so native resources and DirectDraw surfaces exist.
   // The native full loader restores the recorded map, player slots and objects.
@@ -438,17 +477,17 @@ void begin(){
   bool ok=checkpointOperation(false);
   memcpy((void*)(0xa6e9a8+0x6cc),queue,sizeof(queue));
   if(!ok||!equal(before,snapshot())){fail("ERROR: initial save changed simulation state");return;}
-  std::wstring path=root+L"\\commands.partial";
+  std::wstring path=recordRoot+L"\\commands.partial";
   output=_wfopen(path.c_str(),L"wb");if(!output){fail("ERROR: cannot create recording");return;}
   setvbuf(output,nullptr,_IOFBF,1024*1024);
   write("MYTHRP01",8);
-  saveNames();
+  saveNames();++recordings;
  }
  active=true;status(playback?"PLAYING":"RECORDING");
  if(playback){FILE* f=_wfopen((root+L"\\timing.txt").c_str(),L"rb");if(f){unsigned n=0;if(fscanf(f,"%u",&n)==1&&n>=10&&n<=1000)tickMilliseconds=n;fclose(f);}}
  else {
   tickMilliseconds=((uint32_t(__cdecl*)())0x466960)();
-  FILE* f=_wfopen((root+L"\\timing.txt").c_str(),L"wb");if(f){fprintf(f,"%u",tickMilliseconds);fclose(f);}
+  FILE* f=_wfopen((recordRoot+L"\\timing.txt").c_str(),L"wb");if(f){fprintf(f,"%u",tickMilliseconds);fclose(f);}
  }
  LARGE_INTEGER frequency;QueryPerformanceFrequency(&frequency);clockFrequency=frequency.QuadPart;playbackClock=counterNow();
 }
@@ -705,7 +744,7 @@ __declspec(naked) void colorLoopHook(){__asm {
 bool install(){
  wchar_t dir[32768],mode[16];
  if(!GetEnvironmentVariableW(L"MYTH_REPLAY_DIR",dir,32768))return true;
- root=dir;GetEnvironmentVariableW(L"MYTH_REPLAY_MODE",mode,16);loadKeyMap();playback=!wcscmp(mode,L"play");hudOnly=!wcscmp(mode,L"hud");
+ root=dir;recordRoot=root;GetEnvironmentVariableW(L"MYTH_REPLAY_MODE",mode,16);loadKeyMap();playback=!wcscmp(mode,L"play");hudOnly=!wcscmp(mode,L"hud");
  // The native CRT uses ANSI file names. A launcher-created short ASCII staging
  // directory is required; never silently replace an unrepresentable path.
  BOOL replaced=FALSE;

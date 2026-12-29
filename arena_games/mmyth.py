@@ -403,7 +403,8 @@ class Millennium(GameModule):
         from . import mmyth_engine as E
         return [{"name": "Windows DirectPlay 확인 (천년의신화 인터넷 대전에 필요)", "text": E.directplay_report()},
                 {"name": f"천년의신화 진단 리포트 (엔진 v{self.module_version()})", "text": self._diagnostics()},
-                {"name": "천년의신화 경기 중계 기록 (mmp2p.log)", "text": self._relay_logs()}]
+                {"name": "천년의신화 경기 중계 기록 (mmp2p.log)", "text": self._relay_logs()},
+                {"name": "천년의신화 리플레이 기록 상태 (최근 게임들)", "text": E.recordings_report()}]
 
     RELAY_LOGS, RELAY_LOG_CHARS = 5, 60_000
 

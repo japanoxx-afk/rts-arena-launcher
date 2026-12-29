@@ -589,13 +589,109 @@ class Game:
         if self.mode != "record":
             return
         self.note("리플레이 기록 준비 완료")
-        while self.proc.poll() is None and self.status() != "COMPLETE":
+        self._watch_recordings()
+
+    def _watch_recordings(self):
+        """끝난 경기마다 보관함에 넣는다. 게임을 한 번 켜서 여러 판을 하면 엔진이 둘째 판부터 <세션>-2, -3 … 폴더에
+        기록한다 (엔진 nextRecording — 2026-12-29 전에는 첫 판만 기록됐다). 게임이 끝나면 저장되지 않은 기록의 까닭을 알린다."""
+        saved = set()
+        while True:
+            alive = self.proc.poll() is None
+            if not alive:
+                time.sleep(1.0)                      # 게임이 끝나며 마지막 기록을 마무리할 틈
+            sessions = [self.session] + follow_sessions(self.session)
+            for s in sessions:
+                if s in saved or _read_text(s / "status.txt") != "COMPLETE":
+                    continue
+                saved.add(s)
+                try:
+                    self.published = publish(s)
+                    self.note("리플레이 자동 저장 완료: " + self.published.name)
+                except Exception as exc:  # noqa: BLE001 — 세션은 남아 다음에 복구
+                    log(f"리플레이 저장 확인 필요: {s.name} · {exc}")
+                    self.note(f"리플레이를 저장하지 못했습니다 ({exc}) — 문제 보내기로 알려 주세요.")
+            if not alive:
+                break
             time.sleep(0.5)
+        for s in sessions:
+            if s in saved:
+                continue
+            status = _read_text(s / "status.txt")
+            log(f"리플레이 저장 안 됨: {s.name} · 상태 {status or '(없음)'}")
+            problem = recording_problem(status)
+            if problem:
+                self.note(problem)
+
+
+def follow_sessions(session) -> list:
+    """같은 게임 실행에서 둘째 경기부터의 기록 폴더 (<세션>-2, <세션>-3 …)."""
+    session, out, n = Path(session), [], 2
+    while (session.parent / f"{session.name}-{n}").is_dir():
+        out.append(session.parent / f"{session.name}-{n}")
+        n += 1
+    return out
+
+
+def recording_problem(status: str) -> str:
+    """끝난 게임의 기록 상태 → 사용자에게 알릴 말 ("" = 알릴 것 없음: 경기를 하지 않고 끈 경우)."""
+    status = (status or "").strip()
+    if status.startswith("ERROR"):
+        return f"이 경기의 리플레이는 저장되지 않았습니다 (기록 오류: {status[6:].strip()[:80]}) — 문제 보내기로 알려 주세요."
+    if status.startswith("RECORDING"):
+        return ("게임이 경기 도중에 꺼져(강제 종료·오류) 이 경기의 리플레이는 저장되지 않았습니다. "
+                "되풀이되면 문제 보내기로 알려 주세요.")
+    return ""
+
+
+def recordings_report(limit=20) -> str:
+    """최근 기록 세션들의 상태 — '리플레이가 저장되지 않았다' 는 리포트를 여기서 가른다."""
+    root = user_home() / "R"
+    rows = []
+    if root.is_dir():
+        for session in root.iterdir():
+            try:
+                if session.is_dir() and (session / "status.txt").is_file():
+                    rows.append(((session / "status.txt").stat().st_mtime, session))
+            except OSError:
+                pass
+    lines = ["상태 뜻: READY = 경기를 시작하지 않고 끔 · RECORDING n 틱 = 경기 도중 게임이 꺼짐(저장 안 됨) · COMPLETE = 기록 끝 · "
+             "ERROR = 엔진이 기록을 멈춤 · PLAYING = 리플레이 재생.",
+             "폴더 이름 끝의 -2, -3 은 게임을 끄지 않고 이어서 한 둘째·셋째 경기 (엔진이 이 기능을 넣기 전 판이면 첫 경기만 기록됨).", ""]
+    if not rows:
+        return "\n".join(lines + ["기록 세션 없음 — 이 PC 에서 통합런처로 천년의신화를 켠 적이 없습니다."])
+
+    def size(path):
         try:
-            self.published = publish(self.session)
-            self.note("리플레이 자동 저장 완료: " + self.published.name)
-        except Exception as exc:  # noqa: BLE001 — 저장 실패는 기록만 (세션은 남아 다음에 복구)
-            log(f"리플레이 저장 확인 필요: {exc}")
+            return f"{path.stat().st_size:,}B"
+        except OSError:
+            return "없음"
+
+    library_names = set()
+    try:
+        library_names = {f.name for f in library().iterdir()}
+    except OSError:
+        pass
+    for mtime, session in sorted(rows, reverse=True)[:limit]:
+        status = _read_text(session / "status.txt")[:90]
+        published = _read_text(session / PUBLISHED)
+        if published:
+            where = f"보관함에 넣음: {published}" + ("" if published in library_names or published.startswith("(") else " (지금은 보관함에 없음 — 지웠거나 옮김)")
+        else:
+            where = "보관함에 넣지 않음"
+        lines.append(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(mtime))}  {session.name}  상태 [{status}]  "
+                     f"명령 기록 {size(session / 'commands.partial')} · 시작 저장 {size(session / 'initial.dat')} · "
+                     f"identity {'있음' if (session / 'identity.json').is_file() else '없음(기록 끔 또는 재생)'} · "
+                     f"엔진 {_read_text(session / 'engine.txt')[:40] or '?'} · {where}")
+    notes = []
+    try:
+        for line in (user_home() / "launcher.log").read_text(encoding="utf-8", errors="replace").splitlines():
+            if "리플레이" in line and ("확인 필요" in line or "저장 안 됨" in line or "실패" in line):
+                notes.append(line[:300])
+    except OSError:
+        pass
+    if notes:
+        lines += ["", "런처 기록의 리플레이 저장 문제 (최근 25줄):"] + notes[-25:]
+    return "\n".join(lines)
 
 
 RELAY_NOTICES = (
@@ -1113,7 +1209,8 @@ def recover() -> list:
                 continue
             done.append(publish(session))
         except Exception as exc:  # noqa: BLE001
-            log(f"리플레이 복구 확인 필요: {exc}")
+            if "저장하는 중" not in str(exc):            # 게임 감시 스레드가 지금 넣고 있는 세션 — 알릴 일이 아니다
+                log(f"리플레이 복구 확인 필요: {session.name} · {exc}")
     if first:
         try:
             (root / MARKERS_FROM).write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")

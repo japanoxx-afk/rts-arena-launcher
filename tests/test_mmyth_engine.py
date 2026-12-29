@@ -753,10 +753,53 @@ class LaunchTest(Home, unittest.TestCase):
         (session / "engine.txt").write_text("OK")
         (session / "commands.partial").write_bytes(commands_blob())
         (session / "status.txt").write_text("COMPLETE")                         # 첫 경기가 끝나면 게임이 떠 있어도 저장
-        game._thread.join(10)
+        deadline = time.time() + 10
+        while not game.published and time.time() < deadline:
+            time.sleep(0.05)
         self.assertEqual(game.engine, "OK")
-        self.assertTrue(game.published and game.published.is_file())
-        self.assertEqual(notes, ["리플레이 기록 준비 완료", "리플레이 자동 저장 완료: " + game.published.name])
+        first = game.published
+        self.assertTrue(first and first.is_file())
+        self.assertEqual(notes, ["리플레이 기록 준비 완료", "리플레이 자동 저장 완료: " + first.name])
+        # 게임을 끄지 않고 한 둘째 경기: 엔진이 <세션>-2 폴더에 기록한다 → 그것도 보관함에 (2026-12-29)
+        second = session.parent / (session.name + "-2")
+        second.mkdir()
+        for name in ("initial.dat", "identity.json"):
+            (second / name).write_bytes((session / name).read_bytes())
+        (second / "commands.partial").write_bytes(commands_blob([frame(30, 31), frame(31, 32)]))
+        (second / "status.txt").write_text("COMPLETE")
+        while game.published == first and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(game.published != first and game.published.is_file())
+        self.assertIn(session.name + "-2", game.published.name)
+        # 셋째 경기 도중에 게임이 꺼졌다 → 저장되지 않았다고 알린다
+        third = session.parent / (session.name + "-3")
+        third.mkdir()
+        (third / "status.txt").write_text("RECORDING 300 280")
+        self.proc.code = 0
+        game._thread.join(10)
+        self.assertFalse(game._thread.is_alive())
+        self.assertIn("경기 도중에 꺼져", notes[-1])
+        self.assertEqual(len(E.library_files()), 2)
+        report = E.recordings_report()
+        self.assertIn(session.name + "-3  상태 [RECORDING 300 280]", report)
+        self.assertIn("보관함에 넣음: " + first.name, report)
+        self.assertIn("저장 안 됨: " + session.name + "-3", report)
+
+    def test_recording_problems(self):
+        self.assertEqual(E.recording_problem("READY"), "")                      # 경기를 하지 않고 끈 것은 알리지 않는다
+        self.assertEqual(E.recording_problem(""), "")
+        self.assertIn("initial save changed", E.recording_problem("ERROR: initial save changed simulation state"))
+        self.assertIn("경기 도중에 꺼져", E.recording_problem("RECORDING 1200 1100"))
+
+    def test_engine_records_every_battle(self):
+        """엔진: 기록이 끝나도 다음 전투에서 새 폴더(<세션>-n)에 다시 기록한다 (전에는 한 번 켜면 첫 판만)."""
+        replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
+        for needle in ('std::wstring next=root+L"-"+std::to_wstring(recordings+1);',
+                       " if(!playback&&recordings&&!nextRecording()){completed=true;return;}",
+                       " if(playback||failed)completed=true;else{frames=0;frame=Frame{};commands.clear();}",
+                       r'std::wstring path=recordRoot+L"\\commands.partial";', "saveNames();++recordings;",
+                       r'size_t key=text.find("\"RecordedAt\"");'):
+            self.assertIn(needle, replay)
 
     def test_relay_log_is_turned_into_notices(self):
         """실제 기록(2026-12-05): 참가자는 중계에 붙었는데 방장 주소에 중계 접속이 없었다."""
