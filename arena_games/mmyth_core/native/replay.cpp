@@ -804,6 +804,20 @@ bool install(){
   if(!memcmp((void*)0x45e8e2,"\xa1\x3c\xdc\xcb\x00\x0f\xbe\x4e\x76\x3b\xc8\x75\x5a",13)&&!patch(0x45e8ed,"\x90\x90",2))return false;
   if(!memcmp((void*)0x40e54f,"\x0f\xbe\x46\x76\x3b\x05\x3c\xdc\xcb\x00\x0f\x85\x92\x00\x00\x00",16)&&!patch(0x40e559,"\x90\x90\x90\x90\x90\x90",6))return false;
  }
+ // Selected-unit panel. With one unit selected the selection stage draws its panel through
+ // 00424760 -> 00407A70 (the only callers: 0046C303, 00424799). Three of the panel's parts first
+ // compare the unit's owner (+76) with [CBDC3C] and draw nothing for anyone else: the building's
+ // work in progress (00407D30: the unit, research or upgrade being made, its gauge and its name
+ // 00407D6C), the units it carries (00408340, 0040836C) and the animated building part (00407AF0,
+ // 00407B01). A replay therefore showed production and research only in the recorder's buildings.
+ // In playback draw them for every owner. They read the unit and draw; a live match already runs
+ // them on one PC only. Optional: other bytes keep the native rule.
+ if(playback){
+  const char* nop6="\x90\x90\x90\x90\x90\x90";
+  if(!memcmp((void*)0x407d66,"\x0f\xbe\x53\x76\x3b\xd1\x0f\x85\xc7\x02\x00\x00",12)&&!patch(0x407d6c,nop6,6))return false;
+  if(!memcmp((void*)0x408366,"\x0f\xbe\x57\x76\x3b\xd1\x0f\x85\x33\x01\x00\x00",12)&&!patch(0x40836c,nop6,6))return false;
+  if(!memcmp((void*)0x407af0,"\x0f\xbe\x51\x76\xa1\x3c\xdc\xcb\x00",9)&&!memcmp((void*)0x407aff,"\x3b\xd0\x0f\x85\xf0\x00\x00\x00",8)&&!patch(0x407b01,nop6,6))return false;
+ }
  if(!playback){if(mem<uint8_t>(0x471fa8)!=0xe8||0x471fad+mem<int32_t>(0x471fa9)!=0x46c380)return false;uint8_t hud[5]={0xe8};mem<int32_t>((uintptr_t)hud+1)=(int32_t)((uintptr_t)observerHud-0x471fad);if(!patch(0x471fa8,hud,5)||!installHeroLayer())return false;}
 #ifdef MYTH_PERF_TEST
  if(!playback)for(auto site:{std::pair<uintptr_t,uintptr_t>{0x46c68d,(uintptr_t)observerFog},{0x471f02,(uintptr_t)observerBackground}}){uint8_t code[5]={0xe8};mem<int32_t>((uintptr_t)code+1)=(int32_t)(site.second-site.first-5);if(!patch(site.first,code,5))return false;}

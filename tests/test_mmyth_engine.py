@@ -293,6 +293,14 @@ class PrepareTest(Home, unittest.TestCase):
         for site in ("patch(0x4487ec,a,5)", "patch(0x44881f,b,5)", "patch(0x41b6e9,c,5)", "const int kPage=640;"):
             self.assertIn(site, fixes)
 
+    def test_engine_shows_every_players_production_in_replay(self):
+        """리플레이에서 다른 플레이어·컴퓨터 건물의 생산·연구 진행도 보인다 (2026-12-29)."""
+        replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
+        for site in ("patch(0x407d6c,nop6,6)", "patch(0x40836c,nop6,6)", "patch(0x407b01,nop6,6)"):
+            self.assertIn(site, replay)
+        block = replay[replay.index("// Selected-unit panel."):replay.index("patch(0x407b01,nop6,6)")]
+        self.assertIn(" if(playback){", block)                    # 실제 경기에는 적용하지 않는다
+
     def test_engine_team_colors(self):
         """대기실의 색 점을 눌러 플레이어 색을 고른다 — 방장이 표를 핑(0x108)에 실어 모두에게 (2026-12-24)."""
         replay = (E.CORE / "native" / "replay.cpp").read_text(encoding="utf-8")
