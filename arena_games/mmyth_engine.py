@@ -1153,6 +1153,7 @@ def publish(session) -> Path:
         if _read_text(session / "status.txt") != "COMPLETE":
             raise MythError(f"정상 종료되지 않은 기록을 보존했습니다: {session}")
         info = json.loads((session / "identity.json").read_text(encoding="utf-8-sig"))
+        info["RecordedAt"] = battle_start(session, info["RecordedAt"])
         library().mkdir(parents=True, exist_ok=True)
         stamp = parse_time(info["RecordedAt"]).strftime("%Y%m%d-%H%M%S")
         target = library() / f"{stamp}-{session.name}.mythreplay"
@@ -1172,6 +1173,19 @@ def publish(session) -> Path:
             lock.unlink()
         except OSError:
             pass
+
+
+def battle_start(session: Path, recorded_at: str) -> str:
+    """경기가 실제로 시작한 시각. identity.json 의 RecordedAt 은 게임을 켠 때라, 로비에 머문 만큼 이르다 —
+    전적 사이트는 '기록 시각 + 경기 길이' 를 경기 끝으로 보고 게임 서버 경기를 찾으므로 어긋나면 리플레이가 그 경기에 붙지 않는다.
+    엔진은 전투의 첫 틱에 시작 저장(initial.dat)을 쓴다 → 그 파일 시각이 더 늦으면(12시간 안) 그것을 쓴다."""
+    try:
+        started = datetime.fromtimestamp((session / "initial.dat").stat().st_mtime, timezone.utc)
+        if 5 < (started - parse_time(recorded_at)).total_seconds() < 12 * 3600:      # 그보다 멀면 옮겨 온 폴더 — 믿지 않는다
+            return started.strftime("%Y-%m-%dT%H:%M:%S.%f") + "0Z"
+    except (OSError, ValueError, TypeError):
+        pass
+    return recorded_at
 
 
 # 보관함에 한 번 넣은 세션 표시. 원본 Replays.Recover 는 끝난 세션마다 보관함에 파일이 없으면 다시 만든다 →

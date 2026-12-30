@@ -1,4 +1,5 @@
 """천년의신화 엔진: 복사본 무수정, C# 이식 계약(원본이 바뀌면 실패), 실행 파일 준비, 리플레이 파일, 엔진 불러오기."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -590,6 +591,20 @@ class ArchiveTest(Home, unittest.TestCase):
         (E.user_home() / "R" / E.MARKERS_FROM).unlink()
         os.utime(s / "status.txt")
         self.assertEqual(E.recover(), [target])
+
+    def test_replay_time_is_the_battle_start(self):
+        """기록 시각 = 게임을 켠 때가 아니라 전투가 시작한 때 (전적 사이트가 이 시각 + 길이로 서버 경기를 찾는다)."""
+        s = self.session()
+        launched = time.time() - 40 * 60                       # 40분 전에 켜고
+        began = launched + 25 * 60                             # 로비에서 25분 뒤 경기 시작
+        info = json.loads((s / "identity.json").read_text())
+        info["RecordedAt"] = datetime.fromtimestamp(launched, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "0Z"
+        (s / "identity.json").write_text(json.dumps(info))
+        os.utime(s / "initial.dat", (began, began))
+        head, _ = E.read(E.publish(s))
+        self.assertAlmostEqual(E.parse_time(head["RecordedAt"]).timestamp(), began, delta=1)
+        self.assertEqual(E.battle_start(s, "2026-12-04T15:04:57.7119915Z"), "2026-12-04T15:04:57.7119915Z")   # 너무 멀면 그대로
+        self.assertEqual(E.battle_start(s / "none", info["RecordedAt"]), info["RecordedAt"])
 
     def test_unfinished_session_is_kept(self):
         s = self.session()
