@@ -1,14 +1,14 @@
 {
   "repo": "japanoxx-afk/1000year",
-  "source": "japanoxx-afk/1000year@8cdc1884b632b969bc583cb33bb86e2f0229a28b",
-  "commit": "8cdc1884b632b969bc583cb33bb86e2f0229a28b",
+  "source": "japanoxx-afk/1000year@1d4e602b0b65f82be43310e8c7bbd743f0e8472c",
+  "commit": "1d4e602b0b65f82be43310e8c7bbd743f0e8472c",
   "launcher_version": "0.7.6",
-  "synced_at": "2026-12-31T01:52:25+0900",
+  "synced_at": "2026-12-31T01:57:58+0900",
   "files": {
     "src/Core.cs": "2c375150c9f8287eb52858b6bcf1128f1338075cc219aa0900a0727322da5b0c",
     "src/Launcher.cs": "990e07b7eb65e6d07bddc6db2cc70122500c78533d907374217a431180f44221",
     "src/Replays.cs": "f7122d0779cab1b5460fa63007081766ece5b9350a533b3332554d4100a208a1",
-    "src/ReplayArchive.cs": "645c525e0f5d47dab7bd36a8b04eaf6adf741cb3acd37d43c47a48f11cfde140",
+    "src/ReplayArchive.cs": "130e4c27de7d9b8636bf2060ec42be2dddbaaef48722cd572b31e2776fdd2fed",
     "src/ReplayProcess.cs": "941ed7250974d1274b6ae3be116d1a1361850d45f1ed0ddd704ca8036adf4a5a",
     "src/Hotkeys.cs": "fffc2f298edba31a54e4fd081ffd974b14c83e31adc9af73696969762f98751c",
     "native/battle_music.h": "04d0cc325648e6d9de0aec06e9e7699cd10f349f761f60748335e8d796bbcf57",
@@ -53,7 +53,7 @@
     "Core.cs": "2c375150c9f8287eb52858b6bcf1128f1338075cc219aa0900a0727322da5b0c",
     "Launcher.cs": "990e07b7eb65e6d07bddc6db2cc70122500c78533d907374217a431180f44221",
     "Replays.cs": "f7122d0779cab1b5460fa63007081766ece5b9350a533b3332554d4100a208a1",
-    "ReplayArchive.cs": "645c525e0f5d47dab7bd36a8b04eaf6adf741cb3acd37d43c47a48f11cfde140",
+    "ReplayArchive.cs": "130e4c27de7d9b8636bf2060ec42be2dddbaaef48722cd572b31e2776fdd2fed",
     "ReplayProcess.cs": "941ed7250974d1274b6ae3be116d1a1361850d45f1ed0ddd704ca8036adf4a5a",
     "Hotkeys.cs": "fffc2f298edba31a54e4fd081ffd974b14c83e31adc9af73696969762f98751c"
   },

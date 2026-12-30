@@ -513,9 +513,11 @@ class ArchiveTest(Home, unittest.TestCase):
         d = E.describe(save_blob(), ["길동", "", "", "", "", "", "", ""])
         self.assertEqual((d["Map"], d["Width"], d["Height"]), ("[N2] 아리수", 120, 96))
         self.assertEqual([(p["Slot"], p["Human"], p["Nation"], p["Name"]) for p in d["Players"]],
-                         [(0, True, "고구려", "길동"), (1, False, "신라", ""), (3, False, "백제", "")])   # 랜덤(4)은 일꾼으로, 5·6 은 뺌
+                         [(0, True, "고구려", "길동"), (1, False, "고려", ""), (3, False, "백제", "")])   # 4 = 고려 (랜덤 아님), 5·6 은 뺌
+        self.assertEqual([E._nation(c, 23) for c in (1, 2, 3, 4, 0, 5)], ["고구려", "백제", "신라", "고려", "고구려", "고구려"])
+        self.assertIn('if(code==4)return "고려";', (E.CORE / "src" / "ReplayArchive.cs").read_text(encoding="utf-8-sig"))
         self.assertEqual([E.player_label(p) for p in d["Players"]], ["길동", "컴퓨터", "컴퓨터"])
-        self.assertEqual(E.describe(save_blob(units=()), None)["Players"][1]["Nation"], "랜덤")
+        self.assertEqual(E.describe(save_blob(units=()), None)["Players"][1]["Nation"], "고려")          # 시작 유닛이 없어도 코드로
         self.assertIsNone(E.describe(b"short", None))
         self.assertIsNone(E.describe(save_blob(size=(0, 5)), None))
         broken = bytearray(save_blob())
@@ -876,7 +878,7 @@ class LaunchTest(Home, unittest.TestCase):
         self.assertEqual(len(rows), 1)
         row = rows[0]
         self.assertEqual((row["map"], row["ok"]), ("[N2] 아리수 (120×96)", True))
-        self.assertIn("사람 (고구려),  컴퓨터 (신라),  컴퓨터 (백제)", row["players"])
+        self.assertIn("사람 (고구려),  컴퓨터 (고려),  컴퓨터 (백제)", row["players"])
         self.assertIs(m.list_replays()[0], row)                                 # 캐시
         with mock.patch.object(E, "prepare", return_value=exe) as prepare:
             game = m.play_replay(row["path"])

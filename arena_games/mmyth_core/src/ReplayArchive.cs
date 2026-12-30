@@ -31,12 +31,17 @@ namespace Myth {
   }
   // Map, players and factions from the native save that starts every recording (V1.070KR layout, written by 0048D330):
   // +46 map block (name at +8, width/height at +8C/+8E) ... state block A6E9A8 (C034C bytes, players at B137BC, 33D4 each:
-  // +0 faction, +1 slot, +2 0=human 1=computer, +3 slot bit), 13C, 168, then one 904-byte record per live unit (+75 type, +76 owner).
+  // +0 faction (1 고구려 2 백제 3 신라 4 고려, 6 observer), +1 slot, +2 0=human 1=computer, +3 slot bit), 13C, 168, then one 904-byte record per live unit (+75 type, +76 owner).
   // The state block is located from the end of the file; anything unexpected yields null and the caller shows less.
   const int StateSize=0xc034c,AfterState=0x13c+0x168,UnitSize=0x904,PlayerSize=0x33d4,PlayersAt=0xb137bc-0xa6e9a8;
+  // Faction code in the player table: 1 고구려, 2 백제, 3 신라, 4 고려 (the nation of the V1.06 patch; it starts with the
+  // same worker and hero as 고구려, so the start units cannot tell them apart). "Random" is already resolved when the
+  // battle starts. Until 2026-12-31 code 4 was read as random and every 고려 player was shown as 고구려.
+  // With code 0 this names the nation of a start unit (used only to notice that a slot has units).
   static string Nation(int code,int worker){
+   if(code==1)return "고구려";if(code==2)return "백제";if(code==3)return "신라";if(code==4)return "고려";
    if(worker==23||worker==7)return "고구려";if(worker==20||worker==31)return "백제";if(worker==4||worker==21)return "신라";
-   return code==1?"고구려":code==2?"백제":code==3?"신라":code==4?"랜덤":"";
+   return "";
   }
   public static ReplayDetails Describe(byte[] initial,string[] names){
    try{

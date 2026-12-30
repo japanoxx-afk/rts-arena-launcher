@@ -896,13 +896,17 @@ def encode_names(names) -> bytes | None:
 
 
 def _nation(code: int, worker: int) -> str:
+    """진영 코드 1 고구려 · 2 백제 · 3 신라 · 4 고려 (V1.06 패치의 나라 — 고구려와 같은 일꾼·영웅으로 시작해 시작 유닛으로는 구분되지 않는다).
+    '랜덤' 은 경기가 시작할 때 이미 실제 진영으로 바뀌어 있다. 코드가 0 이면 시작 유닛의 진영 (그 자리에 유닛이 있는지만 보는 데 쓴다)."""
+    if code in (1, 2, 3, 4):
+        return ("고구려", "백제", "신라", "고려")[code - 1]
     if worker in (23, 7):
         return "고구려"
     if worker in (20, 31):
         return "백제"
     if worker in (4, 21):
         return "신라"
-    return {1: "고구려", 2: "백제", 3: "신라", 4: "랜덤"}.get(code, "")
+    return ""
 
 
 def describe(initial: bytes, names) -> dict | None:
