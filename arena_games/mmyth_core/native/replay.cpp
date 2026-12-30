@@ -29,6 +29,7 @@ std::wstring root;
 // first one is the launcher's (root), the following ones are root-2, root-3, ... next to it
 // (see nextRecording). recordRoot is where the current recording and its status are written.
 std::wstring recordRoot;unsigned recordings=0;
+const std::wstring& recordDir(){return recordRoot.empty()?root:recordRoot;}   // empty = the launcher's folder
 bool playback=false,active=false,failed=false,privateSave=false,inside=false;
 bool completed=false,hudOnly=false;
 #include "battle_music.h"
@@ -71,7 +72,7 @@ LRESULT CALLBACK replayWindowProc(HWND window,UINT message,WPARAM key,LPARAM dat
 struct StatusLock {CRITICAL_SECTION section;StatusLock(){InitializeCriticalSection(&section);}} statusLockStorage;
 CRITICAL_SECTION& statusLock=statusLockStorage.section;bool statusFinal=false;
 void writeStatus(const char* message){
- std::wstring path=(recordRoot.empty()?root:recordRoot)+L"\\status.txt";
+ std::wstring path=recordDir()+L"\\status.txt";
  HANDLE f=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,CREATE_ALWAYS,0,nullptr);
  if(f!=INVALID_HANDLE_VALUE){DWORD n;WriteFile(f,message,(DWORD)strlen(message),&n,nullptr);CloseHandle(f);}
 }
@@ -267,7 +268,7 @@ struct ObserverDots {
 // Record the table when a recording starts and put it back after the restore.
 bool playerPresent(unsigned slot){unsigned nation=mem<uint8_t>(0xb137bc+slot*0x33d4);return nation&&nation!=6;}
 bool playerHuman(unsigned slot){return playerPresent(slot)&&!mem<uint8_t>(0xb137bc+slot*0x33d4+2);}
-void saveNames(){FILE* f=_wfopen((recordRoot+L"\\names.bin").c_str(),L"wb");if(f){fwrite((void*)0x7a0d38,1,120,f);fclose(f);}}
+void saveNames(){FILE* f=_wfopen((recordDir()+L"\\names.bin").c_str(),L"wb");if(f){fwrite((void*)0x7a0d38,1,120,f);fclose(f);}}
 void restoreNames(){
  uint8_t names[120];bool recorded=false;FILE* f=_wfopen((root+L"\\names.bin").c_str(),L"rb");
  if(f){recorded=fread(names,1,120,f)==120;fclose(f);}
@@ -477,7 +478,7 @@ void begin(){
   bool ok=checkpointOperation(false);
   memcpy((void*)(0xa6e9a8+0x6cc),queue,sizeof(queue));
   if(!ok||!equal(before,snapshot())){fail("ERROR: initial save changed simulation state");return;}
-  std::wstring path=recordRoot+L"\\commands.partial";
+  std::wstring path=recordDir()+L"\\commands.partial";
   output=_wfopen(path.c_str(),L"wb");if(!output){fail("ERROR: cannot create recording");return;}
   setvbuf(output,nullptr,_IOFBF,1024*1024);
   write("MYTHRP01",8);
@@ -487,7 +488,7 @@ void begin(){
  if(playback){FILE* f=_wfopen((root+L"\\timing.txt").c_str(),L"rb");if(f){unsigned n=0;if(fscanf(f,"%u",&n)==1&&n>=10&&n<=1000)tickMilliseconds=n;fclose(f);}}
  else {
   tickMilliseconds=((uint32_t(__cdecl*)())0x466960)();
-  FILE* f=_wfopen((recordRoot+L"\\timing.txt").c_str(),L"wb");if(f){fprintf(f,"%u",tickMilliseconds);fclose(f);}
+  FILE* f=_wfopen((recordDir()+L"\\timing.txt").c_str(),L"wb");if(f){fprintf(f,"%u",tickMilliseconds);fclose(f);}
  }
  LARGE_INTEGER frequency;QueryPerformanceFrequency(&frequency);clockFrequency=frequency.QuadPart;playbackClock=counterNow();
 }
@@ -744,7 +745,7 @@ __declspec(naked) void colorLoopHook(){__asm {
 bool install(){
  wchar_t dir[32768],mode[16];
  if(!GetEnvironmentVariableW(L"MYTH_REPLAY_DIR",dir,32768))return true;
- root=dir;recordRoot=root;GetEnvironmentVariableW(L"MYTH_REPLAY_MODE",mode,16);loadKeyMap();playback=!wcscmp(mode,L"play");hudOnly=!wcscmp(mode,L"hud");
+ root=dir;GetEnvironmentVariableW(L"MYTH_REPLAY_MODE",mode,16);loadKeyMap();playback=!wcscmp(mode,L"play");hudOnly=!wcscmp(mode,L"hud");
  // The native CRT uses ANSI file names. A launcher-created short ASCII staging
  // directory is required; never silently replace an unrepresentable path.
  BOOL replaced=FALSE;

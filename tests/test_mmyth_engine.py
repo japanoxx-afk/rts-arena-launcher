@@ -812,7 +812,7 @@ class LaunchTest(Home, unittest.TestCase):
         for needle in ('std::wstring next=root+L"-"+std::to_wstring(recordings+1);',
                        " if(!playback&&recordings&&!nextRecording()){completed=true;return;}",
                        " if(playback||failed)completed=true;else{frames=0;frame=Frame{};commands.clear();}",
-                       r'std::wstring path=recordRoot+L"\\commands.partial";', "saveNames();++recordings;",
+                       r'std::wstring path=recordDir()+L"\\commands.partial";', "saveNames();++recordings;",
                        r'size_t key=text.find("\"RecordedAt\"");'):
             self.assertIn(needle, replay)
 
