@@ -125,7 +125,17 @@ static int __cdecl g_exec(int slot, BYTE *p)
     return 0;
 }
 
-static int __cdecl g_drop(int slot) { world[16 + (slot & 7)] = 0xFD; printf("D %lu %d\n", (unsigned long)G_FRAME, slot); return 0; }
+static int __cdecl g_drop(int slot)       /* 게임의 441310 처럼: 상태 0xFE, 모두와 동맹 */
+{
+    int i;
+    BYTE *pl = (BYTE *)(G_PLAYERS + (slot & 7) * G_PLAYER_SIZE);
+    world[16 + (slot & 7)] = 0xFD;
+    pl[0x1E] = 0xFE;
+    *(WORD *)(pl + 0x20) = 0xFFF;
+    for (i = 0; i < 8; i++) *(WORD *)(G_PLAYERS + i * G_PLAYER_SIZE + 0x20) |= (WORD)(1 << (slot & 7));
+    printf("D %lu %d\n", (unsigned long)G_FRAME, slot);
+    return 0;
+}
 static int __cdecl g_build(void) { builds++; return 1; }
 static int __cdecl g_consume(void) { consumes++; return 1; }
 static int __cdecl g_panel(void) { panel_seen = G_PANEL; return 0; }
@@ -217,6 +227,8 @@ int main(int argc, char **argv)
         pl[0] = (BYTE)i;
         pl[0x1E] = 3;
         sprintf((char *)pl + 8, "player%d", i + 1);
+        *(WORD *)(pl + 0x20) = (WORD)(i < 2 ? 3 : 4);          /* 1·2 번이 한편, 3 번은 혼자 */
+        *(WORD *)(pl + 0xA0 + 2 * (3 + i)) = (WORD)(5 + i);    /* 남은 유닛 */
     }
     for (i = 3; i < 8; i++) *(BYTE *)(G_PLAYERS + i * G_PLAYER_SIZE + 0x1E) = 0xFF;
     sprintf((char *)G_MAP, "%s\\MISSION\\TestMap.SKM", play ? "C:\\NoSuchFolder" : argv[2]);

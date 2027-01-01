@@ -368,7 +368,7 @@ class ModuleRunTest(unittest.TestCase):
         from arena_games.samguk import Samguk
         for name in ("settings", "_catalog"):
             self.assertNotIn(name, vars(Samguk), name)
-        self.assertEqual(self.m.stats_url(), "")                                       # 전적이 없는 게임
+        self.assertTrue(self.m.stats_url().endswith("/samguk/"))                       # 전적은 리플레이로 만든다 (1.0.68)
 
     def test_options_and_choice_values(self):
         items = self.m.options()

@@ -601,7 +601,7 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 - **서버 (`deploy/samguk-live`, NAS)**: TCP 7104 로비 + TCP 7105 `/healthz` {"ok","online","rooms","version","relay"} + TCP·UDP 7106 경기 중계(아래). 규약 = `E1 [종류] [길이 LE 2]`. 비밀번호는 서버에 오지 않는다
   (검증값 16 + 토큰 4 저장, 로그인 = 난수 + `legacy_hash` 증명 — 표준 SHA-1 아님, mono 로 원본과 같은 값 확인). 계정 파일은 원본 accounts.db 와 같은 형식.
   원본에 없던 것: 주소별 한도(접속 16·계정 1시간 5개·로그인 실패 10분 10번), 12시간 말 없으면 끊기, `--public-host`(서버와 같은 공유기 안의 방장을 밖에는 공인 주소로).
-  게임이 경기 결과를 보내지 않아 **전적이 없다** → `stats_url()` = "" (전적 사이트 단추 없음), rtsarena 는 접속자 수만 (0.9.4 `SAMGUK_ONLINE_URL` 기본 :7105, 채팅 이름).
+  게임이 경기 결과를 보내지 않는다 → 서버에는 전적이 없고, 전적은 리플레이로 만든다 (아래 '전적·리플레이 자동 업로드'). rtsarena 접속자 수 = 0.9.4 `SAMGUK_ONLINE_URL` 기본 :7105.
 - **대전 연결 = DirectPlay TCP/IP → 서버 중계 (2026-12-25 사용자 지시 '다른 게임처럼 서버에 홀펀칭 기능')**: 로비는 방장 주소만 알려 주고 대전은 서로의 PC 에
   DirectPlay 로 붙는다 (게임이 포트를 정하지 않아 기본값 — 방 찾기 47624, TCP 2300~·UDP 2350~). DirectPlay 는 방장·참가자 모두 들어오는 연결이 필요하고 TCP 위주라
   UDP 홀펀칭으로는 안 된다 (천년의신화에서 확인) → **천년의신화의 중계(mmp2p)를 그대로 쓴다**.
@@ -640,6 +640,17 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
   - 시험: `tests/test_samguk_replay.py` — replay.c 를 **가짜 게임**(`samguk_p2p/test/replay_host.c`: 진짜와 같은 주소 배치(옮긴 값 `rp_delta`)·같은 자리의 call)에 붙여 기록 → 재생이 같은 순서·같은 끝 상태인지,
     어긋남 알림, 잘린 파일, 맵 없는 기록, 다른 폴더. Windows 는 진짜 Win32, 그 밖은 32비트 Linux + `test/fake/windows.h`(Win32 흉내, zig `-fshort-wchar -fno-builtin -mstackrealign`).
   - **실제 게임으로 확인한 것은 없다.** 특히: 대전 중 저장 함수 호출, 그 저장을 혼자하기로 불러와 이어 계산한 결과가 실제 경기와 같은지, 메뉴를 건너뛴 시작.
+- **전적·리플레이 자동 업로드 (2027-01-01 사용자 지시 '전적 사이트에 삼국통일이 없다 — 전적 기록 + 리플레이 자동 업로드')**: 게임은 결과를 어디에도 보내지 않는다 → **전적은 리플레이로 만든다.**
+  - 게임의 플레이어 표(0x49B028, 0x464바이트 × 8): +0x1E 상태 (2 컴퓨터 · 3 사람 · **0xFE 나감·전멸** [441310 — 부르는 곳 4397EB·439BF9·443793(연결 끊김: 뒤에 0xFD 로) + 43B827(명령 실행 중) + 448926(유닛이 하나도 없는 자리, 4488D0)]),
+    +0x20 동맹 비트(1 << 자리; 441310 은 나간 자리를 모두와 동맹으로 만든다), +0xA0 + 2×종류(1~44) 유닛·건물 수. 남은 자리가 둘 미만이면 게임이 상태 0x46 으로 전투를 끝낸다 (439830).
+  - 불러오기 DLL `replay.c`: 끝 줄(4) 뒤에 **결과 줄(5, 50바이트)** — 자리 상태·동맹·남은 유닛 수·게임 상태. 전투 뒤 화면이 표를 지운 것으로 보이면(참가 자리의 상태가 2·3·FD·FE 가 아님)
+    프레임마다 찍어 둔 값(`snap_players`)을 쓴다 (출처 바이트 0 지금 값 · 1 찍어 둔 값). 옛 재생기는 끝 줄에서 멈추므로 그대로 읽는다.
+  - 승패 규칙 (`samguk_replay.results` = rtsarena `arena/games/samguk.py results` — **둘을 같이 고친다**): 기록이 끝났을 때 남은 사람(상태 2·3, 유닛 > 0)이 모두 서로 동맹이고 나간 사람이 있으면
+    남은 쪽 승 · 나간 쪽 패. 먼저 나간 사람의 기록(모두 남은 채 끝남)·게임이 꺼진 기록은 모름 → 이긴 쪽이 올린 리플레이가 가린다. 결과 줄이 없는 옛 기록(1.0.67 까지)은 혼자 남았을 때만. 관전자 자리는 뺀다.
+  - 업로드: `Samguk.uploader()` = `arena_core/replay_upload` (`.sgreplay` → rtsarena 0.9.10 `POST /api/samguk/replays`), `samguk_replay.worth_uploading` = 끝까지 기록된 인터넷 대전 · 사람 둘 이상 · 컴퓨터 없음.
+    게임이 끝나 리플레이를 모은 직후 한 번 + 30초마다. `stats_url` = 사이트 `/samguk/` (전적 사이트 단추가 생긴다).
+  - 사이트: 같은 경기 = 참가자 + 시작 난수(모든 PC 가 같다). 리플레이로 가린 승패를 리더보드에 넣는 유일한 게임(`REPLAY_RESULTS`). 두 리플레이의 승패가 다르면(서로 상대가 끊겼다고 본 경기) '확인 불가'.
+  - 시험 `tests/test_samguk_replay.py`(규칙·가짜 게임으로 결과 줄) · rtsarena `SamgukTests`. **실제 게임 확인 전** — 특히 스스로 나간 사람의 상태가 상대 PC 에서 0xFE 가 되는지, 전투가 끝난 직후의 표가 그대로인지(출처 바이트로 보인다).
 - **설치 정보(레지스트리)**: SamKook.exe 는 시작할 때(0x4104E0) HKLM `…\Uninstall\U2D_SAM` 의 CDDir·InstallDirectory·KEY·SN 을 읽고(없으면 '게임을 먼저 설치 하셔야 합니다'),
   InstallDirectory(0x476930)를 자료 폴더로 쓴다. DGGL 이 넣던 것 → `arena_games/samguk_reg.ensure` 가 게임·재생 전에 InstallDirectory = 통합런처의 게임 폴더,
   나머지는 게임 폴더 `DOOGIE\_SamKook.reg` 값으로 (winreg, 32비트 보기; DisplayName 은 넣지 않음; 제품 번호 KEY·SN 은 저장소·기록에 넣지 않는다). 값이 없고 채울 파일도 없으면 실행 전에 알린다.
@@ -678,7 +689,7 @@ ESL 런처(japanoxx-afk/esl)는 **C# 화면 + 게임 안 DLL(C, esl_menu.dll)** 
 
 - 게임 화면 오른쪽 위 `🏆 전적 사이트` = `GameModule.stats_url()` = `arena.json site_url` + `/<server_key>/`
   (rakmu · wanggun · samchun · iop · mmyth · esl). `games.<id>.stats_url` 로 바꿀 수 있다. `server_key` 가 없는 게임은 버튼이 없다.
-  삼국통일(samguk)은 전적이 없어 버튼을 두지 않는다 (`Samguk.stats_url`).
+  삼국통일(samguk)도 1.0.68 부터 버튼이 있다 (전적은 올린 리플레이로 만든다).
 
 ## 에러리포트
 

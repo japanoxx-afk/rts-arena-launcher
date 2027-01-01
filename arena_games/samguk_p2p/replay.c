@@ -27,6 +27,8 @@
 #define RP_CHECK 2
 #define RP_DROP 3
 #define RP_END 4
+#define RP_RESULT 5                       /* 끝 표시 뒤에 한 번: 경기가 끝났을 때의 자리 상태·동맹·남은 유닛 (전적용 — 재생은 읽지 않는다) */
+#define RP_RESULT_SIZE 50
 
 /* 게임 주소 (정확히 이 판). 시험 프로그램(test/replay_host.c)은 가짜 게임을 다른 주소에 만들어 rp_delta 만큼 옮겨 쓴다. */
 #ifdef RP_TEST
@@ -117,6 +119,10 @@ static fn_one o_drop[3], o_load_ingame;
 static HANDLE rec_file = INVALID_HANDLE_VALUE;
 static BYTE rec_buf[65536];
 static DWORD rec_used, rec_flushed_at, rec_started_at, rec_count;
+static BYTE rec_slots[8];                /* 시작할 때의 자리 상태 (2 컴퓨터 · 3 사람) */
+static BYTE snap_state[8];               /* 마지막으로 본 자리 상태·동맹·유닛 수 (프레임마다 — 전투 뒤 화면이 표를 지우는 경우에 쓴다) */
+static WORD snap_ally[8], snap_units[8];
+static int snap_have;
 
 /* 재생 */
 static BYTE *play_data;
@@ -232,16 +238,59 @@ static void rec_put(const void *data, DWORD size)
     rec_used += size;
 }
 
+/* 플레이어 표(0x464바이트 × 8): +0x1E 상태 (2 컴퓨터 · 3 사람 · 0xFE 나감/전멸 [441310] · 0xFD 연결 끊김), +0x20 동맹 비트(1 << 자리),
+   +0xA0 + 2×종류(1~44) = 그 종류의 유닛·건물 수 (게임의 전멸 검사 4488D0 이 보는 값). */
+static void read_players(BYTE *state, WORD *ally, WORD *units)
+{
+    int i, k;
+    for (i = 0; i < 8; i++) {
+        const BYTE *p = (const BYTE *)(G_PLAYERS + i * G_PLAYER_SIZE);
+        DWORD n = 0;
+        for (k = 1; k < 0x2D; k++) {
+            short v = *(const short *)(p + 0xA0 + 2 * k);
+            if (v > 0) n += (DWORD)v;
+        }
+        state[i] = p[0x1E];
+        ally[i] = *(const WORD *)(p + 0x20);
+        units[i] = n > 0xFFFF ? 0xFFFF : (WORD)n;
+    }
+}
+
+static void snap_players(void)
+{
+    read_players(snap_state, snap_ally, snap_units);
+    snap_have = 1;
+}
+
 static void rec_end(const char *why)
 {
-    BYTE r[1 + 4 + 4 + 8];
-    int i;
+    BYTE r[1 + 4 + 4 + 8], x[RP_RESULT_SIZE];
+    BYTE state[8];
+    WORD ally[8], units[8];
+    int i, live = 1;
     if (rec_file == INVALID_HANDLE_VALUE) return;
+    read_players(state, ally, units);
+    for (i = 0; i < 8; i++)               /* 참가한 자리의 상태가 게임이 쓰는 값이 아니면 표가 이미 지워진 것 → 마지막으로 본 값 */
+        if ((rec_slots[i] == 2 || rec_slots[i] == 3) && state[i] != 2 && state[i] != 3 && state[i] != 0xFD && state[i] != 0xFE) live = 0;
+    if (!live && snap_have) {
+        CopyMemory(state, snap_state, 8);
+        CopyMemory(ally, snap_ally, sizeof ally);
+        CopyMemory(units, snap_units, sizeof units);
+    }
     r[0] = RP_END;
     *(DWORD *)(r + 1) = G_FRAME;
     *(DWORD *)(r + 5) = GetTickCount() - rec_started_at;
-    for (i = 0; i < 8; i++) r[9 + i] = *(BYTE *)(G_PLAYERS + i * G_PLAYER_SIZE + 0x1E);
+    CopyMemory(r + 9, state, 8);
     rec_put(r, sizeof r);
+    ZeroMemory(x, sizeof x);
+    x[0] = RP_RESULT;
+    *(DWORD *)(x + 1) = G_FRAME;
+    x[5] = (BYTE)(live ? 0 : snap_have ? 1 : 2);
+    CopyMemory(x + 6, state, 8);
+    CopyMemory(x + 14, ally, 16);
+    CopyMemory(x + 30, units, 16);
+    *(DWORD *)(x + 46) = G_STATE;
+    rec_put(x, sizeof x);
     rec_flush();
     CloseHandle(rec_file);
     rec_file = INVALID_HANDLE_VALUE;
@@ -275,6 +324,7 @@ static void rec_begin(void)
         const BYTE *p = (const BYTE *)(G_PLAYERS + i * G_PLAYER_SIZE);
         head.slot_faction[i] = p[0];
         head.slot_state[i] = p[0x1E];
+        rec_slots[i] = p[0x1E];
         lstrcpynA(head.names[i], (const char *)p + 8, 22);
     }
     lstrcpynA(head.info, rp_info, sizeof head.info);
@@ -307,6 +357,7 @@ static void rec_begin(void)
         if (map) WriteFile(rec_file, map, map_size, &done, NULL);
         rec_used = 0;
         rec_count = 0;
+        snap_have = 0;
         rec_started_at = rec_flushed_at = GetTickCount();
         rp_log("record: start (network %lu, slot %ld, start state %lu bytes, map %lu bytes, rng %08lX/%lu)", (unsigned long)head.network,
                (long)(int)head.local_slot, (unsigned long)size, (unsigned long)head.map_file_size, (unsigned long)head.rng_seed,
@@ -546,6 +597,7 @@ static int __cdecl h_exec(int slot, BYTE *packet)
                 *(DWORD *)(c + 5) = G_RNG_SEED;
                 *(DWORD *)(c + 9) = G_RNG_COUNT;
                 rec_put(c, sizeof c);
+                snap_players();
                 if (GetTickCount() - rec_flushed_at > 3000) rec_flush();
             }
         } else {
@@ -568,6 +620,7 @@ static void rec_drop(int slot)
     *(DWORD *)(r + 1) = G_FRAME;
     r[5] = (BYTE)slot;
     rec_put(r, sizeof r);
+    if (snap_have && (unsigned)slot < 8) snap_state[slot] = 0xFE;
     rp_log("record: player slot %d removed at frame %lu", (int)(signed char)slot, (unsigned long)G_FRAME);
 }
 

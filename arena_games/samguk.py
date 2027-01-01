@@ -38,6 +38,7 @@ class Samguk(GameModule):
 
     def attach(self, app):
         self._app = app
+        self.uploader().start()                         # 인터넷 대전 리플레이(.sgreplay)를 전적 사이트에 올린다 (전적은 리플레이로 만든다)
 
     # ── 대전 연결 방식 ──────────────────────────────────
     # 대전은 DirectPlay(TCP/IP)로 서로의 PC 에 붙는다 (로비 서버는 방장 주소만 알려 준다): 방 찾기 47624, 연결 TCP 2300~·UDP 2350~.
@@ -67,9 +68,25 @@ class Samguk(GameModule):
     def p2p_ports(self) -> list:
         return list(self.DIRECT_PORTS) if self.server_mode() == "public" and self.link() == "direct" else []
 
-    def stats_url(self) -> str:
-        """게임이 경기 결과를 서버에 보내지 않아 전적이 없다 → 전적 사이트 단추를 두지 않는다 (arena.json 에 주소를 넣으면 보임)."""
-        return str(self.catalog.get("stats_url") or "").strip()
+    # ── 전적·리플레이 업로드 (2026-01-01 사용자 지시 '삼국통일 전적 기록 + 리플레이 자동 업로드') ──
+    # 게임은 경기 결과를 서버에 보내지 않는다 → 전적은 리플레이로 만든다: 통합런처가 인터넷 대전 리플레이(.sgreplay)를
+    # rtsarena POST /api/samguk/replays 로 올리고, 사이트가 기록 끝의 자리 상태로 승패를 가린다 (samguk_replay.results 와 같은 규칙).
+    _uploader = None
+
+    def uploader(self):
+        if self._uploader is None:
+            from arena_core import replay_upload, reporter
+            from arena_core.paths import modules_dir
+            from . import samguk_replay as R
+            site = (self._catalog() or {}).get("site_url") or "https://akansas.synology.me"
+            self._uploader = replay_upload.ReplayUploader(
+                self.server_key, self.replay_dirs, R.EXT, site, reporter.upload_token, modules_dir(self.id),
+                accept=R.worth_uploading)
+        return self._uploader
+
+    def _poke_upload(self):
+        if self._uploader is not None:
+            self._uploader.poke()
 
     # ── 설정 [LauncherForm 의 확인란] ────────────────────
     def prefs(self) -> dict:
@@ -205,6 +222,8 @@ class Samguk(GameModule):
     def stop_services(self):
         if self._server is not None:
             self._server.stop()
+        if self._uploader is not None:
+            self._uploader.stop()
 
     # ── 맵·기록 ──────────────────────────────────────────
     def _download_maps(self):
@@ -342,6 +361,7 @@ class Samguk(GameModule):
         made = self._collect_replays()
         if made:
             E.log("리플레이 저장: " + ", ".join(p.name for p in made))
+            self._poke_upload()
             self._note(f"경기 리플레이 {len(made)}개를 저장했습니다 (▶ 리플레이)")
 
     def replay_summary(self, path) -> tuple:

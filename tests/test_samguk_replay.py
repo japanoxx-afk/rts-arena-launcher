@@ -28,11 +28,11 @@ SOURCE = (FOLDER / "replay.c").read_text(encoding="utf-8")
 
 
 def raw_replay(frames=900, ended=True, names=("홍길동", "김철수"), info="spin,latency", network=1, save=b"S" * 500,
-               map_file=b"P32M map") -> bytes:
+               map_file=b"P32M map", final=None, allies=None, units=None, observer=bytes(16), computers=()) -> bytes:
     """replay.c 가 쓰는 꼴의 기록."""
     name_block = b"".join(n.encode("cp949").ljust(24, b"\0") for n in names).ljust(192, b"\0")
-    states = bytes([3] * len(names) + [0xFF] * (8 - len(names)))
-    head = R.HEAD.pack(R.MAGIC, R.HEAD_SIZE, len(save), network, 0x1234, 7, 1, 0x12, 40, 134_000_000_000_000_000, bytes(16),
+    states = bytes([2 if i in computers else 3 for i in range(len(names))] + [0xFF] * (8 - len(names)))
+    head = R.HEAD.pack(R.MAGIC, R.HEAD_SIZE, len(save), network, 0x1234, 7, 1, 0x12, 40, 134_000_000_000_000_000, observer,
                        states, bytes([0, 1, 2, 0, 0, 0, 0, 0]), name_block, info.encode().ljust(160, b"\0"),
                        b"C:\\Games\\SamKook\\MISSION\\Hwangsan.SKM".ljust(306, b"\0"), 0, len(map_file))
     body = b""
@@ -42,7 +42,11 @@ def raw_replay(frames=900, ended=True, names=("홍길동", "김철수"), info="s
             body += struct.pack("<BIBB", R.EXEC, frame, 0, len(packet)) + packet
         body += struct.pack("<BIII", R.CHECK, frame, frame * 3, frame)
     if ended:
-        body += struct.pack("<BII", R.END, frames, frames * 40) + states
+        last = bytes(final) if final is not None else states
+        body += struct.pack("<BII", R.END, frames, frames * 40) + last
+        if allies is not None:
+            body += (struct.pack("<BIB", R.RESULT, frames, 0) + last + struct.pack("<8H", *allies)
+                     + struct.pack("<8H", *(units or [9] * 8)) + struct.pack("<I", 0x46))
     return head.ljust(R.HEAD_SIZE, b"\0") + save + map_file + body
 
 
@@ -77,6 +81,49 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(R.duration_text(info), "0분 36초")
         self.assertEqual((info["info"], info["network"], info["local"], info["seed"]), ("spin,latency", True, 1, 0x1234))
         self.assertEqual(R.date_text(info)[:4], "2025")
+
+    def results(self, **kw):
+        info = R.parse(raw_replay(**kw))
+        return [p["result"] for p in info["players"]]
+
+    def test_results_from_the_end_of_the_record(self):
+        """승패: 끝났을 때 남은 사람들이 모두 한편이고 나간 사람이 있을 때만 (게임은 결과를 어디에도 보내지 않는다)."""
+        FE, FD, X = 0xFE, 0xFD, 0xFF
+        two, four = ("가", "나"), ("가", "나", "다", "라")
+        alone = [1, 2, 4, 8, 0, 0, 0, 0]
+        self.assertEqual(self.results(names=two, final=[3, FE] + [X] * 6, allies=[3, 0xFFF] + [0] * 6), ["win", "lose"])
+        self.assertEqual(self.results(names=two, final=[FD, 3] + [X] * 6, allies=[0xFFF, 3] + [0] * 6), ["lose", "win"])
+        self.assertEqual(self.results(names=two, final=[3, 3] + [X] * 6, allies=alone), ["", ""])            # 둘 다 남음 (먼저 나간 쪽의 기록)
+        self.assertEqual(self.results(names=two, final=[FE, FE] + [X] * 6, allies=alone), ["", ""])
+        self.assertEqual(self.results(names=two, final=[3, 3] + [X] * 6, allies=alone, units=[9, 0] + [0] * 6), ["win", "lose"])  # 전멸
+        self.assertEqual(self.results(names=two, final=[3, FE] + [X] * 6, allies=[3, 0xFFF] + [0] * 6, ended=False), ["", ""])
+        # 2:2 — 남은 둘이 한편이면 승, 서로 적이면 아직 모름
+        team = [0b0011 | 0b1100, 0b0011 | 0b1100, 0xFFF, 0xFFF, 0, 0, 0, 0]
+        self.assertEqual(self.results(names=four, final=[3, 3, FE, FE] + [X] * 4, allies=team), ["win", "win", "lose", "lose"])
+        self.assertEqual(self.results(names=four, final=[3, FE, 3, FE] + [X] * 4, allies=[0b1011, 0xFFF, 0b1110, 0xFFF, 0, 0, 0, 0]),
+                         ["", "", "", ""])
+        # 결과 줄이 없는 옛 기록(1.0.67 까지): 혼자 남았을 때만
+        self.assertEqual(self.results(names=two, final=[3, FE] + [X] * 6), ["win", "lose"])
+        self.assertEqual(self.results(names=four, final=[3, 3, FE, FE] + [X] * 4), ["", "", "", ""])
+        # 관전자는 참가자가 아니다
+        watch = bytes([0, 0, 1, 0, 0, 0, 0, 0, 1]) + bytes(7)
+        info = R.parse(raw_replay(names=("가", "나", "구경"), final=[3, FE, 3] + [X] * 5, allies=[7, 0xFFF, 7] + [0] * 5, observer=watch))
+        self.assertEqual([(p["result"], p["observer"]) for p in info["players"]], [("win", False), ("lose", False), ("", True)])
+
+    def test_what_is_uploaded(self):
+        """전적 사이트에 올리는 것: 끝까지 기록된 인터넷 대전, 사람 둘 이상, 컴퓨터 없음."""
+        def ok(**kw):
+            p = self.tmp / "u.sgreplay"
+            p.write_bytes(gzip.compress(raw_replay(**kw)))
+            return R.worth_uploading(p)
+        self.assertTrue(ok())
+        self.assertFalse(ok(network=0))
+        self.assertFalse(ok(ended=False))
+        self.assertFalse(ok(names=("혼자",)))
+        self.assertFalse(ok(names=("가", "나", "컴"), computers=(2,)))
+        self.assertFalse(ok(frames=120))
+        (self.tmp / "bad.sgreplay").write_bytes(b"x")
+        self.assertFalse(R.worth_uploading(self.tmp / "bad.sgreplay"))
 
     def test_unfinished_record_is_readable(self):
         """게임이 꺼져 끝 표시가 없는 기록·끝이 잘린 기록도 읽은 데까지 쓴다."""
@@ -253,6 +300,11 @@ class HostTest(unittest.TestCase):
         self.assertEqual((info["frames"], info["commands"], info["checks"], info["drops"], info["local"], info["info"], info["map"]),
                          (60, 9, 10, [2], 1, "spin,latency", "TestMap"))              # 명령 8 + 나가기(0x8100) 1
         self.assertEqual([p["name"] for p in info["players"]], ["player1", "player2", "player3"])
+        # 끝났을 때의 자리 상태·동맹·유닛 수 (전적용): 3번이 나갔고 남은 1·2번은 한편 → 1·2 승, 3 패
+        self.assertEqual(info["end"], {"source": 0, "states": [3, 3, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+                                       "allies": [7, 7, 0xFFF, 4, 4, 4, 4, 4], "units": [5, 6, 7, 0, 0, 0, 0, 0], "state": info["end"]["state"]})
+        self.assertEqual([p["result"] for p in info["players"]], ["win", "win", "lose"])
+        self.assertIn("player3 (백제 패)", R.players_text(info))
         self.assertEqual((info["save_size"], info["map_size"]), (2 + 0x132 + 64, 48))   # 맵 파일이 기록에 들어간다
 
         # 다른 PC 처럼: 게임 폴더가 다른 곳이고, 같은 이름의 맵은 내용이 다르다 (게임은 불러올 때 맵 파일을 다시 읽는다)
@@ -296,7 +348,7 @@ class HostTest(unittest.TestCase):
         _, raw = self.record()
         data = raw.read_bytes()
         cut = self.rep / "cut.raw"
-        cut.write_bytes(data[:len(data) - 60])
+        cut.write_bytes(data[:len(data) - 60 - R.RESULT_SIZE])
         played = self.run_host("play", SAMGUK_REPLAY_DIR=str(self.rep), SAMGUK_REPLAY_PLAY=str(cut))
         self.assertIn("state=C0", next(line for line in played if line.startswith("E ")))
         self.assertIn("record stops here", self.log())

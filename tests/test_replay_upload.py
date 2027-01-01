@@ -160,6 +160,11 @@ class IopUploadTest(UploadTest):
         self.assertEqual(urls, {"rhakmu": self.url + "/rakmu/", "wanggeon": self.url + "/wanggun/",
                                 "cheonmyeong2": self.url + "/samchun/", "iop": self.url + "/iop/",
                                 "mmyth": self.url + "/mmyth/", "esl": self.url + "/esl/",
-                                "samguk": ""})          # 삼국통일: 게임이 결과를 보내지 않아 전적이 없다 → 단추 없음
+                                "samguk": self.url + "/samguk/"})   # 삼국통일: 전적은 올린 리플레이로 만든다 (1.0.68)
+        from arena_games.samguk import Samguk
+        from arena_games import samguk_replay
+        sg = Samguk(Settings(), lambda: cat).uploader()
+        self.assertEqual((sg.endpoint, sg.ext), (self.url + "/api/samguk/replays", ".sgreplay"))
+        self.assertIs(sg.accept, samguk_replay.worth_uploading)
         cat["games"] = {"iop": {"stats_url": "https://example.org/x"}}
         self.assertEqual(m.stats_url(), "https://example.org/x")
