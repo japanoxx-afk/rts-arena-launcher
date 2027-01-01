@@ -363,6 +363,10 @@
   고려는 V1.06 '왕건 패치' 가 넣은 나라(text.dat 62100, MMyth.exe 0040F234·0040F30B·0040F5F5 가 코드 4 에 고려 장수를 준다)이고 고구려와 같은 일꾼·영웅(종류 23·7·49)으로 시작한다.
   예전에는 4 를 '랜덤' 으로 읽고 시작 유닛으로 진영을 정해 고려가 모두 고구려로 나왔다 (사용자 PC 리플레이 13개: 코드 4 인 자리 다섯 모두 고구려 유닛). '랜덤' 은 전투가 시작할 때 이미 실제 코드로 바뀌어 있다.
   고친 곳: 1000year `ReplayArchive.Nation`(1d4e602) · 통합런처 `mmyth_engine._nation` · rtsarena 0.9.9 `mmyth.RACES`(넷째 = 고려, 번호 3) + `RACE_REFRESH`(올라와 있는 리플레이의 진영을 한 번 다시 읽음).
+- **'Registry information is invalid / quit the program and execute _inmmcnf.exe' 창 (2027-01-02 리포트 20270102-012329-b2e606·20270102-004018-27411d)**: MMyth.exe 도 `_INMM.dll` 을 불러온다
+  (import 표; 게임 폴더에 `_inmm.dll`·`DOOGIE\_inmm.reg`·`DOOGIE\_inmmserv.exe`). 통합런처로 설치한 PC 는 DGGL 이 넣어 주던 레지스트리(HKCU\Software\irori\_inmm.dll)가 없거나 덜 적혀 있다.
+  그 창이 떠 있는 동안 게임 창이 메시지를 돌리지 못해 엔진도 붙지 못한다 ('엔진 연결 실패: timeout'). `Millennium._music_registry` 가 게임·리플레이 시작 전에 `iop_inmm.ensure` (임팩트 오브 파워·삼국통일과 같은 처리),
+  진단 리포트에 배경음악 줄. 시험 `test_music_registry_is_filled_before_the_game`. **_INMM.dll 을 쓰는 새 게임은 처음부터 이 처리를 넣을 것.**
 - **HUD 그림 (.spr, 2026-12-06)**: 머리 u32 9·너비·높이·프레임 수, 0x4C0 프레임 오프셋 표, 자료는 0xBF4 부터. 줄마다 `FE n` = 투명 n칸, 그 밖 = 팔레트 번호
   (0x4B0F50 그리기 함수). 전투 팔레트 = pal\myth.pal (6비트). 전투 HUD 본판 = fnt\pannel.spr (640×480). 초록 = 플레이어 색 자리.
 - **실제 게임으로 확인하지 못한 것**: 통합런처로 띄운 게임에서 엔진이 붙는지(불러오기 DLL 은 Windows CI 에서 시험용 게임·엔진으로만 확인),

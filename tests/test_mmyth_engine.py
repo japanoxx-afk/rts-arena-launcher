@@ -705,6 +705,26 @@ class LaunchTest(Home, unittest.TestCase):
         self.proc.code = 0
         game._thread.join(5)
 
+    def test_music_registry_is_filled_before_the_game(self):
+        """MMyth.exe 는 _INMM.dll 을 불러온다 — 레지스트리 설정이 모자라면 'Registry information is invalid' 창이 뜬다
+        (리포트 20270102-012329-b2e606). 게임·리플레이를 띄우기 전에 채운다."""
+        from arena_games import iop_inmm
+        with mock.patch.object(iop_inmm, "ensure", return_value="_inmm 설정 고침") as ensure:
+            m, game, _, _ = self.launch({})
+            self.proc.code = 0
+            game._thread.join(5)
+        ensure.assert_called_once_with(m.game_dir)
+        self.assertIn("배경음악 설정: _inmm 설정 고침", (E.user_home() / "launcher.log").read_text(encoding="utf-8"))
+        with mock.patch.object(iop_inmm, "ensure", return_value="ok") as ensure, \
+                mock.patch.object(E, "play", side_effect=E.MythError("x")):
+            with self.assertRaises(Exception):
+                m.play_replay(self.game / "none.mythreplay")
+        ensure.assert_called_once_with(m.game_dir)
+        with mock.patch.object(iop_inmm, "ensure", side_effect=OSError("denied")):        # 실패해도 게임은 뜬다
+            m._music_registry()
+        src = (E.CORE.parent / "mmyth.py").read_text(encoding="utf-8")
+        self.assertIn("배경음악 \" + iop_inmm.status(d)", src)                           # 진단 리포트에 상태
+
     def test_options_change_the_launch(self):
         m, game, prepare, _ = self.launch({"record": False, "community": False, "fullscreen": True, "hero_bar": False,
                                            "music_volume": 25, "hud": "classic"})

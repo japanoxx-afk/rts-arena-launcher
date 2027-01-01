@@ -284,6 +284,18 @@ class Millennium(GameModule):
         if app is not None:
             app.events.put(("call", lambda: app.status.set(f"{self.name}: {text}")))
 
+    def _music_registry(self):
+        """MMyth.exe 도 배경음악을 _INMM.dll 로 튼다 (임팩트 오브 파워·삼국통일과 같은 DLL) — 레지스트리 설정이 없거나 덜 적혀 있으면
+        게임이 뜰 때 'Registry information is invalid. Quit the program and execute _inmmcnf.exe' 창이 뜨고, 그 창이 떠 있는 동안
+        엔진도 붙지 못한다 (2027-01-02 리포트 20270102-012329-b2e606). 원래는 DGGL 이 게임 폴더 DOOGIE\\_inmm.reg 를 넣어 줬다.
+        모자라거나 잘못된 값만 채운다 (iop_inmm: HKCU 만, 올바른 기존 값은 그대로). 원본 1000year 런처에는 없던 것."""
+        from . import iop_inmm
+        from . import mmyth_engine as E
+        try:
+            E.log("[RTS-Arena] 배경음악 설정: " + iop_inmm.ensure(self.game_dir))
+        except Exception as exc:  # noqa: BLE001 — 음악 설정 실패가 게임 실행을 막지 않게
+            E.log(f"[RTS-Arena] 배경음악 설정 확인 실패: {exc}")
+
     def launch(self, action, resolution, ip=None):
         from . import mmyth_engine as E
         if not self.game_dir:
@@ -298,6 +310,7 @@ class Millennium(GameModule):
                             self.hud() == "classic")
             online = self.online(ip)
             self._directplay_warning()
+            self._music_registry()
             if s.get("record", True):
                 game = E.record(exe, mode, self.engine_settings(), online, self._note)
             else:
@@ -371,6 +384,7 @@ class Millennium(GameModule):
         if not self.game_dir:
             raise NotReady("먼저 천년의신화 설치 경로를 지정하세요.")
         s = self.state
+        self._music_registry()
         try:
             game, info = E.play(path, self.game_dir, bool(s.get("fullscreen", False)), bool(s.get("stretch", False)),
                                 self.engine_settings(), bool(s.get("single_cpu", False)), self._note,
@@ -466,6 +480,11 @@ class Millennium(GameModule):
                 out.append(f"MMyth.exe: {exc}")
             for name in ("ddraw.dll", "ddraw.ini", E.LOADER_NAME, E.LOADER_ORIGINAL, "Replays"):
                 out.append(f"{name}: {'있음' if (d / name).exists() else '없음'}")
+            try:
+                from . import iop_inmm
+                out.append("배경음악 " + iop_inmm.status(d))
+            except Exception as exc:  # noqa: BLE001
+                out.append(f"배경음악 설정: 확인 실패 ({exc})")
             ini = d / "ddraw.ini"
             if ini.is_file():
                 out.append("ddraw.ini: " + "; ".join(ini.read_text(encoding="latin-1", errors="replace").split())[:600])
